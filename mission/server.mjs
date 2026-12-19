@@ -16,14 +16,21 @@ const css = readFileSync("style.css");
 const port = Number(process.env.MISSION_PORT || 4178),
   host = "127.0.0.1:" + port;
 const clients = new Set();
-let data = "";
 function update() {
-  if (!clients.size) return;
-  const next = "data: " + JSON.stringify({ ...snapshot(), providers }) + "\n\n";
-  for (const res of clients)
-    if (!res.writableNeedDrain)
-      res.write(next === data ? ": heartbeat\n\n" : next);
-  data = next;
+  const frames = new Map();
+  for (const res of clients) {
+    if (res.writableNeedDrain) continue;
+    if (!frames.has(res.key))
+      frames.set(
+        res.key,
+        "data: " +
+          JSON.stringify({ ...snapshot(undefined, res.key), providers }) +
+          "\n\n",
+      );
+    const frame = frames.get(res.key);
+    res.write(frame === res.last ? ": heartbeat\n\n" : frame);
+    res.last = frame;
+  }
 }
 setInterval(update, 2000);
 createServer((req, res) => {
@@ -41,12 +48,12 @@ createServer((req, res) => {
     res.writeHead(403);
     return res.end();
   }
-  if (req.url === "/events") {
+  if (req.url.split("?")[0] === "/events") {
+    res.key = new URLSearchParams(req.url.split("?")[1]).get("session") || "";
     res.writeHead(200, { "Content-Type": "text/event-stream" });
     clients.add(res);
     res.on("close", () => clients.delete(res));
-    if (data) res.write(data);
-    else update();
+    update();
     return;
   }
   const asset = new Map([

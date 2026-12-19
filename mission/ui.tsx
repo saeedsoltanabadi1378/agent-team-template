@@ -26,7 +26,15 @@ function demo(names, now) {
   return names.map((provider, i) => ({
     provider,
     sessionId: "demo-" + i,
-    model: "Simulation",
+    model: ["Sonnet", "GPT", "Gemini", "Nemotron", "Gemini Pro"][i],
+    skill: [
+      "team-architect",
+      "team-backend-developer",
+      "team-designer",
+      "team-qa",
+      "team-reviewer",
+    ][i],
+    evidence: "demo",
     taskId: "D-" + i,
     source: "Demo",
     project: "Orbit",
@@ -130,7 +138,27 @@ function Desk({ a }) {
   );
 }
 const label = (e) =>
-  [e?.type, e?.payload?.tool, e?.payload?.file].filter(Boolean).join(" · ");
+  [e?.type, e?.operation, e?.payload?.tool, e?.payload?.file, e?.phase]
+    .filter(Boolean)
+    .join(" · ");
+const action = (e) =>
+  e?.operation ||
+  {
+    terminal: "Running a command",
+    thinking: "Thinking",
+    message: "Exchanging messages",
+    file: "File activity",
+    assignment: "Starting a task",
+    completion: "Task completed",
+    error: "Error reported",
+    tool: "Calling a tool",
+    delegation: "Delegating work",
+    handoff: "Transferring context",
+    waiting: "Awaiting input",
+    warning: "Warning reported",
+  }[e?.type] ||
+  e?.type ||
+  "No activity";
 function Feed({ rows, pick }) {
   return (
     <div className="rows">
@@ -140,7 +168,15 @@ function Feed({ rows, pick }) {
             {clock(e.timestamp)}
           </time>
           <b style={{ color: e.color }}>{e.provider}</b>
-          <span>{label(e)}</span>
+          <span>
+            {label(e)}{" "}
+            {e.skill && (
+              <strong>
+                {e.skill} · {e.evidence}
+              </strong>
+            )}
+          </span>
+          <small>{e.model}</small>
           <small>{e.source || "CLI"}</small>
         </button>
       ))}
@@ -158,10 +194,31 @@ function App() {
     [q, search] = useState(""),
     [who, filter] = useState(""),
     [kind, select] = useState("");
+  const [key, choose] = useState(location.hash.slice(1)),
+    [source, scope] = useState("");
   useEffect(() => {
-    const s = new EventSource("/events");
+    const change = () => {
+      choose(location.hash.slice(1));
+      pick("");
+      filter("");
+      search("");
+      select("");
+      scope("");
+    };
+    window.addEventListener("hashchange", change);
+    return () => window.removeEventListener("hashchange", change);
+  }, []);
+  useEffect(() => {
+    const s = new EventSource("/events?session=" + encodeURIComponent(key));
     s.onmessage = (e) => {
-      set(JSON.parse(e.data));
+      const next = JSON.parse(e.data);
+      if (!key && next.catalog.length) {
+        const initial =
+          next.catalog.find((c) => c.name === "T3") || next.catalog[0];
+        history.replaceState(null, "", "#" + initial.key);
+        choose(initial.key);
+      }
+      set(next);
       connect(true);
     };
     s.onerror = () => connect(false);
@@ -170,15 +227,51 @@ function App() {
       clearInterval(t);
       s.close();
     };
-  }, []);
-  const names = data.providers;
-  const rows = (sim ? demo(names, now) : data.events).map((e) => ({
+  }, [key]);
+  const [term, findSession] = useState("");
+  const [aliases, rename] = useState(() => {
+    try {
+      return JSON.parse(localStorage.getItem("mission.names") || "{}");
+    } catch {
+      return {};
+    }
+  });
+  const catalog = data.catalog || [];
+  const matches = catalog.filter(
+    (c) =>
+      (!source || c.name === source) &&
+      [
+        c.ref,
+        c.key,
+        c.name,
+        c.provider,
+        aliases[c.key],
+        new Date(c.t).toLocaleString(),
+      ]
+        .join(" ")
+        .toLowerCase()
+        .includes(term.trim().toLowerCase()),
+  );
+  const current = catalog.find((c) => c.key === key);
+  const lane = (e) => e.provider + ":" + (e.agentId || e.sessionId);
+  const names = sim
+    ? data.providers
+    : [
+        ...new Set(
+          (data.key === key ? data.events : []).map((e) => e.provider),
+        ),
+      ];
+  const rows = (
+    sim ? demo(names, now) : data.key === key ? data.events : []
+  ).map((e) => ({
     ...e,
-    color: colors[names.indexOf(e.provider)],
+    color: colors[data.providers.indexOf(e.provider)],
   }));
-  const agents = names.map((name, i) => {
-    const history = rows.filter((e) => e.provider === name),
-      e = history[0],
+  const agents = [...new Set(rows.map(lane))].sort().map((id) => {
+    const history = rows.filter((e) => lane(e) === id),
+      e = history.find((r) => r.type !== "usage") || history[0],
+      name = e.provider,
+      i = data.providers.indexOf(name),
       session = history.filter((r) => r.sessionId === e.sessionId);
     const state = !e
       ? "unavailable"
@@ -187,6 +280,11 @@ function App() {
         : e.status;
     return {
       name,
+      id,
+      model: e.model || session.find((r) => r.model)?.model,
+      skill: session.find(
+        (r) => r.skill && (e.taskId ? r.taskId === e.taskId : r === e),
+      ),
       i,
       e,
       history,
@@ -198,7 +296,9 @@ function App() {
       ),
     };
   });
-  const selected = agents.find((x) => x.name === (chosen?.provider || chosen));
+  const selected = agents.find(
+    (x) => x.id === (chosen?.provider ? lane(chosen) : chosen),
+  );
   const a =
       chosen?.provider && selected
         ? {
@@ -206,7 +306,9 @@ function App() {
             e: chosen,
             state: chosen.status,
             session: selected.history.filter(
-              (x) => x.sessionId === chosen.sessionId,
+              (x) =>
+                x.sessionId === chosen.sessionId &&
+                (!chosen.runOnly || x.taskId === chosen.taskId),
             ),
           }
         : selected,
@@ -236,10 +338,12 @@ function App() {
       ]),
     ),
   ];
-  const edges = rows.filter((e) => e.from && names.includes(e.from));
+  const edges = rows.filter(
+    (e) => e.from && agents.filter((a) => a.name === e.from).length === 1,
+  );
   const point = (i) => [
-    50 + 37 * Math.sin((i * 2 * Math.PI) / names.length),
-    50 - 37 * Math.cos((i * 2 * Math.PI) / names.length),
+    50 + 37 * Math.sin((i * 2 * Math.PI) / agents.length),
+    50 - 37 * Math.cos((i * 2 * Math.PI) / agents.length),
   ];
   const metrics = [
     [
@@ -310,12 +414,77 @@ function App() {
         </div>
       </header>
       <section>
-        <h1>Operations overview</h1>
+        <h1>Session control</h1>
         <span>
           <Folder size={16} /> {latest?.project || "Project unavailable"}　/　
           {sim ? "Synthetic events" : "Local · Read only"}
         </span>
       </section>
+      {!sim && (
+        <div className="sessions">
+          <span>
+            <Radio /> Sessions · {matches.length}
+          </span>
+          <input
+            type="search"
+            aria-label="Find session"
+            placeholder="Find name, ID or date"
+            value={term}
+            onChange={(e) => findSession(e.target.value)}
+          />
+          <select
+            aria-label="Session source"
+            value={source}
+            onChange={(e) => scope(e.target.value)}
+          >
+            <option value="">All sources</option>
+            {[...new Set(catalog.map((c) => c.name))].map((n) => (
+              <option key={n}>{n}</option>
+            ))}
+          </select>
+          <select
+            aria-label="Session"
+            value={key}
+            onChange={(e) => (location.hash = e.target.value)}
+          >
+            {!current && <option value={key}>Session unavailable</option>}
+            {current && !matches.includes(current) && (
+              <option value={key}>
+                Current / {aliases[key] || current.name} / {key.slice(-10)}
+              </option>
+            )}
+            {matches.map((c) => (
+              <option key={c.key} value={c.key}>
+                {aliases[c.key] ? aliases[c.key] + " / " : ""}
+                {c.name} {c.provider} · {new Date(c.t).toLocaleString()} ·{" "}
+                {(c.ref || c.key).slice(-10)}
+              </option>
+            ))}
+          </select>
+          {current && (
+            <button
+              onClick={() => {
+                const result = window.prompt(
+                  "Session nickname (saved in this browser only)",
+                  aliases[key] || "",
+                );
+                if (result === null) return;
+                const next = { ...aliases, [key]: result.trim().slice(0, 60) };
+                try {
+                  localStorage.setItem("mission.names", JSON.stringify(next));
+                } catch {
+                  window.alert(
+                    "Browser storage unavailable. Name lasts until reload.",
+                  );
+                }
+                rename(next);
+              }}
+            >
+              Rename
+            </button>
+          )}
+        </div>
+      )}
       <div className="metrics">
         {metrics.map(([Icon, title, value, note]) => (
           <article key={title}>
@@ -348,8 +517,10 @@ function App() {
             <div className="map">
               <svg viewBox="0 0 100 100" preserveAspectRatio="none">
                 {edges.map((e, i) => {
-                  const [x, y] = point(names.indexOf(e.from)),
-                    [u, v] = point(names.indexOf(e.provider));
+                  const [x, y] = point(
+                      agents.findIndex((a) => a.name === e.from),
+                    ),
+                    [u, v] = point(agents.findIndex((a) => a.id === lane(e)));
                   return (
                     <line
                       key={i}
@@ -365,12 +536,12 @@ function App() {
                 })}
               </svg>
               {agents.map((x) => {
-                const [left, top] = point(x.i);
+                const [left, top] = point(agents.indexOf(x));
                 return (
                   <button
-                    key={x.name}
+                    key={x.id}
                     style={{ left: left + "%", top: top + "%", color: x.color }}
-                    onClick={() => pick(x.name)}
+                    onClick={() => pick(x.id)}
                   >
                     {x.name}
                     <br />
@@ -400,17 +571,33 @@ function App() {
           </>
         ) : (
           <div className="office">
+            {!agents.length && <p>No events available for this session.</p>}
             {agents.map((x) => (
               <button
-                key={x.name}
-                onClick={() => pick(x.name)}
+                key={x.id}
+                onClick={() => pick(x.id)}
                 style={{ color: x.color }}
               >
-                <Desk a={x} />
+                <div className="portrait">
+                  <Desk a={x} />
+                </div>
                 <b>
-                  {marks[x.i]}　{x.name}
+                  {marks[x.i]}　{x.name}{" "}
+                  {agents.filter((r) => r.name === x.name).length > 1 &&
+                    x.id.slice(-6)}
                 </b>
                 <em>● {x.state}</em>
+                <div className="brief">
+                  <span>MODEL</span>
+                  {x.model || "Unavailable"}
+                  <span>SKILL / {x.skill?.evidence || "NO SIGNAL"}</span>
+                  {x.skill?.skill || "Not reported"}
+                  <span>
+                    {x.active ? "ACTIVITY" : "LAST EVENT"} /{" "}
+                    {clock(x.e.timestamp)}
+                  </span>
+                  {action(x.e)}
+                </div>
                 <small>
                   {x.active
                     ? label(x.e)
@@ -423,11 +610,62 @@ function App() {
           </div>
         )}
         <footer>
-          * Recent window · One desk per provider · Tokens from latest session
-          report · Activity inferred for 90s · Pending inferred from task IDs ·
-          — unavailable
+          * Recent window · One desk per agent thread · Tokens from latest
+          session report · Activity inferred for 90s · Pending inferred from
+          task IDs · — unavailable
         </footer>
       </details>
+      {total.length > 0 && (
+        <details open>
+          <summary>
+            <ChevronDown /> Run history ({total.length})
+          </summary>
+          <div className="sequence" aria-label="Runs from oldest to newest">
+            {total
+              .slice()
+              .reverse()
+              .map((e) => (
+                <button
+                  key={lane(e) + e.taskId}
+                  style={{ background: e.color }}
+                  aria-label={e.provider + " " + e.taskId}
+                  title={[e.provider, e.model, action(e), clock(e.timestamp)]
+                    .filter(Boolean)
+                    .join(" / ")}
+                  onClick={() => pick({ ...e, runOnly: true })}
+                />
+              ))}
+          </div>
+          <div className="runs">
+            {total.map((e) => {
+              const run = rows.filter(
+                (r) => r.taskId === e.taskId && lane(r) === lane(e),
+              );
+              const skills = [
+                ...new Set(
+                  run
+                    .filter((r) => r.skill)
+                    .map((r) => r.skill + " / " + r.evidence),
+                ),
+              ];
+              return (
+                <button
+                  key={lane(e) + e.taskId}
+                  onClick={() => pick({ ...e, runOnly: true })}
+                >
+                  <time>
+                    {new Date(e.start || e.timestamp).toLocaleString()}
+                  </time>
+                  <b style={{ color: e.color }}>{e.provider}</b>
+                  <span>{e.model || "Model unavailable"}</span>
+                  <span>{skills.join(", ") || "Skill not reported"}</span>
+                  <small>{action(e)}</small>
+                </button>
+              );
+            })}
+          </div>
+        </details>
+      )}
       <details open>
         <summary>
           <ChevronDown /> Activity stream
@@ -464,7 +702,7 @@ function App() {
             (e) =>
               (!who || who === e.provider) &&
               (!kind || kind === e.type) &&
-              (label(e) + e.provider + e.sessionId)
+              (label(e) + e.provider + e.sessionId + e.model + e.skill)
                 .toLowerCase()
                 .includes(q.toLowerCase()),
           )}
@@ -487,7 +725,17 @@ function App() {
           <h2 style={{ color: a.color }}>{a.name}</h2>
           {Object.entries({
             Status: a.state,
-            Model: a.e?.model,
+            Model: a.e?.model || a.model,
+            Agent: a.e?.agentId,
+            Activity: action(a.e),
+            Skill:
+              a.e?.skill ||
+              a.session.find(
+                (r) =>
+                  r.taskId === a.e?.taskId &&
+                  r.skill &&
+                  r.timestamp <= a.e.timestamp,
+              )?.skill,
             Session: a.e?.sessionId,
             Source: a.e?.source || (a.e ? "CLI" : null),
             Task: a.e?.taskId,
@@ -511,7 +759,7 @@ function App() {
               {k}　{v || v === 0 ? v : "Unavailable"}
             </p>
           ))}
-          <h3>Session history</h3>
+          <h3>{chosen?.runOnly ? "Run history" : "Session history"}</h3>
           <small>
             Message bodies and command arguments withheld for privacy.
           </small>

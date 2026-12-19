@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import { join, basename } from "node:path";
 import { homedir } from "node:os";
@@ -41,6 +42,69 @@ function event(provider, sessionId, t, type, extra = {}) {
     ...extra,
   };
 }
+function operation(command) {
+  if (typeof command !== "string") return null;
+  for (const [pattern, title] of [
+    [
+      /\b(?:npm(?:\.cmd)? (?:run )?test|node --test|dotnet test|pytest|python -m unittest)\b/i,
+      "Run tests",
+    ],
+    [
+      /\b(?:npm(?:\.cmd)? run build|dotnet build|cargo build)\b/i,
+      "Build project",
+    ],
+    [/\bgit (status|diff|log|show)\b/i, "Inspect Git changes"],
+    [/\b(?:Set-Content|Add-Content|apply_patch)\b/i, "Write files"],
+    [/\b(?:Get-Content|Get-ChildItem|rg|grep|cat)\s/i, "Inspect files"],
+    [/\badvisor\.py\b/i, "Request advisor"],
+  ])
+    if (pattern.test(command)) return title;
+  return null;
+}
+export function evidence(name, args) {
+  const command =
+    typeof args?.cmd === "string"
+      ? args.cmd
+      : typeof args?.command === "string"
+        ? args.command
+        : "";
+  const path = String(args?.file_path || args?.path || "");
+  const explicit = /^(Skill|activate_skill|skill)$/i.test(name)
+    ? safe(args?.skill || args?.name)
+    : null;
+  if (explicit) return { skill: explicit, evidence: "invoked" };
+  const read = (
+    /^(read|read_file)$/i.test(name)
+      ? path
+      : command.match(
+          /(?:^|[\s;])(?:Get-Content|cat|type)\s+([^;\n|]*?SKILL\.md)\b/i,
+        )?.[1] || ""
+  ).replaceAll("\\", "/");
+  const skill = safe(read.match(/(?:^|\/)([\w-]+)\/SKILL\.md$/i)?.[1]);
+  if (skill) return { skill, evidence: "instructions read" };
+  const role = command
+    .match(
+      /\bpython3?\s+[^;\n|]*?advisor\.py["']?\s+(research|architecture|implement|backend|frontend|design|review|qa)\b/i,
+    )?.[1]
+    ?.toLowerCase();
+  if (role)
+    return {
+      skill:
+        "team-" +
+        {
+          research: "scout",
+          architecture: "architect",
+          implement: "developer",
+          backend: "backend-developer",
+          frontend: "frontend-developer",
+          design: "designer",
+          review: "reviewer",
+          qa: "qa",
+        }[role],
+      evidence: "advisor requested",
+    };
+  return {};
+}
 function tool(name, args) {
   const type =
     /^(bash|shell|exec_command|run_shell_command|shell_command)$/i.test(name)
@@ -50,6 +114,8 @@ function tool(name, args) {
         : "tool";
   return {
     type,
+    operation: operation(args?.cmd || args?.command),
+    ...evidence(name, args),
     payload: { tool: safe(name), file: file(args?.file_path || args?.path) },
   };
 }
@@ -66,6 +132,14 @@ export function jsonEvents(p, rows, id) {
       );
     }
     if (r.sessionId) id = r.sessionId;
+    if (
+      p !== codex &&
+      r.type === "user" &&
+      (typeof a.content === "string" || p === gemini)
+    ) {
+      ctx.taskId = safe(r.uuid || r.id);
+      ctx.start = Date.parse(t);
+    }
     if (a.cwd || r.cwd) ctx.project = file(a.cwd || r.cwd);
     if (a.model || r.model) ctx.model = safe(a.model || r.model);
     if (a.turn_id && ctx.taskId !== a.turn_id) {
@@ -93,7 +167,7 @@ export function jsonEvents(p, rows, id) {
           add("message", { recipient: safe(args?.id) });
         else if (a.name === "spawn_agent")
           add("delegation", { payload: { tool: "spawn_agent" } });
-        else add("tool", tool(a.name));
+        else add("tool", tool(a.name, args));
       }
       if (a.type === "reasoning") add("thinking");
     } else {
@@ -138,12 +212,12 @@ export function jsonEvents(p, rows, id) {
   }
   return out.filter(Boolean);
 }
-export function openEvents(db) {
+export function openEvents(db, selected = null) {
   return db
     .prepare(
-      "select m.type,m.time_created t,m.session_id id,s.parent_id,s.directory,s.cost,s.tokens_input+s.tokens_output tokens,s.model,json_extract(m.data,'$.outcome') outcome from session_message m join session_v2 s on s.id=m.session_id order by m.rowid desc limit 180",
+      "select m.type,m.time_created t,m.session_id id,s.parent_id,s.directory,s.cost,s.tokens_input+s.tokens_output tokens,s.model,json_extract(m.data,'$.outcome') outcome from session_message m join session_v2 s on s.id=m.session_id where (? is null or s.id=?) order by m.rowid desc limit 180",
     )
-    .all()
+    .all(selected, selected)
     .map((r) =>
       event(
         open,
@@ -173,7 +247,7 @@ function parse(x) {
     return null;
   }
 }
-export function t3(db) {
+export function t3(db, selected = null) {
   const out = [],
     runs = new Map();
   const projects = new Map(
@@ -202,15 +276,16 @@ export function t3(db) {
   );
   for (const r of db
     .prepare(
-      "select run_id,thread_id,provider,status,requested_at,completed_at,json_extract(payload_json,'$.modelSelection.model') model from orchestration_v2_projection_runs order by rowid desc limit 100",
+      "select provider_thread_id,run_id,thread_id,provider,status,requested_at,completed_at,json_extract(payload_json,'$.modelSelection.model') model from orchestration_v2_projection_runs where (? is null or thread_id=?) order by rowid desc limit 100",
     )
-    .all()) {
+    .all(selected, selected)) {
     const p = names[r.provider];
     if (!p) continue;
     const add = (t, k, x) =>
       out.push(
         event(p, r.thread_id, t, k, {
           source: "T3",
+          agentId: safe(r.provider_thread_id) || p,
           project: projects.get(r.thread_id),
           taskId: safe(r.run_id),
           model: safe(r.model),
@@ -232,9 +307,9 @@ export function t3(db) {
   }
   for (const r of db
     .prepare(
-      "select run_id,updated_at,type,status,json_extract(payload_json,'$.fromProviderThreadIds[0]') origin,json_extract(payload_json,'$.toolName') tool,json_extract(payload_json,'$.fileName') filename from orchestration_v2_projection_turn_items order by rowid desc limit 300",
+      "select run_id,updated_at,type,status,json_extract(payload_json,'$.input') args,json_extract(payload_json,'$.fromProviderThreadIds[0]') origin,json_extract(payload_json,'$.toolName') tool,json_extract(payload_json,'$.fileName') filename from orchestration_v2_projection_turn_items where (? is null or thread_id=?) order by rowid desc limit 600",
     )
-    .all()
+    .all(selected, selected)
     .reverse()) {
     const k = {
       command_execution: "terminal",
@@ -248,6 +323,17 @@ export function t3(db) {
     }[r.type];
     if (k)
       runs.get(r.run_id)?.(r.updated_at, r.status === "failed" ? "error" : k, {
+        ...evidence(
+          r.tool,
+          r.type === "command_execution" ? { cmd: r.args } : parse(r.args),
+        ),
+        operation: r.type === "command_execution" ? operation(r.args) : null,
+        phase:
+          r.status === "completed"
+            ? "finished"
+            : r.status === "running"
+              ? "in progress"
+              : null,
         from: parents.get(r.origin),
         payload: { tool: safe(r.tool), file: file(r.filename) },
       });
@@ -255,7 +341,7 @@ export function t3(db) {
   return out;
 }
 const cache = new Map();
-function logs(root, p) {
+function logs(root, p, catalog, key) {
   const list = [];
   function walk(dir, depth) {
     if (depth > 6) return;
@@ -272,9 +358,24 @@ function logs(root, p) {
     }
   }
   walk(root, 0);
+  for (const item of list) {
+    item.key = createHash("sha256")
+      .update(item.path)
+      .digest("hex")
+      .slice(0, 20);
+    catalog.push({
+      key: item.key,
+      name: p,
+      t: item.mtimeMs,
+      ref: safe(
+        basename(item.path).match(/[a-f0-9-]{32,36}(?=\.jsonl$)/i)?.[0],
+      ),
+    });
+  }
   return list
+    .filter((x) => x.key === key)
     .sort((a, b) => b.mtimeMs - a.mtimeMs)
-    .slice(0, 5)
+
     .flatMap(({ path, size, mtimeMs }) => {
       if (cache.get(path)?.mtimeMs === mtimeMs) return cache.get(path).events;
       const buf = Buffer.alloc(Math.min(size, 2e6)),
@@ -298,8 +399,9 @@ function logs(root, p) {
       return events;
     });
 }
-export function snapshot(home = homedir()) {
+export function snapshot(home = homedir(), key = "") {
   const events = [],
+    catalog = [],
     warnings = [];
   function read(name, path, fn) {
     if (!fs.existsSync(path)) return;
@@ -317,7 +419,7 @@ export function snapshot(home = homedir()) {
     [codex, join(process.env.CODEX_HOME || join(home, ".codex"), "sessions")],
     [gemini, join(home, ".gemini/tmp")],
   ])
-    read(p, path, (x) => logs(x, p));
+    read(p, path, (x) => logs(x, p, catalog, key));
   for (const [name, path, fn] of [
     ["T3", ".t3/userdata/statev2.sqlite", t3],
     [open, ".local/share/opencode/opencode.db", openEvents],
@@ -325,11 +427,31 @@ export function snapshot(home = homedir()) {
     read(name, join(home, path), (x) => {
       const db = new DatabaseSync(x, { readOnly: true });
       try {
-        return fn(db);
+        const ids = db
+          .prepare(
+            name === "T3"
+              ? "select thread_id id,max(requested_at) t,provider from orchestration_v2_projection_runs group by thread_id"
+              : "select id,time_updated t from session_v2",
+          )
+          .all();
+        for (const r of ids) {
+          if (!safe(r.id)) continue;
+          const id = name + ":" + r.id;
+          catalog.push({
+            key: id,
+            name,
+            ref: safe(r.id),
+            provider: safe(r.provider),
+            t: typeof r.t === "number" ? r.t : Date.parse(r.t),
+          });
+        }
+        const selected = ids.find((r) => name + ":" + r.id === key);
+        return selected ? fn(db, selected.id) : [];
       } finally {
         db.close();
       }
     });
   events.sort((a, b) => b.timestamp - a.timestamp);
-  return { events: events.slice(0, 1200), warnings };
+  catalog.sort((a, b) => b.t - a.t);
+  return { catalog, key, events: events.slice(0, 1200), warnings };
 }

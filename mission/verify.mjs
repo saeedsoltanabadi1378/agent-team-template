@@ -9,6 +9,36 @@ try {
   await p.goto("http://127.0.0.1:" + (process.env.MISSION_PORT || 4178));
   await p.waitForSelector(".office button", { timeout: 6000 });
   console.log(await p.locator(".metrics").innerText());
+  const sessions = p.getByLabel("Session", { exact: true });
+  const initial = await sessions.inputValue();
+  await p.getByLabel("Find session").fill(initial);
+  assert.equal(await sessions.locator("option").count(), 1);
+  await p.getByLabel("Find session").fill("");
+  const other = await sessions
+    .locator("option")
+    .evaluateAll(
+      (opts, id) =>
+        opts.find((o) => o.value !== id && o.value.startsWith("T3:"))?.value,
+      initial,
+    );
+  if (other) {
+    await sessions.selectOption(other);
+    await p.waitForFunction((key) => location.hash === "#" + key, other);
+    await p.reload();
+    await p.waitForSelector(".office .brief", { timeout: 7000 });
+    assert.equal(await sessions.inputValue(), other);
+    await sessions.selectOption(initial);
+    await p.waitForFunction((key) => location.hash === "#" + key, initial);
+    await p.reload();
+    await p.waitForSelector(".office .brief", { timeout: 7000 });
+    assert.equal(await sessions.inputValue(), initial);
+  }
+  assert.match(await p.locator(".brief").first().innerText(), /MODEL/);
+  if (await p.locator(".runs button").count()) {
+    await p.locator(".runs button").first().click();
+    assert.equal(await p.locator("dialog h3").innerText(), "Run history");
+    await p.keyboard.press("Escape");
+  }
   const before = await p.locator(".rows time").first().getAttribute("title");
   await p.getByText("Demo mode").click();
   await p.locator(".office button").first().click();

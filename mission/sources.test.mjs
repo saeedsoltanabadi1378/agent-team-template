@@ -76,3 +76,51 @@ test("OpenCode v2 read-only projection", () => {
   assert.equal(e.status, "completed");
   db.close();
 });
+import { evidence, snapshot } from "./sources.mjs";
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+test("sessions isolate same provider and stale keys never fall back", () => {
+  const dir = mkdtempSync(join(tmpdir(), "mission-"));
+  try {
+    const chats = join(dir, ".gemini/tmp/a/chats");
+    mkdirSync(chats, { recursive: true });
+    for (const id of ["first", "second"])
+      writeFileSync(
+        join(chats, "session-" + id + ".json"),
+        JSON.stringify({
+          sessionId: id,
+          messages: [{ type: "gemini", model: id, timestamp }],
+        }),
+      );
+    const list = snapshot(dir).catalog.filter((c) => c.name === "Gemini CLI");
+    assert.equal(list.length, 2);
+    const rows = list.map((c) => snapshot(dir, c.key).events);
+    assert.deepEqual(
+      rows.map((a) => a.length),
+      [1, 1],
+    );
+    assert.notEqual(rows[0][0].model, rows[1][0].model);
+    assert.deepEqual(snapshot(dir, "missing").events, []);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+test("invocation, read and request have distinct evidence without raw arguments", () => {
+  assert.deepEqual(evidence("Skill", { skill: "team-qa", args: "PRIVATE" }), {
+    skill: "team-qa",
+    evidence: "invoked",
+  });
+  assert.equal(
+    evidence("Read", { file_path: "/skills/team-reviewer/SKILL.md" }).evidence,
+    "instructions read",
+  );
+  assert.equal(
+    evidence("exec_command", {
+      cmd: "python skills/team/scripts/advisor.py backend --coordinator codex",
+    }).skill,
+    "team-backend-developer",
+  );
+  assert.deepEqual(evidence("Skill", { skill: "sk-private" }), {});
+  assert.deepEqual(evidence("Bash", { command: "echo team-qa" }), {});
+});

@@ -319,3 +319,134 @@ dialog .rows {
     transition: none !important;
   }
 }
+.sessions {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin-bottom: 18px;
+}
+.sessions select[aria-label="Session"] {
+  flex: 1;
+  min-width: 0;
+  max-width: 100%;
+}
+.sessions span {
+  color: #88e7ce;
+}
+.office {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+  gap: 18px;
+}
+.office button {
+  display: grid;
+  grid-template-columns: minmax(80px, 35%) 1fr;
+  text-align: left;
+  border: 1px solid color-mix(in srgb, currentColor 30%, #192333);
+  background: linear-gradient(
+    125deg,
+    color-mix(in srgb, currentColor 9%, #101620),
+    #121924 70%
+  );
+  padding: 18px;
+  gap: 8px 16px;
+  align-content: start;
+}
+.portrait {
+  grid-row: 1/6;
+  align-self: center;
+  text-align: center;
+}
+.office svg {
+  max-width: 220px;
+}
+.brief {
+  color: #eef3ff;
+  overflow-wrap: anywhere;
+  line-height: 1.4;
+  font-size: 15px;
+  font-weight: 500;
+}
+.brief span {
+  margin: 12px 0 3px;
+  letter-spacing: 1px;
+  font: 11px monospace;
+  text-transform: uppercase;
+  color: #95aac4;
+}
+.runs {
+  max-height: 240px;
+  overflow: auto;
+}
+.runs button {
+  display: grid;
+  width: 100%;
+  grid-template-columns: 1.2fr 1fr 1.3fr 2fr 1fr;
+  text-align: left;
+  overflow-wrap: anywhere;
+  padding: 13px 22px;
+  background: transparent;
+  border: 0;
+  border-top: 1px solid #293241;
+  border-radius: 0;
+}
+.runs button:hover {
+  background: #202836;
+}
+.rows strong {
+  font-size: 12px;
+  color: #9ce7cc;
+  letter-spacing: 0;
+}
+.rows span {
+  flex-wrap: wrap;
+}
+@media (max-width: 700px) {
+  .sessions select[aria-label="Session"] {
+    flex-basis: 100%;
+  }
+  .runs button {
+    grid-template-columns: 1fr 1fr;
+  }
+  .office button {
+    padding: 12px;
+    gap: 6px;
+  }
+  .office b {
+    font-size: 14px;
+  }
+  .brief {
+    font-size: 13px;
+  }
+}
+
+.sequence {
+  display: flex;
+  gap: 3px;
+  padding: 0 22px 18px;
+  overflow: auto;
+}
+.sequence button {
+  flex: 1;
+  min-width: 7px;
+  max-width: 58px;
+  height: 17px;
+  border: 0;
+  padding: 0;
+  border-radius: 4px;
+  opacity: 0.76;
+}
+.sequence button:hover,
+.sequence button:focus-visible {
+  opacity: 1;
+  transform: scaleY(1.3);
+}
+.sessions input {
+  width: 186px;
+  cursor: text;
+}
+@media (max-width: 700px) {
+  .sessions input {
+    width: 100%;
+  }
+}
