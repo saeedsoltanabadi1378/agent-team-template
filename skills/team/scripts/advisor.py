@@ -253,6 +253,41 @@ def consult(provider, model, prompt):
         return result.returncode, reply, result.stderr
 
 
+DISPATCH_PARENTS = {
+    "claude": "CLAUDE_CODE_SESSION_ID",
+    "t3": "T3CODE_THREAD_ID",
+    "codex": "CODEX_THREAD_ID",
+    "gemini": "GEMINI_SESSION_ID",
+    "opencode": "OPENCODE_SESSION_ID",
+}
+SAFE_ID = re.compile(r"^[\w.:@-]{1,120}$")
+
+
+def record_dispatch(**fields):
+    """Append one metadata-only line per advisor attempt for local dashboards.
+
+    Never records the brief, prompt or reply. TEAM_DISPATCH_LOG=off disables it.
+    Failures are ignored: monitoring must never break a dispatch.
+    """
+    target = os.environ.get("TEAM_DISPATCH_LOG", "")
+    if target.lower() in ("off", "0", "false", "none"):
+        return
+    try:
+        path = Path(target) if target else Path.home() / ".config" / "agent-team" / "dispatches.jsonl"
+        parents = {k: os.environ[v] for k, v in DISPATCH_PARENTS.items()
+                   if SAFE_ID.match(os.environ.get(v, ""))}
+        line = {"v": 1, "parents": parents, "pid": os.getpid(), **fields}
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a", encoding="utf-8") as f:
+            f.write(json.dumps(line, ensure_ascii=False) + "\n")
+    except Exception:
+        pass
+
+
+def _iso(t):
+    return time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(t)) + f".{int(t % 1 * 1000):03d}Z"
+
+
 def route(role, brief, coordinator, provider="auto", ticket="UNTICKETED", coordinator_exhausted=False,
           small=False, skills_dir=None, skill_prefix="team-", skill_map=None):
     base_candidates, task = roles[role]
@@ -284,9 +319,18 @@ def route(role, brief, coordinator, provider="auto", ticket="UNTICKETED", coordi
             model = model or (codex_model() if name == "codex" else None)
             print(f"{role}: {name} {model or '(default model)'} [coordinator={coordinator}]", file=sys.stderr)
 
+        started = time.time()
+        shown = f"nvidia/{model}" if name == "opencode" else model
+
+        def note(outcome, exit_code=None, _name=name, _model=shown, _start=started):
+            record_dispatch(role=role, provider=_name, model=_model, coordinator=coordinator,
+                            ticket=ticket, outcome=outcome, exit=exit_code,
+                            start=_iso(_start), end=_iso(time.time()))
+
         try:
             code, reply, err = consult(name, model, prompt)
         except (OSError, subprocess.TimeoutExpired) as error:
+            note("error")
             if name == "opencode" and provider == "auto":
                 print(f"opencode: unavailable/failed ({type(error).__name__}); falling back", file=sys.stderr)
             else:
@@ -296,6 +340,15 @@ def route(role, brief, coordinator, provider="auto", ticket="UNTICKETED", coordi
         diagnostic = err + "\n" + reply if code else reply[:200]
         is_quota = (name == "opencode" and code == 429) or bool(code and quota.search(diagnostic))
         is_auth = (name == "opencode" and code == 401) or bool(code and auth.search(diagnostic))
+
+        if is_quota:
+            note("quota", code)
+        elif is_auth:
+            note("auth", code)
+        elif code or not reply:
+            note("error", code)
+        else:
+            note("success", 0)
 
         if name == "opencode":
             if is_quota:
@@ -342,7 +395,12 @@ def route(role, brief, coordinator, provider="auto", ticket="UNTICKETED", coordi
             if scripts_dir not in sys.path:
                 sys.path.insert(0, scripts_dir)
             import paid as paid_mod
-        return paid_mod.fallback(prompt, ticket)
+        started = time.time()
+        code = paid_mod.fallback(prompt, ticket)
+        record_dispatch(role=role, provider="anthropic-api", model=None, coordinator=coordinator,
+                        ticket=ticket, outcome="success" if code == 0 else "error", exit=code,
+                        start=_iso(started), end=_iso(time.time()))
+        return code
     print(f"No remaining advisor; coordinator ({coordinator}) should use its native workers or report the blocker.",
           file=sys.stderr)
     return 75

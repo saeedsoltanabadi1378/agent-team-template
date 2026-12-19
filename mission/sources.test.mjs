@@ -158,3 +158,98 @@ test("sessions carry source titles, redacted", () => {
     rmSync(home, { recursive: true, force: true });
   }
 });
+import { inferredDispatches, loggedDispatches } from "./sources.mjs";
+test("advisor.py background call becomes an inferred child agent", () => {
+  const rows = [
+    {
+      timestamp: "2026-12-19T21:35:38.000Z",
+      type: "assistant",
+      message: {
+        content: [
+          {
+            type: "tool_use",
+            id: "tu1",
+            name: "Bash",
+            input: {
+              command:
+                'python "$HOME/advisor.py" review --coordinator claude --provider codex --ticket EB-1 < b.md',
+              run_in_background: true,
+            },
+          },
+        ],
+      },
+    },
+    {
+      timestamp: "2026-12-19T21:35:38.100Z",
+      type: "user",
+      message: {
+        content: [
+          {
+            type: "tool_result",
+            tool_use_id: "tu1",
+            content: "Command running in background with ID: bx1. Output ...",
+          },
+        ],
+      },
+    },
+    { type: "api-request-blob", text: "<task-id>bx1</task-id><status>failed</status>" },
+    {
+      timestamp: "2026-12-19T21:36:00.000Z",
+      type: "queue-operation",
+      content:
+        "<task-notification><task-id>bx1</task-id><status>completed</status> exit code 0",
+    },
+  ];
+  const ev = inferredDispatches("Claude Code", rows, "s1");
+  const child = ev.filter((e) => e.agentId !== "s1");
+  assert.equal(child[0].provider, "Codex");
+  assert.equal(child[0].parentAgentId, "s1");
+  assert.equal(child[0].skill, "team-reviewer");
+  assert.ok(child.every((e) => e.inferred));
+  const done = child.find((e) => e.type === "completion");
+  assert.equal(done.interval.to - done.interval.from, 22000);
+  const lead = ev.find((e) => e.agentId === "s1");
+  assert.equal(lead.type, "delegation");
+  assert.equal(lead.payload.role, undefined);
+});
+test("dispatch log links attempts to the parent session", () => {
+  const home = mkdtempSync(join(tmpdir(), "amc-"));
+  try {
+    mkdirSync(join(home, ".config/agent-team"), { recursive: true });
+    const line = (provider, outcome, model) =>
+      JSON.stringify({
+        v: 1,
+        parents: { claude: "sess-1", t3: "thr-1" },
+        role: "qa",
+        provider,
+        model,
+        coordinator: "claude",
+        outcome,
+        start: "2026-12-19T21:48:54.000Z",
+        end: "2026-12-19T21:49:08.000Z",
+      });
+    writeFileSync(
+      join(home, ".config/agent-team/dispatches.jsonl"),
+      [
+        line("opencode", "error", "nvidia/x"),
+        line("antigravity", "success", "gemini-y"),
+        JSON.stringify({ parents: { claude: "other" }, role: "qa" }),
+      ].join("\n"),
+    );
+    const prev = process.env.TEAM_DISPATCH_LOG;
+    delete process.env.TEAM_DISPATCH_LOG;
+    const ev = loggedDispatches(home, { name: "Claude Code", ref: "sess-1" });
+    if (prev !== undefined) process.env.TEAM_DISPATCH_LOG = prev;
+    const ends = ev.filter((e) => ["completion", "error"].includes(e.type));
+    assert.deepEqual(
+      ends.map((e) => [e.provider, e.type, e.model]),
+      [
+        ["OpenCode", "error", "nvidia/x"],
+        ["Antigravity", "completion", "gemini-y"],
+      ],
+    );
+    assert.ok(ev.every((e) => !e.inferred));
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});

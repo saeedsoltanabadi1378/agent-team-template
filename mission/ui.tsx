@@ -19,7 +19,7 @@ import {
   X,
   Terminal,
 } from "lucide-react";
-const colors = ["#ffa071", "#61ebbc", "#83b4ff", "#cb9aff", "#ffd374"];
+const colors = ["#ffa071", "#61ebbc", "#83b4ff", "#cb9aff", "#ffd374", "#9aa3ad"];
 const clock = (t) => new Date(t).toLocaleTimeString("en-GB");
 const duration = (t) =>
   Math.floor(t / 60000) + "m " + Math.floor((t / 1000) % 60) + "s";
@@ -259,7 +259,7 @@ function App() {
   }, []);
   const lane = (e) => e.provider + ":" + (e.agentId || e.sessionId);
   const names = sim
-    ? data.providers
+    ? data.providers.filter((p) => p !== "Unrecorded provider")
     : [
         ...new Set(
           (data.key === key ? data.events : []).map((e) => e.provider),

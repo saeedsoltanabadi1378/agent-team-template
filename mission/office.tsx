@@ -327,12 +327,18 @@ export function Office({ agents, pick, action }) {
   const [wide, expand] = useState(false),
     [focus, highlight] = useState("");
   const active = agents.filter((a) => a.active).length;
+  // Advisor children read "Codex · review advisor"; inferred ones say so.
   const name = (a) =>
-    a.name +
-    (agents.filter((b) => b.name === a.name).length > 1
-      ? " " + a.id.slice(-6)
-      : "");
-  const work = (a) => a.e.payload?.tool || a.e.payload?.file || action(a.e);
+    a.e?.payload?.role
+      ? a.name + " · " + a.e.payload.role + " advisor" + (a.e.inferred ? " (inferred)" : "")
+      : a.name +
+        (agents.filter((b) => b.name === a.name).length > 1
+          ? " " + a.id.slice(-6)
+          : "");
+  const work = (a) =>
+    a.e.payload?.role
+      ? a.e.payload.outcome
+      : a.e.payload?.tool || a.e.payload?.file || action(a.e);
   const count = (n, label) => n + " " + label + (n === 1 ? "" : "s");
   const interactions = (a) => ({
     onClick: () => pick(a.id),

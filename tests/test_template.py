@@ -47,7 +47,37 @@ class TemplateHygieneTests(unittest.TestCase):
 
 class AdvisorRoutingTests(unittest.TestCase):
     def setUp(self):
+        import os
         self.adv = load_module("tmpl_advisor", REPO_ROOT / "skills/team/scripts/advisor.py")
+        self._tmp = tempfile.TemporaryDirectory()
+        self.dispatch_log = Path(self._tmp.name) / "dispatches.jsonl"
+        self._env = {k: os.environ.get(k) for k in ("TEAM_DISPATCH_LOG", "CLAUDE_CODE_SESSION_ID", "T3CODE_THREAD_ID")}
+        os.environ["TEAM_DISPATCH_LOG"] = str(self.dispatch_log)
+
+    def tearDown(self):
+        import os
+        for k, v in self._env.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+        self._tmp.cleanup()
+
+    def test_dispatch_log_records_each_attempt_without_content(self):
+        import os
+        os.environ["CLAUDE_CODE_SESSION_ID"] = "sess-1"
+        os.environ["T3CODE_THREAD_ID"] = "bad id; rm"
+        rc, _, _, _ = self._run_case("qa", "antigravity", responses={"opencode": (502, "", "bad gateway")})
+        self.assertEqual(rc, 0)
+        rows = [json.loads(l) for l in self.dispatch_log.read_text(encoding="utf-8").splitlines()]
+        self.assertEqual([(r["provider"], r["outcome"]) for r in rows], [("opencode", "error"), ("claude", "success")])
+        self.assertEqual(rows[0]["parents"], {"claude": "sess-1"})
+        self.assertEqual(rows[1]["model"], "sonnet")
+        self.assertTrue(all(r["role"] == "qa" and r["coordinator"] == "antigravity" and r["start"] <= r["end"] for r in rows))
+        self.assertNotIn("brief", self.dispatch_log.read_text(encoding="utf-8"))
+        os.environ["TEAM_DISPATCH_LOG"] = "off"
+        self._run_case("qa", "antigravity")
+        self.assertEqual(len(self.dispatch_log.read_text(encoding="utf-8").splitlines()), 2)
 
     def _run_case(self, role, coordinator, provider="auto", ticket="PROJ-42", small=False,
                   coordinator_exhausted=False, responses=None, skill_prefix="team-"):

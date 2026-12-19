@@ -9,8 +9,29 @@ export const providers = [
   "Gemini CLI",
   "OpenCode",
   "Antigravity",
+  "Unrecorded provider",
 ];
-const [claude, codex, gemini, open, agy] = providers;
+const [claude, codex, gemini, open, agy, unknown] = providers;
+// advisor.py provider names -> dashboard providers.
+const advisorProvider = {
+  claude: claude,
+  codex: codex,
+  gemini: gemini,
+  opencode: open,
+  antigravity: agy,
+  agy: agy,
+  "anthropic-api": claude,
+};
+const roleSkill = {
+  research: "scout",
+  architecture: "architect",
+  implement: "developer",
+  backend: "backend-developer",
+  frontend: "frontend-developer",
+  design: "designer",
+  review: "reviewer",
+  qa: "qa",
+};
 const safe = (x) =>
   typeof x === "string" &&
   /^[\w.+:@/-]{1,160}$/.test(x) &&
@@ -140,18 +161,7 @@ export function evidence(name, args) {
     ?.toLowerCase();
   if (role)
     return {
-      skill:
-        "team-" +
-        {
-          research: "scout",
-          architecture: "architect",
-          implement: "developer",
-          backend: "backend-developer",
-          frontend: "frontend-developer",
-          design: "designer",
-          review: "reviewer",
-          qa: "qa",
-        }[role],
+      skill: "team-" + roleSkill[role],
       evidence: "advisor requested",
     };
   return {};
@@ -469,15 +479,204 @@ function logs(root, p, catalog, key, names = new Map()) {
       if (path.endsWith(".json") && !doc) throw Error();
       const rows =
         doc?.messages || buf.toString().split("\n").map(parse).filter(Boolean);
-      const events = jsonEvents(
-        p,
-        rows,
-        doc?.sessionId || basename(path, ".jsonl"),
-      ).slice(-90);
+      const sid = doc?.sessionId || basename(path, ".jsonl");
+      const events = jsonEvents(p, rows, sid).slice(-90);
+      if (p !== gemini) {
+        // advisor calls may sit before the 2 MB tail: scan the whole log for them.
+        const full =
+          size > buf.length ? fs.readFileSync(path, "utf8") : buf.toString();
+        if (full.includes("advisor.py")) {
+          const all = full
+            .split("\n")
+            .filter((l) => l.includes("advisor.py") || l.includes("tool_result") || l.includes("function_call_output") || l.includes('"session_meta"') || l.includes("<task-id>"))
+            .map(parse)
+            .filter(Boolean);
+          const meta = all.find((r) => r.type === "session_meta")?.payload?.id;
+          const id = p === codex ? safe(meta) || sid : all.find((r) => r.sessionId)?.sessionId || sid;
+          events.push(
+            ...inferredDispatches(p, all, id, events.find((e) => e.project)?.project),
+          );
+        }
+      }
       if (cache.size > 30) cache.clear();
       cache.set(path, { mtimeMs, events });
       return events;
     });
+}
+// One advisor attempt as a child agent of the coordinator session.
+function advisorEvents(d) {
+  const from = Date.parse(d.start),
+    to = Date.parse(d.end);
+  if (!Number.isFinite(from) || !d.parent || !d.role) return [];
+  const agentId = safe(d.parent + ":advisor:" + d.role + ":" + d.n);
+  const base = {
+    agentId,
+    parentAgentId: safe(d.parent),
+    from: d.coordinator,
+    taskId: agentId,
+    model: safe(d.model),
+    skill: roleSkill[d.role] ? "team-" + roleSkill[d.role] : null,
+    evidence: d.inferred ? "advisor command (inferred)" : "advisor dispatch log",
+    operation: "Advisor: " + d.role,
+    project: d.project || null,
+    inferred: !!d.inferred,
+    payload: { tool: "advisor.py", role: d.role, outcome: d.note || d.outcome },
+  };
+  const end =
+    d.outcome === "success"
+      ? "completion"
+      : d.outcome === "quota" || d.outcome === "auth"
+        ? "warning"
+        : d.outcome === "running"
+          ? null
+          : "error";
+  return [
+    event(d.provider, d.parent, from, "delegation", {
+      ...base,
+      agentId: safe(d.parent),
+      provider: d.coordinator,
+      recipient: agentId,
+      taskId: null,
+      model: null,
+      operation: "Dispatch " + d.role + " advisor",
+      from: null,
+      payload: { tool: "advisor.py", dispatched: d.role },
+    }),
+    event(d.provider, d.parent, from, "assignment", {
+      ...base,
+      interval: { from, to: Number.isFinite(to) ? to : null },
+      status: d.outcome === "running" ? "working" : undefined,
+    }),
+    end &&
+      Number.isFinite(to) &&
+      event(d.provider, d.parent, to, end, {
+        ...base,
+        interval: to > from ? { from, to } : null,
+      }),
+  ]
+    .filter(Boolean)
+    .map((e) => (e.status === undefined ? { ...e, status: "working" } : e));
+}
+// advisor.py calls found in a Claude Code / Codex log, for sessions recorded
+// before advisor.py wrote its dispatch log. Provider/model only when the
+// command names them; outcome from the tool's exit status.
+export function inferredDispatches(p, rows, sid, project = null) {
+  const calls = new Map(),
+    out = [];
+  const results = new Map(),
+    background = new Map();
+  rows = rows.filter((r) => r.timestamp);
+  // Background commands finish later through a task notification.
+  for (const r of rows) {
+    const text = JSON.stringify(r);
+    for (const m of text.matchAll(
+      /<task-id>(\w+)<\/task-id>[\s\S]{0,400}?<status>(\w+)<\/status>(?:[\s\S]{0,300}?exit code (-?\d+))?/g,
+    ))
+      if (!background.has(m[1]))
+        background.set(m[1], { t: r.timestamp, status: m[2], code: m[3] });
+  }
+  for (const r of rows) {
+    const a = r.payload || r.message || r;
+    for (const b of Array.isArray(a.content) ? a.content : [])
+      if (b.type === "tool_result" && b.tool_use_id && !results.has(b.tool_use_id)) {
+        const text = typeof b.content === "string" ? b.content : JSON.stringify(b.content);
+        const bg = text.match(/running in background with ID: (\w+)/)?.[1];
+        const done = bg && background.get(bg);
+        results.set(
+          b.tool_use_id,
+          bg
+            ? done
+              ? { t: done.t, error: done.status !== "completed" || (done.code && done.code !== "0"), code: done.code ?? null }
+              : null
+            : { t: r.timestamp, error: !!b.is_error, code: null },
+        );
+      }
+    if (a.type === "function_call_output" && a.call_id) {
+      const text = typeof a.output === "string" ? a.output : "";
+      const code = text.match(/exit(?:_code"?|\s*code)\W+(-?\d+)/i)?.[1];
+      results.set(a.call_id, { t: r.timestamp, error: code ? code !== "0" : false, code: code ?? null });
+    }
+  }
+  for (const r of rows) {
+    const a = r.payload || r.message || r;
+    const uses = [
+      ...(Array.isArray(a.content) ? a.content : [])
+        .filter((b) => b.type === "tool_use")
+        .map((b) => [b.id, b.input?.command || b.input?.cmd]),
+      ...(a.type === "function_call"
+        ? [[a.call_id, (() => {
+            const x = parse(a.arguments);
+            const c = x?.cmd ?? x?.command;
+            return Array.isArray(c) ? c.join(" ") : c;
+          })()]]
+        : []),
+    ];
+    for (const [id, command] of uses) {
+      if (typeof command !== "string" || !command.includes("advisor.py")) continue;
+      for (const m of command.matchAll(
+        /advisor\.py["']?\s+(research|architecture|implement|backend|frontend|design|review|qa)\b([^;&|\n]*)/gi,
+      )) {
+        const named = m[2].match(/--provider[=\s]+(\w+)/i)?.[1]?.toLowerCase();
+        const res = results.get(id);
+        calls.set(id + ":" + m.index, {
+          parent: sid,
+          n: calls.size + 1,
+          role: m[1].toLowerCase(),
+          provider: advisorProvider[named] || unknown,
+          coordinator: p,
+          model: null,
+          start: r.timestamp,
+          end: res?.t,
+          outcome: !res ? "running" : res.error ? "error" : "success",
+          note: !res
+            ? "no finish recorded"
+            : "shell command " + (res.error ? "failed" : "exited") + (res.code != null ? " " + res.code : "") + "; advisor result not recorded",
+          inferred: true,
+          project,
+        });
+      }
+    }
+  }
+  for (const d of calls.values()) out.push(...advisorEvents(d));
+  return out;
+}
+let dispatchCache = { mtimeMs: -1, rows: [] };
+function dispatchLog(home) {
+  const path =
+    process.env.TEAM_DISPATCH_LOG &&
+    !/^(off|0|false|none)$/i.test(process.env.TEAM_DISPATCH_LOG)
+      ? process.env.TEAM_DISPATCH_LOG
+      : join(home, ".config/agent-team/dispatches.jsonl");
+  if (!fs.existsSync(path)) return [];
+  const { mtimeMs } = fs.statSync(path);
+  if (dispatchCache.path !== path || dispatchCache.mtimeMs !== mtimeMs)
+    dispatchCache = {
+      path,
+      mtimeMs,
+      rows: fs.readFileSync(path, "utf8").split("\n").map(parse).filter(Boolean),
+    };
+  return dispatchCache.rows;
+}
+// Logged dispatches whose parent session is the selected one.
+export function loggedDispatches(home, entry) {
+  if (!entry?.ref) return [];
+  const field = { [claude]: "claude", [codex]: codex.toLowerCase(), T3: "t3", [open]: "opencode", [gemini]: "gemini" }[entry.name];
+  let n = 0;
+  return dispatchLog(home)
+    .filter((d) => field && d.parents?.[field] === entry.ref)
+    .flatMap((d) =>
+      advisorEvents({
+        parent: entry.ref,
+        n: ++n,
+        role: safe(d.role),
+        provider: advisorProvider[d.provider] || unknown,
+        coordinator: advisorProvider[d.coordinator] || entry.provider || claude,
+        model: d.model,
+        start: d.start,
+        end: d.end,
+        outcome: d.outcome,
+      }),
+    );
 }
 export function snapshot(home = homedir(), key = "") {
   const events = [],
@@ -535,6 +734,18 @@ export function snapshot(home = homedir(), key = "") {
         db.close();
       }
     });
+  const entry = catalog.find((c) => c.key === key);
+  try {
+    const logged = loggedDispatches(home, entry);
+    if (logged.length) {
+      // Prefer the structured log over command-line inference for the same session.
+      for (let i = events.length - 1; i >= 0; i--)
+        if (events[i].inferred) events.splice(i, 1);
+      events.push(...logged);
+    }
+  } catch {
+    warnings.push("advisor dispatch log unreadable");
+  }
   events.sort((a, b) => b.timestamp - a.timestamp);
   catalog.sort((a, b) => b.t - a.t);
   return { catalog, key, events: events.slice(0, 1200), warnings };
