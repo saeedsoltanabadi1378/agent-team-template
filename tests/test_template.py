@@ -1,0 +1,282 @@
+"""Unit and integration tests for the cross-platform agent-team template repository."""
+import contextlib
+import importlib.util
+import io
+import json
+from pathlib import Path
+import re
+import sqlite3
+import tempfile
+import unittest
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+
+
+def load_module(name: str, path: Path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+class TemplateHygieneTests(unittest.TestCase):
+    def test_no_personal_or_secret_leaks(self):
+        # Construct tokens dynamically so this test file stays clean too.
+        forbidden = [
+            ("sa" + "eed").lower(),
+            ("ebi" + "naa").lower(),
+            ("c:\\" + "users\\").lower(),
+        ]
+        secret_patterns = [
+            re.compile(("sk-" + "ant-") + r"[a-zA-Z0-9_-]{12,}"),
+            re.compile(("nv" + "api-") + r"[a-zA-Z0-9_-]{12,}"),
+        ]
+        skip_parts = {".git", "__pycache__"}
+        for path in REPO_ROOT.rglob("*"):
+            if any(p in skip_parts for p in path.parts) or not path.is_file():
+                continue
+            if path.resolve() == Path(__file__).resolve():
+                continue
+            raw = path.read_text(encoding="utf-8", errors="ignore")
+            text = raw.lower()
+            for token in forbidden:
+                self.assertNotIn(token, text, f"Found forbidden token {token!r} in {path}")
+            for pat in secret_patterns:
+                self.assertIsNone(pat.search(raw), f"Found potential secret matching {pat.pattern!r} in {path}")
+
+
+class AdvisorRoutingTests(unittest.TestCase):
+    def setUp(self):
+        self.adv = load_module("tmpl_advisor", REPO_ROOT / "skills/team/scripts/advisor.py")
+
+    def _run_case(self, role, coordinator, provider="auto", ticket="PROJ-42", small=False,
+                  coordinator_exhausted=False, responses=None, skill_prefix="team-"):
+        calls, prompts, paid_calls = [], [], []
+        responses = responses or {}
+        orig_consult = self.adv.consult
+
+        class FakePaid:
+            @staticmethod
+            def fallback(prompt, t):
+                paid_calls.append(t)
+                return 0
+
+        import sys
+        orig_paid = sys.modules.get("paid")
+        sys.modules["paid"] = FakePaid
+        self.adv.consult = lambda p, m, pr: (calls.append((p, m)) or prompts.append(pr) or responses.get(p, (0, "ok", "")))
+        try:
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                rc = self.adv.route(
+                    role, "brief", coordinator,
+                    provider=provider, ticket=ticket,
+                    coordinator_exhausted=coordinator_exhausted,
+                    small=small, skill_prefix=skill_prefix,
+                )
+            return rc, calls, prompts, paid_calls
+        finally:
+            self.adv.consult = orig_consult
+            if orig_paid is None:
+                sys.modules.pop("paid", None)
+            else:
+                sys.modules["paid"] = orig_paid
+
+    def test_qa_auto_opencode_first_then_failover(self):
+        rc, calls, _, _ = self._run_case("qa", "antigravity", responses={"opencode": (429, "", "rate limit")})
+        self.assertEqual(rc, 0)
+        self.assertEqual(calls, [("opencode", self.adv.NVIDIA_DEFAULT_MODEL), ("claude", "sonnet")])
+
+    def test_small_flag_gates_research_and_implement(self):
+        _, c1, _, _ = self._run_case("research", "antigravity", small=False)
+        _, c2, _, _ = self._run_case("research", "antigravity", small=True)
+        _, c3, _, _ = self._run_case("implement", "antigravity", small=False)
+        _, c4, _, _ = self._run_case("implement", "antigravity", small=True)
+        self.assertEqual(c1, [("claude", "sonnet")])
+        self.assertEqual(c2, [("opencode", self.adv.NVIDIA_DEFAULT_MODEL)])
+        self.assertEqual(c3, [("claude", "sonnet")])
+        self.assertEqual(c4, [("opencode", self.adv.NVIDIA_DEFAULT_MODEL)])
+
+    def test_heavy_roles_never_route_to_opencode_in_auto(self):
+        _, c_design, p_design, _ = self._run_case("design", "antigravity", small=True)
+        _, c_design_cl, _, _ = self._run_case("design", "claude", small=True)
+        _, c_review, _, _ = self._run_case("review", "antigravity", small=True)
+        _, c_arch, _, _ = self._run_case("architecture", "antigravity", small=True)
+        self.assertEqual(c_design, [("claude", "sonnet")])
+        self.assertIn("# Team Designer", p_design[0])
+        self.assertEqual(c_design_cl, [("antigravity", "gemini-4-neon-medium")])
+        self.assertEqual(c_review, [("claude", "sonnet")])
+        self.assertEqual(c_arch, [("claude", "opus")])
+
+    def test_opencode_coordinator_uses_all_three_subscriptions(self):
+        rc, calls, _, paid_calls = self._run_case(
+            "qa", "opencode", small=True, coordinator_exhausted=True, ticket="GH-99",
+            responses={
+                "antigravity": (1, "", "usage limit reached"),
+                "claude": (1, "", "usage limit reached"),
+                "codex": (1, "", "usage limit reached"),
+            },
+        )
+        self.assertEqual(rc, 0)
+        self.assertEqual([x[0] for x in calls], ["antigravity", "claude", "codex"])
+        self.assertEqual(paid_calls, ["GH-99"])
+
+    def test_paid_fallback_does_not_fire_on_opencode_plus_one_sub(self):
+        rc, calls, _, paid_calls = self._run_case(
+            "qa", "antigravity", coordinator_exhausted=True,
+            responses={
+                "opencode": (429, "", "rate limit"),
+                "claude": (1, "", "usage limit reached"),
+                "codex": (1, "", "ordinary failure"),
+            },
+        )
+        self.assertEqual(rc, 1)
+        self.assertEqual(paid_calls, [])
+        self.assertEqual([x[0] for x in calls], ["opencode", "claude", "codex"])
+
+    def test_main_ticket_validation_rejects_bad_key(self):
+        with contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaises(SystemExit) as ctx:
+                self.adv.main(["qa", "--coordinator", "codex", "--ticket", "BAD KEY!"])
+        self.assertEqual(ctx.exception.code, 2)
+
+
+class PaidLedgerTests(unittest.TestCase):
+    def setUp(self):
+        self.paid = load_module("tmpl_paid", REPO_ROOT / "skills/team/scripts/paid.py")
+
+    def test_reserve_enforces_ticket_cap(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "budget.sqlite3"
+            db = sqlite3.connect(db_path)
+            for _ in range(5):
+                self.paid.reserve(db, "PROJ-1", "2026-12-20")
+            with self.assertRaises(ValueError):
+                self.paid.reserve(db, "PROJ-1", "2026-12-20")
+            # Different ticket still allowed under daily cap
+            self.paid.reserve(db, "PROJ-2", "2026-12-20")
+            db.close()
+
+    def test_fallback_prints_dollars_not_micro_usd(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.paid.DB = Path(tmp) / "sub" / "budget.sqlite3"
+            orig_key, orig_send = self.paid.key, self.paid.send
+            self.paid.key = lambda: "sk-" + "ant-test-placeholder"
+            self.paid.send = lambda secret, prompt: {
+                "model": self.paid.MODEL,
+                "usage": {"input_tokens": 1000, "output_tokens": 200},
+                "stop_reason": "end_turn",
+                "content": [{"type": "text", "text": "hello"}],
+            }
+            err_buf, out_buf = io.StringIO(), io.StringIO()
+            try:
+                with contextlib.redirect_stderr(err_buf), contextlib.redirect_stdout(out_buf):
+                    rc = self.paid.fallback("test prompt", "PROJ-9")
+            finally:
+                self.paid.key, self.paid.send = orig_key, orig_send
+            self.assertEqual(rc, 0)
+            self.assertEqual(out_buf.getvalue().strip(), "hello")
+            # 3*1000 + 15*200 = 6000 micro-USD = $0.006000
+            self.assertIn("USD 0.006000", err_buf.getvalue())
+
+
+class PlannerTests(unittest.TestCase):
+    def setUp(self):
+        self.plan = load_module("tmpl_plan", REPO_ROOT / "skills/team-planner/scripts/plan.py")
+
+    def test_prepare_generic_keys_and_reject_traversal(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for key, expected in [("proj-42", "PROJ-42"), ("gh-99", "GH-99"), ("local-auth-fix", "local-auth-fix")]:
+                folder = self.plan.prepare(key, root=tmp)
+                self.assertEqual(folder.name, expected)
+                self.assertEqual(sorted(p.name for p in folder.iterdir()), ["decisions.md", "plan.md", "progress.md"])
+            with self.assertRaises(ValueError):
+                self.plan.prepare("../escape", root=tmp)
+
+
+class InstallAndInitTests(unittest.TestCase):
+    def setUp(self):
+        self.install = load_module("tmpl_install", REPO_ROOT / "install.py")
+        self.init_proj = load_module("tmpl_init", REPO_ROOT / "init_project.py")
+
+    def test_install_doctor_and_uninstall_preserve_user_rules(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            claude_md = home / ".claude" / "CLAUDE.md"
+            claude_md.parent.mkdir(parents=True, exist_ok=True)
+            claude_md.write_text("# Personal\n- Keep my grill-me rule.\n", encoding="utf-8")
+
+            gemini_cfg = home / ".gemini" / "config" / "skills.json"
+            gemini_cfg.parent.mkdir(parents=True, exist_ok=True)
+            gemini_cfg.write_text(json.dumps({"entries": [{"path": "~/other-skills"}]}), encoding="utf-8")
+
+            # Install twice (idempotency check)
+            self.assertEqual(self.install.main(["--home", str(home)]), 0)
+            self.assertEqual(self.install.main(["--home", str(home)]), 0)
+            self.assertEqual(self.install.main(["--home", str(home), "--doctor"]), 0)
+
+            claude_text = claude_md.read_text(encoding="utf-8")
+            self.assertIn("grill-me", claude_text)
+            self.assertEqual(claude_text.count("<!-- agent-team:start -->"), 1)
+
+            cfg_data = json.loads(gemini_cfg.read_text(encoding="utf-8"))
+            self.assertEqual(
+                [e["path"] for e in cfg_data["entries"]],
+                ["~/other-skills", "~/.agents/skills"],
+            )
+
+            # Uninstall cleanly removes only managed items
+            self.assertEqual(self.install.main(["--home", str(home), "--uninstall"]), 0)
+            claude_after = claude_md.read_text(encoding="utf-8")
+            self.assertIn("grill-me", claude_after)
+            self.assertNotIn("agent-team:start", claude_after)
+            cfg_after = json.loads(gemini_cfg.read_text(encoding="utf-8"))
+            self.assertEqual([e["path"] for e in cfg_after["entries"]], ["~/other-skills"])
+
+    def test_init_project_detects_stacks_and_respects_no_overwrite(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            node_repo = Path(tmp) / "web-app"
+            node_repo.mkdir()
+            (node_repo / "package.json").write_text(
+                json.dumps({"scripts": {"build": "tsc", "test": "vitest"}}), encoding="utf-8"
+            )
+            (node_repo / "pnpm-lock.yaml").write_text("", encoding="utf-8")
+            self.assertEqual(self.init_proj.main([str(node_repo)]), 0)
+            agents_text = (node_repo / "AGENTS.md").read_text(encoding="utf-8")
+            self.assertIn("pnpm build", agents_text)
+            self.assertIn("pnpm test", agents_text)
+            self.assertIn(".agents/plans/", (node_repo / ".gitignore").read_text(encoding="utf-8"))
+
+            # No overwrite by default
+            (node_repo / "AGENTS.md").write_text("# Custom\n", encoding="utf-8")
+            self.assertEqual(self.init_proj.main([str(node_repo)]), 0)
+            self.assertEqual((node_repo / "AGENTS.md").read_text(encoding="utf-8"), "# Custom\n")
+            self.assertEqual((node_repo / ".gitignore").read_text(encoding="utf-8").count(".agents/plans/"), 1)
+
+            # --force overwrites
+            self.assertEqual(self.init_proj.main([str(node_repo), "--force"]), 0)
+            self.assertIn("pnpm build", (node_repo / "AGENTS.md").read_text(encoding="utf-8"))
+
+            # .NET detection
+            dotnet_repo = Path(tmp) / "svc"
+            dotnet_repo.mkdir()
+            (dotnet_repo / "App.csproj").write_text("<Project />", encoding="utf-8")
+            self.assertEqual(self.init_proj.main([str(dotnet_repo)]), 0)
+            self.assertIn("dotnet build", (dotnet_repo / "AGENTS.md").read_text(encoding="utf-8"))
+
+            # Python detection
+            py_repo = Path(tmp) / "py-tool"
+            py_repo.mkdir()
+            (py_repo / "pyproject.toml").write_text("[project]\nname='x'\n", encoding="utf-8")
+            self.assertEqual(self.init_proj.main([str(py_repo)]), 0)
+            self.assertIn("pytest -q", (py_repo / "AGENTS.md").read_text(encoding="utf-8"))
+
+            # Empty repo
+            empty_repo = Path(tmp) / "empty"
+            empty_repo.mkdir()
+            self.assertEqual(self.init_proj.main([str(empty_repo)]), 0)
+            self.assertTrue((empty_repo / "CLAUDE.md").is_file())
+            self.assertTrue((empty_repo / ".agents" / "skills.json").is_file())
+
+
+if __name__ == "__main__":
+    unittest.main()

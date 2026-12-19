@@ -1,0 +1,3 @@
+interface:
+  display_name: "Team Reviewer"
+  short_description: "Review diffs and plans independently without editing"

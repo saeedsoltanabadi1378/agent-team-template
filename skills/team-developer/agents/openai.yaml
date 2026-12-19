@@ -1,0 +1,3 @@
+interface:
+  display_name: "Team Developer"
+  short_description: "Draft bounded patches and targeted regression tests"

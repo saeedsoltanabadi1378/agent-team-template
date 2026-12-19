@@ -1,0 +1,380 @@
+"""Run a bounded external consultation outside the project directory.
+
+Works across Windows/macOS/Linux, any repository, and any coordinator
+(Codex, Claude Code, Antigravity or OpenCode). In auto routing:
+- The coordinator's own provider is always skipped.
+- Light roles (qa, plus research/implement with --small) try OpenCode (NVIDIA) first and
+  automatically fall back to the subscription providers on any failure.
+- Heavy roles (design, review, architecture, and standard research/implement) stay on
+  Antigravity / Claude Code / Codex subscriptions.
+"""
+import argparse
+import base64
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+
+IS_WIN = sys.platform == "win32"
+IS_MAC = sys.platform == "darwin"
+
+PROVIDERS = ("antigravity", "claude", "codex", "opencode")
+SUBSCRIPTIONS = {"antigravity", "claude", "codex"}
+ALIASES = {"gemini": "antigravity", "nvidia": "opencode"}
+NVIDIA_DEFAULT_MODEL = "nvidia/nemotron-3-ultra-550b-a55b"
+LIGHT_ROLES_ALWAYS = {"qa"}
+LIGHT_ROLES_SMALL = {"qa", "research", "implement"}
+
+# Ordered subscription candidates per role: (provider, model). None = provider's configured default.
+# Consecutive candidates belong to different subscriptions so a usage limit can fail over.
+roles = {
+    "qa": ([("antigravity", "gemini-4-hydrogen-low"), ("claude", "sonnet"), ("codex", None)],
+           "Prioritize boundary tests and expected results."),
+    "research": ([("antigravity", "gemini-4-carbon-medium"), ("claude", "sonnet"), ("codex", None)],
+                 "Trace dependencies, evidence and unknowns."),
+    "implement": ([("antigravity", "gemini-4-neon-medium"), ("claude", "sonnet"), ("codex", None)],
+                  "Draft a minimal code patch and targeted tests."),
+    "review": ([("claude", "sonnet"), ("antigravity", "claude-opus-5-5-medium"), ("codex", None)],
+               "Identify concrete regressions and missing tests."),
+    "architecture": ([("antigravity", "claude-opus-5-5-high"), ("claude", "opus"), ("codex", None)],
+                     "Assess consistency boundaries, contracts and rollout risks."),
+    "design": ([("claude", "sonnet"), ("antigravity", "gemini-4-neon-medium"), ("codex", None)],
+               "Produce a concise UI/UX spec or critique covering layout, states, design-system reuse, responsiveness, accessibility, and RTL/i18n."),
+}
+SKILLS = {"research": "scout", "architecture": "architect", "implement": "developer",
+          "review": "reviewer", "qa": "qa", "design": "designer"}
+quota = re.compile(r"hit your (?:\w+ )?limit|(?:usage|session|weekly|rate|request|capacity|credit)[ _-]?limit (?:reached|exceeded)|quota (?:has been )?(?:exceeded|exhausted|reached)|out of (?:credits|usage)|resource_exhausted|rate_limit_error|too many requests|(?:http|status)[: ]+429", re.I)
+auth = re.compile(r"authentication required|authentication (?:failed|timed out)|not logged in|please (?:log ?in|sign in)|/login", re.I)
+# Host session markers are not passed to child CLIs (nested-session guards, parent server attach).
+STRIP = ("CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "ANTIGRAVITY_", "CODEX_THREAD_ID", "CODEX_SANDBOX")
+
+
+def detect_coordinator():
+    explicit = os.environ.get("TEAM_COORDINATOR", "").strip().lower()
+    if explicit:
+        return ALIASES.get(explicit, explicit)
+    if os.environ.get("ANTIGRAVITY_AGENT") or os.environ.get("ANTIGRAVITY_CONVERSATION_ID"):
+        return "antigravity"
+    if os.environ.get("CLAUDECODE"):
+        return "claude"
+    if os.environ.get("CODEX_THREAD_ID") or os.environ.get("CODEX_SANDBOX"):
+        return "codex"
+    if os.environ.get("OPENCODE") or os.environ.get("OPENCODE_CLIENT") or os.environ.get("OPENCODE_SESSION_ID"):
+        return "opencode"
+    return None
+
+
+def child_env():
+    return {k: v for k, v in os.environ.items() if not k.startswith(STRIP)}
+
+
+def codex_model():
+    model = os.environ.get("TEAM_CODEX_MODEL", "").strip()
+    if model:
+        return model
+    try:
+        import tomllib
+        with open(Path(os.environ.get("CODEX_HOME", Path.home() / ".codex")) / "config.toml", "rb") as f:
+            return tomllib.load(f).get("model")
+    except Exception:
+        return None
+
+
+def which(name, *fallbacks):
+    found = shutil.which(name)
+    if found:
+        return found
+    for path in fallbacks:
+        if Path(path).exists():
+            return str(path)
+    return name
+
+
+def agy_cli():
+    explicit = os.environ.get("TEAM_AGY_BIN", "").strip()
+    if explicit:
+        return explicit
+    if IS_WIN:
+        return which("agy.exe", Path.home() / ".gemini/bin/agy.exe", Path.home() / "AppData/Local/agy/bin/agy.exe")
+    return which("agy", Path.home() / ".gemini/bin/agy", Path.home() / ".local/bin/agy",
+                 "/usr/local/bin/agy", "/opt/homebrew/bin/agy")
+
+
+def claude_cli():
+    explicit = os.environ.get("TEAM_CLAUDE_BIN", "").strip()
+    if explicit:
+        return explicit
+    if IS_WIN:
+        return which(
+            "claude.exe",
+            Path.home() / "AppData/Roaming/npm/node_modules/@anthropic-ai/claude-code/bin/claude.exe",
+            Path.home() / ".local/bin/claude.exe",
+        )
+    return which("claude", Path.home() / ".local/bin/claude", "/usr/local/bin/claude", "/opt/homebrew/bin/claude")
+
+
+def codex_cli():
+    explicit = os.environ.get("TEAM_CODEX_BIN", "").strip()
+    if explicit:
+        return explicit
+    if IS_WIN:
+        return which("codex.exe", "codex")
+    return which("codex", Path.home() / ".local/bin/codex", "/usr/local/bin/codex", "/opt/homebrew/bin/codex")
+
+
+def opencode_cli():
+    explicit = os.environ.get("TEAM_OPENCODE_BIN", "").strip()
+    if explicit:
+        return explicit
+    if IS_WIN:
+        desktop = Path.home() / "AppData/Local/Programs/ai.opencode.desktop/resources/opencode-cli.exe"
+        if desktop.exists():
+            return str(desktop)
+        return which("opencode-cli.exe", "opencode")
+    if IS_MAC:
+        for candidate in (
+            Path("/Applications/OpenCode.app/Contents/Resources/opencode-cli"),
+            Path.home() / "Applications/OpenCode.app/Contents/Resources/opencode-cli",
+        ):
+            if candidate.exists():
+                return str(candidate)
+        return which("opencode-cli", "opencode")
+    return which("opencode-cli", "opencode", Path.home() / ".local/bin/opencode-cli", Path.home() / ".local/bin/opencode")
+
+
+def opencode_model():
+    return os.environ.get("TEAM_OPENCODE_MODEL") or os.environ.get("TEAM_NVIDIA_MODEL") or NVIDIA_DEFAULT_MODEL
+
+
+def _opencode_state_file():
+    state_root = Path(os.environ.get("XDG_STATE_HOME", str(Path.home() / ".local" / "state")))
+    return state_root / "opencode" / "service.json"
+
+
+def _read_opencode_service():
+    state = _opencode_state_file()
+    if not state.exists():
+        return None
+    try:
+        data = json.loads(state.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    url, password = data.get("url"), data.get("password")
+    return (url, password) if url and password else None
+
+
+def _wake_opencode_service():
+    subprocess.run(
+        [opencode_cli(), "api", "GET", "/api/info"],
+        capture_output=True, env=child_env(), encoding="utf-8", errors="replace", timeout=20,
+    )
+    return _read_opencode_service()
+
+
+def consult_opencode(model, prompt):
+    """Return (returncode, reply, stderr) via OpenCode's stateless generate endpoint."""
+    svc = _read_opencode_service() or _wake_opencode_service()
+    if not svc:
+        return 1, "", "OpenCode service state missing; check opencode-cli"
+    body = json.dumps({"prompt": prompt, "model": {"providerID": "nvidia", "id": model}}).encode("utf-8")
+    for attempt in range(2):
+        url, password = svc
+        token = base64.b64encode(f"opencode:{password}".encode("utf-8")).decode("ascii")
+        req = urllib.request.Request(
+            url.rstrip("/") + "/api/experimental/generate/text",
+            data=body,
+            method="POST",
+            headers={"Authorization": "Basic " + token, "Content-Type": "application/json"},
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=150) as resp:
+                payload = json.loads(resp.read().decode("utf-8", "replace"))
+                text = (payload.get("data") or {}).get("text", "").strip()
+                return 0, text, ""
+        except urllib.error.HTTPError as e:
+            if e.code == 404 and attempt == 0:
+                time.sleep(0.5)
+                continue
+            return e.code, "", e.read().decode("utf-8", "replace").strip()
+        except (urllib.error.URLError, TimeoutError, OSError) as e:
+            timed_out = isinstance(e, TimeoutError) or (
+                isinstance(e, urllib.error.URLError) and isinstance(getattr(e, "reason", None), TimeoutError)
+            )
+            if attempt == 0 and not timed_out:
+                svc = _wake_opencode_service()
+                if svc:
+                    continue
+            return 1, "", str(e)
+    return 1, "", "OpenCode request failed"
+
+
+def consult(provider, model, prompt):
+    """Return (returncode, reply, stderr)."""
+    if provider == "opencode":
+        return consult_opencode(model, prompt)
+    with tempfile.TemporaryDirectory() as cwd:
+        stdin, timeout, last = prompt, 150, None
+        if provider == "antigravity":
+            command = [agy_cli(), "--sandbox", "--disable-slash-commands", "--model", model,
+                       "--print-timeout", "120s", "--print", prompt]
+            stdin = ""
+        elif provider == "claude":
+            command = [claude_cli(), "--model", model, "--tools", "", "--strict-mcp-config",
+                       "--no-session-persistence", "-p"]
+        else:
+            # User config is ignored so no MCP servers/connectors reach the advisor; auth still loads.
+            last = Path(cwd) / "last-message.txt"
+            command = [codex_cli(), "exec", "--sandbox", "read-only",
+                       "--skip-git-repo-check", "--ephemeral", "--ignore-user-config",
+                       "--ignore-rules", "--color", "never", "-o", str(last)]
+            if model:
+                command += ["-m", model]
+            command.append("-")
+            timeout = 300
+        result = subprocess.run(command, cwd=cwd, input=stdin, capture_output=True, env=child_env(),
+                                encoding="utf-8", errors="replace", timeout=timeout)
+        reply = result.stdout.strip()
+        if last is not None:
+            reply = last.read_text(encoding="utf-8", errors="replace").strip() if last.exists() else ""
+            if result.returncode:
+                reply = reply or result.stdout.strip()
+        return result.returncode, reply, result.stderr
+
+
+def route(role, brief, coordinator, provider="auto", ticket="UNTICKETED", coordinator_exhausted=False,
+          small=False, skills_dir=None, skill_prefix="team-"):
+    base_candidates, task = roles[role]
+    if provider == "opencode":
+        candidates = [("opencode", None)]
+    else:
+        candidates = list(base_candidates)
+        if provider == "auto" and coordinator != "opencode" and (
+            role in LIGHT_ROLES_ALWAYS or (small and role in LIGHT_ROLES_SMALL)
+        ):
+            candidates.insert(0, ("opencode", None))
+
+    skills_root = Path(skills_dir) if skills_dir else Path(__file__).resolve().parents[2]
+    path = skills_root / (skill_prefix + SKILLS[role]) / "SKILL.md"
+    instructions = path.read_text(encoding="utf-8").split("---", 2)[2].strip()
+    prompt = instructions + "\n" + task + " Use only supplied data. No tools, files or actions. Be concise. Data:\n" + brief
+
+    sub_exhausted = 0
+    for name, model in candidates:
+        if provider == "auto" and name == coordinator:
+            continue  # the coordinator's own provider is reserved for the coordinator and its native workers
+        if provider not in ("auto", name):
+            continue
+        if name == "opencode":
+            model = model or opencode_model()
+            print(f"{role}: opencode nvidia/{model} [coordinator={coordinator}]", file=sys.stderr)
+        else:
+            model = model or (codex_model() if name == "codex" else None)
+            print(f"{role}: {name} {model or '(default model)'} [coordinator={coordinator}]", file=sys.stderr)
+
+        try:
+            code, reply, err = consult(name, model, prompt)
+        except (OSError, subprocess.TimeoutExpired) as error:
+            if name == "opencode" and provider == "auto":
+                print(f"opencode: unavailable/failed ({type(error).__name__}); falling back", file=sys.stderr)
+            else:
+                print(f"{name}: {type(error).__name__}", file=sys.stderr)
+            continue
+
+        diagnostic = err + "\n" + reply if code else reply[:200]
+        is_quota = (name == "opencode" and code == 429) or bool(code and quota.search(diagnostic))
+        is_auth = (name == "opencode" and code == 401) or bool(code and auth.search(diagnostic))
+
+        if name == "opencode":
+            if is_quota:
+                if provider == "auto":
+                    print("opencode: usage limit; falling back", file=sys.stderr)
+                    continue
+                print("opencode: usage limit", file=sys.stderr)
+                return 75
+            if is_auth:
+                if provider == "auto":
+                    print("opencode: unavailable/not signed in; falling back", file=sys.stderr)
+                    continue
+                print("opencode: not signed in / NVIDIA key missing in OpenCode", file=sys.stderr)
+                return 1
+            if code or not reply:
+                detail = f"exit {code}" if code else "empty reply"
+                if provider == "auto":
+                    print(f"opencode: unavailable/failed ({detail}); falling back", file=sys.stderr)
+                    continue
+                print(f"opencode: failed ({detail}); check OpenCode/NVIDIA provider", file=sys.stderr)
+                return 1
+            print(reply)
+            return 0
+
+        if is_quota:
+            sub_exhausted += 1
+            print(f"{name}: usage limit", file=sys.stderr)
+            continue
+        if is_auth:
+            print(f"{name}: not signed in for this environment (CLI login missing; check GEMINI_HOME/CODEX_HOME/"
+                  "CLAUDE_CONFIG_DIR of the coordinator host)", file=sys.stderr)
+            return 1
+        if code or not reply:
+            print(f"{name}: failed (exit {code}); check provider", file=sys.stderr)
+            return 1
+        print(reply)
+        return 0
+
+    required_subs = len(SUBSCRIPTIONS - ({coordinator} if coordinator in SUBSCRIPTIONS else set()))
+    if provider == "auto" and coordinator_exhausted and sub_exhausted >= required_subs:
+        paid_mod = sys.modules.get("paid")
+        if paid_mod is None:
+            scripts_dir = str(Path(__file__).resolve().parent)
+            if scripts_dir not in sys.path:
+                sys.path.insert(0, scripts_dir)
+            import paid as paid_mod
+        return paid_mod.fallback(prompt, ticket)
+    print(f"No remaining advisor; coordinator ({coordinator}) should use its native workers or report the blocker.",
+          file=sys.stderr)
+    return 75
+
+
+def main(argv=None, default_skills_dir=None, default_skill_prefix="team-",
+         ticket_pattern=r"[A-Z0-9][A-Z0-9_-]{0,31}",
+         ticket_error="Expected ticket/bucket key matching [A-Z0-9][A-Z0-9_-]{0,31} (e.g. PROJ-42 or UNTICKETED)"):
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("role", choices=roles)
+    parser.add_argument("--coordinator", type=str.lower, choices=PROVIDERS + tuple(ALIASES),
+                        help="host running this workflow; default: $TEAM_COORDINATOR or auto-detect")
+    parser.add_argument("--provider", type=str.lower, choices=("auto",) + PROVIDERS + tuple(ALIASES),
+                        default="auto")
+    parser.add_argument("--ticket", "--bucket", dest="ticket", default="UNTICKETED", type=str.upper,
+                        help="budget bucket / issue key (e.g. PROJ-42, GH-99, UNTICKETED)")
+    parser.add_argument("--coordinator-exhausted", "--codex-exhausted", dest="coordinator_exhausted",
+                        action="store_true",
+                        help="coordinator's own subscription has no worker left (enables paid Sonnet fallback)")
+    parser.add_argument("--small", action="store_true",
+                        help="Route light research/implement drafts to OpenCode (NVIDIA) first; qa always tries it first in auto mode")
+    parser.add_argument("--skills-dir", default=default_skills_dir,
+                        help="Override root directory containing role skills")
+    parser.add_argument("--skill-prefix", default=default_skill_prefix,
+                        help="Override role skill directory prefix (e.g. team-)")
+    args = parser.parse_args(argv)
+    if not re.fullmatch(ticket_pattern, args.ticket):
+        parser.error(ticket_error)
+    coordinator = ALIASES.get(args.coordinator, args.coordinator) if args.coordinator else detect_coordinator()
+    if coordinator not in PROVIDERS:
+        parser.error("Cannot detect the coordinator; pass --coordinator codex|claude|antigravity|opencode")
+    provider = ALIASES.get(args.provider, args.provider)
+    brief = sys.stdin.read(12001).strip()
+    if not brief or len(brief) > 12000:
+        parser.error("Provide 1-12000 characters on stdin.")
+    return route(args.role, brief, coordinator, provider, args.ticket, args.coordinator_exhausted, args.small,
+                 args.skills_dir, args.skill_prefix)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

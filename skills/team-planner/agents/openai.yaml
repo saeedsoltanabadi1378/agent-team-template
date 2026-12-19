@@ -1,0 +1,3 @@
+interface:
+  display_name: "Team Planner"
+  short_description: "Plan, clarify, and resume tasks using persistent local plans"

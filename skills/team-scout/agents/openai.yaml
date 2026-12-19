@@ -1,0 +1,3 @@
+interface:
+  display_name: "Team Scout"
+  short_description: "Trace code behavior and dependencies read-only"

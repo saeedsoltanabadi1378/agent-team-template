@@ -1,0 +1,3 @@
+interface:
+  display_name: "Team QA"
+  short_description: "Design risk-prioritized boundary and regression tests"

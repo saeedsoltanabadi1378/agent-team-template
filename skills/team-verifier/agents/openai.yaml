@@ -1,0 +1,3 @@
+interface:
+  display_name: "Team Verifier"
+  short_description: "Verify integrated changes locally with targeted checks"

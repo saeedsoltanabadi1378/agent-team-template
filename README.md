@@ -1,0 +1,86 @@
+# Agent Team Template
+
+A cross-platform (Windows, macOS, Linux), zero-dependency Python 3 template for running a multi-model AI coding workflow across **Antigravity**, **Claude Code**, **Codex**, and **OpenCode** in any repository.
+
+## Quick start (new machine)
+
+```bash
+git clone <your-private-repo-url> agent-team-template
+cd agent-team-template
+python3 install.py          # Windows: python install.py
+python3 install.py --doctor # verify links, rules, CLIs, and optional key status
+```
+
+`install.py` wires a single canonical copy of all 9 skills into:
+- `~/.agents/skills/` (shared root)
+- `~/.codex/skills/` (directory junctions on Windows, symlinks on macOS/Linux)
+- `~/.claude/skills/` (junctions/symlinks; also watched by OpenCode)
+- `~/.gemini/config/skills.json` (Antigravity global skill discovery)
+
+It also idempotently adds a marked `<!-- agent-team:start --> ... <!-- agent-team:end -->` block to each host's global rules file (`~/.codex/AGENTS.md`, `~/.claude/CLAUDE.md`, `~/.gemini/config/AGENTS.md`, `~/.config/opencode/AGENTS.md`) without overwriting your existing personal rules.
+
+Flags: `--copy`, `--replace`, `--no-backup`, `--uninstall`, `--doctor`, `--dry-run`, `--home <dir>`.
+
+## Bootstrap any repository
+
+```bash
+python3 init_project.py /path/to/repo          # Windows: python init_project.py C:\path\to\repo
+```
+
+`init_project.py`:
+- Auto-detects Node.js, .NET, Python, Go, Rust, Flutter, Maven, or Gradle to pre-fill build/test hints.
+- Creates `AGENTS.md`, `CLAUDE.md`, and `.agents/skills.json` (skips existing files unless `--force` is passed).
+- Adds `.agents/plans/` to `.gitignore` so local plans are never committed.
+
+## Workflow overview
+
+Trigger the workflow in any host opened at a repo root by asking for the **`team`** workflow (e.g. `Use the team workflow to do PROJ-42`).
+
+### Coordinators & advisor routing (`advisor.py`)
+
+Any of the four hosts can coordinate; `auto` routing always skips the coordinator's own provider:
+
+| Tier | Role | Routing order (`auto`) | Notes |
+|---|---|---|---|
+| Light | `qa` | OpenCode (`nvidia/nemotron-3-ultra-550b-a55b`) -> Antigravity -> Claude -> Codex | Automatic; free-tier failures fall back to subscriptions |
+| Light | `research --small` | OpenCode (`nvidia/nemotron-3-ultra-550b-a55b`) -> Antigravity -> Claude -> Codex | Opt-in lightweight brief |
+| Light | `implement --small` | OpenCode (`nvidia/nemotron-3-ultra-550b-a55b`) -> Antigravity -> Claude -> Codex | Opt-in small draft |
+| Standard | `research` | Antigravity -> Claude -> Codex | Subscriptions only |
+| Standard | `implement` | Antigravity -> Claude -> Codex | Subscriptions only |
+| UI / FE | `design` | Claude (`sonnet`) -> Antigravity (`gemini-4-neon-medium`) -> Codex | Frontend/UI tasks only; skipped on backend-only work |
+| Heavy | `review` | Claude (`sonnet`) -> Antigravity (`claude-opus-5-5-medium`) -> Codex | Subscriptions only |
+| Deep | `architecture` | Antigravity (`claude-opus-5-5-high`) -> Claude (`opus`) -> Codex | Subscriptions only |
+
+### Included skills (9)
+
+- `team` — coordinator rules + `scripts/advisor.py` + `scripts/paid.py`
+- `team-planner` — local plans under `.agents/plans/<KEY>/` + `scripts/plan.py`
+- `team-scout`, `team-architect`, `team-designer`, `team-developer`, `team-qa`, `team-reviewer`, `team-verifier`
+
+### Optional paid API fallback (`paid.py`)
+
+Direct Anthropic API (`claude-sonnet-4-6`) fallback only runs when `--coordinator-exhausted` is passed **and** all non-coordinator paid subscriptions hit usage limits. Store a key securely on any OS with:
+
+```bash
+python3 setup_paid_key.py   # Windows DPAPI | macOS Keychain | Linux 0600 file
+```
+
+Ledger defaults to `~/.config/agent-team/budget.sqlite3` ($1 reservation; caps: $5/task, $10/day, $100/month in local timezone or `TEAM_BUDGET_TZ_OFFSET`). Override via `TEAM_API_BUDGET_DB`.
+
+### Mandatory completion report
+
+Every completed task (solo or delegated) ends its chat reply — and updates `.agents/plans/<id>/progress.md` when a plan exists — with an **Agents & models** table listing actual host, model, outcome, and work done. Never include agent/model attribution in issue-tracker comments.
+
+## Environment variable overrides
+
+- `TEAM_COORDINATOR` — explicit coordinator host (`antigravity`, `claude`, `codex`, `opencode`)
+- `TEAM_CODEX_MODEL`, `TEAM_OPENCODE_MODEL`, `TEAM_NVIDIA_MODEL` — model overrides
+- `TEAM_AGY_BIN`, `TEAM_CLAUDE_BIN`, `TEAM_CODEX_BIN`, `TEAM_OPENCODE_BIN` — custom CLI binary paths
+- `TEAM_API_BUDGET_DB`, `TEAM_BUDGET_TZ_OFFSET` — budget ledger path and UTC hour offset
+- `TEAM_ANTHROPIC_API_KEY`, `TEAM_ANTHROPIC_KEY_FILE` — optional API key overrides
+
+## Tests
+
+```bash
+python3 -m unittest discover -s tests -v
+```
