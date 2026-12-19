@@ -1,4 +1,4 @@
-﻿import { chromium } from "playwright";
+import { chromium } from "playwright";
 import assert from "node:assert/strict";
 const b = await chromium.launch({
   channel: process.env.BROWSER_CHANNEL || "chrome",
@@ -33,7 +33,7 @@ try {
     await p.waitForSelector(".office .brief", { timeout: 7000 });
     assert.equal(await sessions.inputValue(), initial);
   }
-  assert.match(await p.locator(".brief").first().innerText(), /MODEL/);
+  assert.match(await p.locator(".roster .brief").first().innerText(), /MODEL/);
   if (await p.locator(".runs button").count()) {
     await p.locator(".runs button").first().click();
     assert.equal(await p.locator("dialog h3").innerText(), "Run history");
@@ -52,6 +52,16 @@ try {
   await p.getByRole("button", { name: "Tools", exact: true }).click();
   await p.getByRole("button", { name: "Overlaps only" }).click();
   assert((await p.locator(".rail i.multi").count()) > 0);
+  assert.equal(await p.locator(".station").count(), 5);
+  assert.equal(await p.locator(".roster .current").count(), 5);
+  await p.getByLabel("Expand office").click();
+  assert.equal(await p.locator(".roster").count(), 0);
+  await p.getByLabel("Show team panel").click();
+  await p.locator(".roster button").first().hover();
+  assert.equal(
+    await p.locator(".floor button[data-highlight=true]").count(),
+    1,
+  );
   await p.locator(".office button").first().click();
   assert(await p.locator("dialog").isVisible());
   await p.keyboard.press("Escape");
