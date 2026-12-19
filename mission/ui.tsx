@@ -66,6 +66,11 @@ function demo(names, now) {
     cost: 0.02,
   }));
 }
+// Sidebar label: local nickname, then the source's own title, then a short id.
+const sessionName = (c, aliases) =>
+  aliases[c.key] ||
+  c.title ||
+  "Untitled " + c.name + " session \u00b7 " + (c.ref || c.key).slice(-8);
 const label = (e) =>
   [e?.type, e?.operation, e?.payload?.tool, e?.payload?.file, e?.phase]
     .filter(Boolean)
@@ -136,8 +141,7 @@ const SessionList = React.memo(function SessionList({
   return (
     <div ref={list} className="session-list">
       {entries.map((c) => {
-        const title =
-          aliases[c.key] || [c.name, c.provider].filter(Boolean).join(" / ");
+        const title = sessionName(c, aliases);
         const time = new Date(c.t);
         return (
           <button
@@ -149,8 +153,8 @@ const SessionList = React.memo(function SessionList({
           >
             <b>{title}</b>
             <small>
-              {aliases[c.key] ? c.name + " / " : ""}
-              {(c.ref || c.key).slice(-10)}
+              {[c.name, c.provider].filter(Boolean).join(" / ")}
+              {aliases[c.key] && c.title ? " / " + c.title : ""}
             </small>
             <time
               dateTime={
@@ -238,6 +242,7 @@ function App() {
             c.key,
             c.name,
             c.provider,
+            c.title,
             aliases[c.key],
             new Date(c.t).toLocaleString(),
           ]
@@ -485,7 +490,7 @@ function App() {
               {sim
                 ? "Synthetic events"
                 : current
-                  ? current.name + " / " + (current.ref || key).slice(-10)
+                  ? sessionName(current, aliases)
                   : "Local"}
             </span>
             {!sim && current && (

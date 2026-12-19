@@ -17,6 +17,57 @@ const safe = (x) =>
   !/(sk-|ghp_|github_pat_|AIza|token|secret|password|bearer|AKIA|eyJ)/i.test(x)
     ? x
     : null;
+const secretish =
+  /(sk-[\w-]{8,}|ghp_\w+|github_pat_\w+|AIza[\w-]+|AKIA[A-Z0-9]+|eyJ[\w.-]{10,}|(bearer|token|secret|password|api[_-]?key)\s*[:=]\s*\S+)/gi;
+// Human session title: display text only, secrets redacted, control chars stripped.
+export const title = (x) => {
+  if (typeof x !== "string") return null;
+  const t = x
+    .replace(/[\u0000-\u001f\u007f]+/g, " ")
+    .replace(secretish, "[redacted]")
+    .replace(/\s+/g, " ")
+    .trim();
+  return t ? (t.length > 90 ? t.slice(0, 89) + "\u2026" : t) : null;
+};
+const titles = new Map();
+// Claude Code writes custom-title / ai-title records; read the head and tail only.
+function claudeTitle(path, size, mtimeMs) {
+  const hit = titles.get(path);
+  if (hit?.mtimeMs === mtimeMs) return hit.title;
+  let found = null;
+  const fd = fs.openSync(path, "r");
+  try {
+    for (const start of [Math.max(0, size - 262144), 0]) {
+      const buf = Buffer.alloc(Math.min(size - start, 262144));
+      fs.readSync(fd, buf, 0, buf.length, start);
+      const text = buf.toString();
+      for (const m of text.matchAll(
+        /"type":"(custom-title|ai-title)","(?:customTitle|aiTitle)":("(?:[^"\\]|\\.)*")/g,
+      )) {
+        const v = parse(m[2]);
+        if (m[1] === "custom-title" || !found) found = v;
+      }
+      if (found || start === 0) break;
+    }
+  } finally {
+    fs.closeSync(fd);
+  }
+  titles.set(path, { mtimeMs, title: title(found) });
+  return titles.get(path).title;
+}
+function codexTitles(home) {
+  const out = new Map();
+  const path = join(
+    process.env.CODEX_HOME || join(home, ".codex"),
+    "session_index.jsonl",
+  );
+  if (!fs.existsSync(path)) return out;
+  for (const line of fs.readFileSync(path, "utf8").split("\n")) {
+    const r = parse(line);
+    if (r?.id && r.thread_name) out.set(r.id, title(r.thread_name));
+  }
+  return out;
+}
 const file = (x) => (x ? safe(basename(String(x))) : null);
 function event(provider, sessionId, t, type, extra = {}) {
   const timestamp = new Date(t).getTime();
@@ -367,7 +418,7 @@ export function t3(db, selected = null) {
   return out;
 }
 const cache = new Map();
-function logs(root, p, catalog, key) {
+function logs(root, p, catalog, key, names = new Map()) {
   const list = [];
   function walk(dir, depth) {
     if (depth > 6) return;
@@ -389,14 +440,17 @@ function logs(root, p, catalog, key) {
       .update(item.path)
       .digest("hex")
       .slice(0, 20);
-    catalog.push({
-      key: item.key,
-      name: p,
-      t: item.mtimeMs,
-      ref: safe(
-        basename(item.path).match(/[a-f0-9-]{32,36}(?=\.jsonl$)/i)?.[0],
-      ),
-    });
+    const ref = safe(
+      basename(item.path).match(/[a-f0-9-]{32,36}(?=\.jsonl$)/i)?.[0],
+    );
+    let label = null;
+    try {
+      label =
+        p === claude
+          ? claudeTitle(item.path, item.size, item.mtimeMs)
+          : (ref && names.get(ref)) || null;
+    } catch {}
+    catalog.push({ key: item.key, name: p, t: item.mtimeMs, ref, title: label });
   }
   return list
     .filter((x) => x.key === key)
@@ -445,7 +499,9 @@ export function snapshot(home = homedir(), key = "") {
     [codex, join(process.env.CODEX_HOME || join(home, ".codex"), "sessions")],
     [gemini, join(home, ".gemini/tmp")],
   ])
-    read(p, path, (x) => logs(x, p, catalog, key));
+    read(p, path, (x) =>
+      logs(x, p, catalog, key, p === codex ? codexTitles(home) : undefined),
+    );
   for (const [name, path, fn] of [
     ["T3", ".t3/userdata/statev2.sqlite", t3],
     [open, ".local/share/opencode/opencode.db", openEvents],
@@ -456,8 +512,8 @@ export function snapshot(home = homedir(), key = "") {
         const ids = db
           .prepare(
             name === "T3"
-              ? "select thread_id id,max(requested_at) t,provider from orchestration_v2_projection_runs group by thread_id"
-              : "select id,time_updated t from session_v2",
+              ? "select r.thread_id id,max(r.requested_at) t,r.provider,max(th.title) title from orchestration_v2_projection_runs r left join orchestration_v2_projection_threads th on th.thread_id=r.thread_id group by r.thread_id"
+              : "select id,time_updated t,title from session_v2",
           )
           .all();
         for (const r of ids) {
@@ -468,6 +524,7 @@ export function snapshot(home = homedir(), key = "") {
             name,
             ref: safe(r.id),
             provider: safe(r.provider),
+            title: title(r.title),
             t: typeof r.t === "number" ? r.t : Date.parse(r.t),
           });
         }

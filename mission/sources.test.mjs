@@ -1,7 +1,7 @@
 ﻿import test from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
-import { jsonEvents, openEvents } from "./sources.mjs";
+import { jsonEvents, openEvents, title } from "./sources.mjs";
 const timestamp = "2026-12-20T12:00:00Z";
 test("Claude keeps edit basename and drops body", () => {
   const rows = jsonEvents(
@@ -123,4 +123,38 @@ test("invocation, read and request have distinct evidence without raw arguments"
   );
   assert.deepEqual(evidence("Skill", { skill: "sk-private" }), {});
   assert.deepEqual(evidence("Bash", { command: "echo team-qa" }), {});
+});
+test("sessions carry source titles, redacted", () => {
+  const home = mkdtempSync(join(tmpdir(), "amc-"));
+  try {
+    const id = "11111111-2222-3333-4444-555555555555";
+    const cdir = join(home, ".claude/projects/p");
+    mkdirSync(cdir, { recursive: true });
+    writeFileSync(
+      join(cdir, id + ".jsonl"),
+      [
+        { type: "ai-title", aiTitle: "Auto title", sessionId: id },
+        { type: "custom-title", customTitle: "Fix login", sessionId: id },
+      ]
+        .map((r) => JSON.stringify(r))
+        .join("\n"),
+    );
+    const xdir = join(home, ".codex/sessions/2026");
+    mkdirSync(xdir, { recursive: true });
+    writeFileSync(join(xdir, "rollout-" + id + ".jsonl"), "");
+    writeFileSync(
+      join(home, ".codex/session_index.jsonl"),
+      JSON.stringify({ id, thread_name: "Deploy password=hunter2" }),
+    );
+    const prev = process.env.CODEX_HOME;
+    delete process.env.CODEX_HOME;
+    const { catalog } = snapshot(home);
+    if (prev !== undefined) process.env.CODEX_HOME = prev;
+    const by = Object.fromEntries(catalog.map((c) => [c.name, c.title]));
+    assert.equal(by["Claude Code"], "Fix login");
+    assert.equal(by.Codex, "Deploy [redacted]");
+    assert.equal(title("  "), null);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
 });
