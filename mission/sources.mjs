@@ -120,6 +120,7 @@ function tool(name, args) {
   };
 }
 export function jsonEvents(p, rows, id) {
+  const starts = new Map();
   let ctx = {},
     out = [];
   for (const r of rows) {
@@ -158,8 +159,17 @@ export function jsonEvents(p, rows, id) {
           token_count: "usage",
           user_message: "assignment",
         }[a.type];
-        if (kind)
-          add(kind, { tokens: a.info?.total_token_usage?.total_tokens });
+        if (a.type === "task_started" && a.turn_id) starts.set(a.turn_id, t);
+        if (kind) {
+          const closed = ["task_complete", "turn_aborted"].includes(a.type);
+          add(kind, {
+            tokens: a.info?.total_token_usage?.total_tokens,
+            interval: closed
+              ? timing(starts.get(a.turn_id), t, "closed")
+              : null,
+          });
+          if (closed) starts.delete(a.turn_id);
+        }
       }
       if (a.type === "function_call" || a.type === "custom_tool_call") {
         const args = parse(a.arguments);
@@ -247,6 +257,13 @@ function parse(x) {
     return null;
   }
 }
+function timing(start, end, status) {
+  const from = Date.parse(start),
+    to = Date.parse(end);
+  if (!Number.isFinite(from)) return null;
+  if (status === "running" && !end) return { from, to: null };
+  return to > from ? { from, to } : null;
+}
 export function t3(db, selected = null) {
   const out = [],
     runs = new Map();
@@ -276,12 +293,14 @@ export function t3(db, selected = null) {
   );
   for (const r of db
     .prepare(
-      "select provider_thread_id,run_id,thread_id,provider,status,requested_at,completed_at,json_extract(payload_json,'$.modelSelection.model') model from orchestration_v2_projection_runs where (? is null or thread_id=?) order by rowid desc limit 100",
+      "select provider_thread_id,run_id,thread_id,provider,status,requested_at,json_extract(payload_json,'$.startedAt') started,completed_at,json_extract(payload_json,'$.modelSelection.model') model from orchestration_v2_projection_runs where (? is null or thread_id=?) order by rowid desc limit 100",
     )
     .all(selected, selected)) {
     const p = names[r.provider];
     if (!p) continue;
-    const add = (t, k, x) =>
+    const add = (t, k, x) => {
+      if (x?.toolInterval?.to === null && r.status !== "running")
+        x.toolInterval = null;
       out.push(
         event(p, r.thread_id, t, k, {
           source: "T3",
@@ -293,8 +312,12 @@ export function t3(db, selected = null) {
           ...x,
         }),
       );
+    };
     runs.set(r.run_id, add);
-    add(r.requested_at, "assignment");
+    add(r.requested_at, "assignment", {
+      interval: timing(r.started, r.completed_at, r.status),
+      runStatus: safe(r.status),
+    });
     if (r.completed_at)
       add(
         r.completed_at,
@@ -307,7 +330,7 @@ export function t3(db, selected = null) {
   }
   for (const r of db
     .prepare(
-      "select run_id,updated_at,type,status,json_extract(payload_json,'$.input') args,json_extract(payload_json,'$.fromProviderThreadIds[0]') origin,json_extract(payload_json,'$.toolName') tool,json_extract(payload_json,'$.fileName') filename from orchestration_v2_projection_turn_items where (? is null or thread_id=?) order by rowid desc limit 600",
+      "select run_id,updated_at,type,status,json_extract(payload_json,'$.startedAt') started,json_extract(payload_json,'$.completedAt') finished,json_extract(payload_json,'$.input') args,json_extract(payload_json,'$.fromProviderThreadIds[0]') origin,json_extract(payload_json,'$.toolName') tool,json_extract(payload_json,'$.fileName') filename from orchestration_v2_projection_turn_items where (? is null or thread_id=?) order by rowid desc limit 600",
     )
     .all(selected, selected)
     .reverse()) {
@@ -327,6 +350,9 @@ export function t3(db, selected = null) {
           r.tool,
           r.type === "command_execution" ? { cmd: r.args } : parse(r.args),
         ),
+        toolInterval: ["terminal", "tool", "file"].includes(k)
+          ? timing(r.started, r.finished, r.status)
+          : null,
         operation: r.type === "command_execution" ? operation(r.args) : null,
         phase:
           r.status === "completed"
@@ -445,6 +471,7 @@ export function snapshot(home = homedir(), key = "") {
             t: typeof r.t === "number" ? r.t : Date.parse(r.t),
           });
         }
+        if (name === "T3" && key === "all-t3") return t3(db, null);
         const selected = ids.find((r) => name + ":" + r.id === key);
         return selected ? fn(db, selected.id) : [];
       } finally {

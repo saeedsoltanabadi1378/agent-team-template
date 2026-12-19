@@ -450,3 +450,142 @@ dialog .rows {
     width: 100%;
   }
 }
+.parallel-controls,
+.counts {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 0 20px 16px;
+}
+.parallel-controls button,
+.parallel-controls select {
+  font-size: 12px;
+  padding: 7px 12px;
+}
+.parallel-controls button[aria-pressed="true"] {
+  background: #203a39;
+  border-color: #498679;
+  color: #7defcf;
+}
+.counts {
+  gap: 18px;
+  font-size: 13px;
+}
+.counts b {
+  color: #73e7c0;
+}
+.timeline {
+  overflow: auto;
+  max-height: 380px;
+  background: #10151d;
+  border-block: 1px solid #26303d;
+}
+.canvas {
+  min-width: 740px;
+  padding-right: 20px;
+}
+.track {
+  display: grid;
+  grid-template-columns: 205px 1fr;
+  border-bottom: 1px solid #ffffff0b;
+}
+.agentlabel,
+.axis > small {
+  padding: 11px 20px;
+  display: grid;
+  gap: 3px;
+}
+.agentlabel > * {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.agentlabel {
+  background: #151b25;
+  position: sticky;
+  left: 0;
+  z-index: 1;
+}
+.axis {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: #1b222e;
+}
+.axis > div {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.axis time {
+  font: 11px monospace;
+}
+.rail {
+  position: relative;
+  background: linear-gradient(90deg, #344050 1px, transparent 1px) 0 0/25% 100%;
+}
+.rail i {
+  position: absolute;
+  inset-block: 0;
+  background: #f0b26522;
+}
+.rail i.multi {
+  background: #56e1c02b;
+}
+.rail button {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  height: 30px;
+  border: 0;
+  border-radius: 5px;
+  min-width: 3px;
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: left;
+  text-indent: 9px;
+  color: #0a1822;
+  font-size: 12px;
+  font-weight: 650;
+  padding: 0;
+}
+.rail button:hover,
+.rail button:focus-visible {
+  outline: 2px solid white;
+  z-index: 1;
+}
+.ongoing {
+  background-image: repeating-linear-gradient(
+    120deg,
+    transparent 0 9px,
+    #fff4 9px 14px
+  );
+  background-size: 32px 100%;
+  animation: drift 2s linear infinite;
+}
+@keyframes drift {
+  to {
+    background-position: 32px 0;
+  }
+}
+.keyMulti,
+.keySingle {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  background: #378675;
+}
+.keySingle {
+  background: #976e40;
+}
+@media (min-width: 1100px) {
+  .parallel-controls {
+    position: absolute;
+    top: 14px;
+    right: 0;
+  }
+}

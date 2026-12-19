@@ -41,6 +41,17 @@ try {
   }
   const before = await p.locator(".rows time").first().getAttribute("title");
   await p.getByText("Demo mode").click();
+  assert.equal(await p.locator(".rail button").count(), 5);
+  assert.match(
+    await p.locator(".counts").innerText(),
+    /Peak 4 runs \/ 4 agents/,
+  );
+  await p.locator(".rail button").first().click();
+  assert.equal(await p.locator("dialog h3").innerText(), "Run history");
+  await p.keyboard.press("Escape");
+  await p.getByRole("button", { name: "Tools", exact: true }).click();
+  await p.getByRole("button", { name: "Overlaps only" }).click();
+  assert((await p.locator(".rail i.multi").count()) > 0);
   await p.locator(".office button").first().click();
   assert(await p.locator("dialog").isVisible());
   await p.keyboard.press("Escape");

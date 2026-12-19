@@ -1,3 +1,4 @@
+import { Parallel } from "./parallel";
 import React, { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
@@ -39,7 +40,15 @@ function demo(names, now) {
     source: "Demo",
     project: "Orbit",
     timestamp: now - 1000 * i,
-    start: now - 95000,
+    start: now - [125000, 91000, 68000, 103000, 16000][i],
+    interval: {
+      from: now - [125000, 91000, 68000, 103000, 16000][i],
+      to: i === 3 ? now - 32000 : i === 4 ? now - 3000 : null,
+    },
+    toolInterval: {
+      from: now - [58000, 50000, 45000, 61000, 13000][i],
+      to: i === 3 ? now - 36000 : i === 4 ? now - 8000 : null,
+    },
     type: ["assignment", "message", "tool", "completion", "waiting"][i],
     status: ["working", "communicating", "thinking", "completed", "waiting"][i],
     dependencies: i === 4 ? ["D-1", "D-3"] : [],
@@ -236,7 +245,9 @@ function App() {
       return {};
     }
   });
-  const catalog = data.catalog || [];
+  const catalog = data.catalog?.some((c) => c.name === "T3")
+    ? [{ key: "all-t3", name: "All T3 sessions", t: 0 }, ...data.catalog]
+    : data.catalog || [];
   const matches = catalog.filter(
     (c) =>
       (!source || c.name === source) &&
@@ -455,9 +466,15 @@ function App() {
             )}
             {matches.map((c) => (
               <option key={c.key} value={c.key}>
-                {aliases[c.key] ? aliases[c.key] + " / " : ""}
-                {c.name} {c.provider} · {new Date(c.t).toLocaleString()} ·{" "}
-                {(c.ref || c.key).slice(-10)}
+                {c.key === "all-t3" ? (
+                  "All T3 sessions"
+                ) : (
+                  <>
+                    {aliases[c.key] ? aliases[c.key] + " / " : ""}
+                    {c.name} {c.provider} · {new Date(c.t).toLocaleString()} ·{" "}
+                    {(c.ref || c.key).slice(-10)}
+                  </>
+                )}
               </option>
             ))}
           </select>
@@ -497,6 +514,15 @@ function App() {
           </article>
         ))}
       </div>
+      <Parallel
+        key={sim ? "demo" : key}
+        rows={rows}
+        now={now}
+        pick={pick}
+        all={!sim && key === "all-t3"}
+        aliases={aliases}
+        demo={sim}
+      />
       {!sim && data.warnings.map((w) => <p key={w}>{w}</p>)}
       <details open>
         <summary>
@@ -724,7 +750,13 @@ function App() {
           </button>
           <h2 style={{ color: a.color }}>{a.name}</h2>
           {Object.entries({
-            Status: a.state,
+            Status: a.e?.runStatus || a.state,
+            Started: a.e?.interval?.from
+              ? new Date(a.e.interval.from).toLocaleString()
+              : undefined,
+            Finished: a.e?.interval?.to
+              ? new Date(a.e.interval.to).toLocaleString()
+              : undefined,
             Model: a.e?.model || a.model,
             Agent: a.e?.agentId,
             Activity: action(a.e),

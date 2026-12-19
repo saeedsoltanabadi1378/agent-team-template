@@ -6,6 +6,14 @@ The initial view pins the most recently started T3 conversation, falling back to
 
 Each desk shows a provider thread, its model, status and recent operation. Select a desk to inspect its events. The colored run strip goes from oldest to newest. Select a segment or history row for that run. Skill labels distinguish explicit tool invocations, instruction file reads and advisor requests. The latter two are inferred from tool arguments and do not confirm execution. Command categories are inferred from fixed patterns. Missing signals stay unavailable. Switch to Flow map for explicit T3 transfers and reported relationships. Demo mode switches the display to synthetic browser-only data. Exit demo returns to the live stream. The server keeps polling while the page is connected.
 
+## Parallel execution
+
+Select **Runs** for recorded agent runs or **Tools** for timed operations. Each horizontal bar is a measured interval. Stripes mean the source reports work in progress. Rows split when operations overlap on the same agent. Amber shading marks concurrent work on one agent, green marks multiple agents. Hover for exact times or click to inspect. Peak counts are independent maxima. Overlap duration counts wall time once even when three operations coincide.
+
+Auto range shows five minutes for recent work and fits older history. Choose Fit history to inspect the entire loaded window. Overlaps only hides bars that never overlap within the displayed range. [All T3 sessions](http://127.0.0.1:4178/#all-t3) combines the latest 100 T3 runs and 600 items across conversations. It does not combine standalone CLI files with T3. Demo mode shows synthetic parallel agents.
+
+T3 provides explicit run and operation times. Standalone Codex contributes completed turns with matching start and end IDs. Sources without reliable timing stay out of concurrency counts. Overlap indicates shared elapsed time, not simultaneous CPU use. The office uses recent activity and may differ from the running count.
+
 ## Coverage
 
 - Claude Code 2.1.348 reads ~/.claude/projects JSONL (CLAUDE_CONFIG_DIR supported). Tool requests, edit basenames, message metadata and reported output tokens.
