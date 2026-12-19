@@ -31,7 +31,7 @@ class TemplateHygieneTests(unittest.TestCase):
             re.compile(("sk-" + "ant-") + r"[a-zA-Z0-9_-]{12,}"),
             re.compile(("nv" + "api-") + r"[a-zA-Z0-9_-]{12,}"),
         ]
-        skip_parts = {".git", "__pycache__"}
+        skip_parts = {"node_modules", ".git", "__pycache__"}
         for path in REPO_ROOT.rglob("*"):
             if any(p in skip_parts for p in path.parts) or not path.is_file():
                 continue

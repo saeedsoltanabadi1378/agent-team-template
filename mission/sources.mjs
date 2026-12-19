@@ -1,0 +1,335 @@
+import fs from "node:fs";
+import { join, basename } from "node:path";
+import { homedir } from "node:os";
+import { DatabaseSync } from "node:sqlite";
+export const providers = [
+  "Claude Code",
+  "Codex",
+  "Gemini CLI",
+  "OpenCode",
+  "Antigravity",
+];
+const [claude, codex, gemini, open, agy] = providers;
+const safe = (x) =>
+  typeof x === "string" &&
+  /^[\w.+:@/-]{1,160}$/.test(x) &&
+  !/(sk-|ghp_|github_pat_|AIza|token|secret|password|bearer|AKIA|eyJ)/i.test(x)
+    ? x
+    : null;
+const file = (x) => (x ? safe(basename(String(x))) : null);
+function event(provider, sessionId, t, type, extra = {}) {
+  const timestamp = new Date(t).getTime();
+  if (!Number.isFinite(timestamp) || !sessionId) return;
+  return {
+    provider,
+    agentId: safe(sessionId),
+    sessionId: safe(sessionId),
+    timestamp,
+    type,
+    status:
+      {
+        completion: "completed",
+        error: "error",
+        thinking: "thinking",
+        message: "communicating",
+        waiting: "waiting",
+        handoff: "communicating",
+      }[type] || "working",
+    taskId: null,
+    parentAgentId: null,
+    payload: {},
+    ...extra,
+  };
+}
+function tool(name, args) {
+  const type =
+    /^(bash|shell|exec_command|run_shell_command|shell_command)$/i.test(name)
+      ? "terminal"
+      : /^(edit|write|apply_patch|write_file|replace|multiedit)$/i.test(name)
+        ? "file"
+        : "tool";
+  return {
+    type,
+    payload: { tool: safe(name), file: file(args?.file_path || args?.path) },
+  };
+}
+export function jsonEvents(p, rows, id) {
+  let ctx = {},
+    out = [];
+  for (const r of rows) {
+    const a = r.payload || r.message || r,
+      t = r.timestamp || r.time;
+    if (r.type === "session_meta") {
+      id = a.id;
+      ctx.parentAgentId = safe(
+        a.source?.subagent?.thread_spawn?.parent_thread_id,
+      );
+    }
+    if (r.sessionId) id = r.sessionId;
+    if (a.cwd || r.cwd) ctx.project = file(a.cwd || r.cwd);
+    if (a.model || r.model) ctx.model = safe(a.model || r.model);
+    if (a.turn_id && ctx.taskId !== a.turn_id) {
+      ctx.taskId = safe(a.turn_id);
+      ctx.start = Date.parse(t);
+    }
+    const add = (type, x) => out.push(event(p, id, t, type, { ...ctx, ...x }));
+    if (p === codex) {
+      if (r.type === "event_msg") {
+        const kind = {
+          task_started: "assignment",
+          task_complete: "completion",
+          agent_message: "message",
+          error: "error",
+          turn_aborted: "warning",
+          token_count: "usage",
+          user_message: "assignment",
+        }[a.type];
+        if (kind)
+          add(kind, { tokens: a.info?.total_token_usage?.total_tokens });
+      }
+      if (a.type === "function_call" || a.type === "custom_tool_call") {
+        const args = parse(a.arguments);
+        if (a.name === "send_input")
+          add("message", { recipient: safe(args?.id) });
+        else if (a.name === "spawn_agent")
+          add("delegation", { payload: { tool: "spawn_agent" } });
+        else add("tool", tool(a.name));
+      }
+      if (a.type === "reasoning") add("thinking");
+    } else {
+      if (r.type === "user" && (typeof a.content === "string" || p === gemini))
+        add("assignment");
+      if (r.type === "assistant" || r.type === "gemini") {
+        add(
+          a.stop_reason === "end_turn" ||
+            (r.type === "gemini" && !r.toolCalls?.length)
+            ? "completion"
+            : "message",
+          { tokens: r.tokens?.total ?? a.usage?.output_tokens },
+        );
+        for (const b of [
+          ...(Array.isArray(a.content) ? a.content : []),
+          ...(r.toolCalls || []),
+        ]) {
+          if (b.name === "TaskUpdate" && b.input?.taskId) {
+            const dep = b.input.addBlockedBy;
+            add(b.input.status === "completed" ? "completion" : "assignment", {
+              taskId: safe(b.input.taskId),
+              dependencies: Array.isArray(dep)
+                ? dep.map(safe).filter(Boolean)
+                : [],
+            });
+          } else if (b.name === "SendMessage")
+            add("message", { recipient: safe(b.input?.recipient) });
+          else if (b.type === "tool_use" || b.name)
+            add("tool", tool(b.name, b.input || b.args));
+          if (b.type === "thinking") add("thinking");
+        }
+      }
+      if (
+        r.type === "error" ||
+        r.isApiErrorMessage ||
+        r.toolUseResult?.is_error
+      )
+        add("error");
+      if (r.type === "system" && r.subtype === "turn_duration")
+        add("completion");
+    }
+  }
+  return out.filter(Boolean);
+}
+export function openEvents(db) {
+  return db
+    .prepare(
+      "select m.type,m.time_created t,m.session_id id,s.parent_id,s.directory,s.cost,s.tokens_input+s.tokens_output tokens,s.model,json_extract(m.data,'$.outcome') outcome from session_message m join session_v2 s on s.id=m.session_id order by m.rowid desc limit 180",
+    )
+    .all()
+    .map((r) =>
+      event(
+        open,
+        r.id,
+        r.t,
+        r.type === "idle"
+          ? /error|fail/.test(r.outcome)
+            ? "error"
+            : "completion"
+          : r.type === "user"
+            ? "assignment"
+            : "message",
+        {
+          parentAgentId: safe(r.parent_id),
+          project: file(r.directory),
+          tokens: r.tokens,
+          cost: r.cost,
+          model: safe(r.model) || safe(parse(r.model)?.id),
+        },
+      ),
+    );
+}
+function parse(x) {
+  try {
+    return JSON.parse(x);
+  } catch {
+    return null;
+  }
+}
+export function t3(db) {
+  const out = [],
+    runs = new Map();
+  const projects = new Map(
+    db
+      .prepare(
+        "select thread_id,workspace_root from orchestration_v2_projection_threads join projection_projects using(project_id)",
+      )
+      .all()
+      .map((r) => [r.thread_id, file(r.workspace_root)]),
+  );
+  const names = {
+    claude,
+    "claude-code": claude,
+    codex,
+    gemini,
+    antigravity: agy,
+    opencode: open,
+  };
+  const parents = new Map(
+    db
+      .prepare(
+        "select provider_thread_id,provider from orchestration_v2_projection_provider_threads",
+      )
+      .all()
+      .map((r) => [r.provider_thread_id, names[r.provider]]),
+  );
+  for (const r of db
+    .prepare(
+      "select run_id,thread_id,provider,status,requested_at,completed_at,json_extract(payload_json,'$.modelSelection.model') model from orchestration_v2_projection_runs order by rowid desc limit 100",
+    )
+    .all()) {
+    const p = names[r.provider];
+    if (!p) continue;
+    const add = (t, k, x) =>
+      out.push(
+        event(p, r.thread_id, t, k, {
+          source: "T3",
+          project: projects.get(r.thread_id),
+          taskId: safe(r.run_id),
+          model: safe(r.model),
+          start: Date.parse(r.requested_at),
+          ...x,
+        }),
+      );
+    runs.set(r.run_id, add);
+    add(r.requested_at, "assignment");
+    if (r.completed_at)
+      add(
+        r.completed_at,
+        r.status === "completed"
+          ? "completion"
+          : r.status === "failed"
+            ? "error"
+            : "warning",
+      );
+  }
+  for (const r of db
+    .prepare(
+      "select run_id,updated_at,type,status,json_extract(payload_json,'$.fromProviderThreadIds[0]') origin,json_extract(payload_json,'$.toolName') tool,json_extract(payload_json,'$.fileName') filename from orchestration_v2_projection_turn_items order by rowid desc limit 300",
+    )
+    .all()
+    .reverse()) {
+    const k = {
+      command_execution: "terminal",
+      assistant_message: "message",
+      error: "error",
+      file_change: "file",
+      dynamic_tool: "tool",
+      reasoning: "thinking",
+      handoff: "handoff",
+      runtime_request: "waiting",
+    }[r.type];
+    if (k)
+      runs.get(r.run_id)?.(r.updated_at, r.status === "failed" ? "error" : k, {
+        from: parents.get(r.origin),
+        payload: { tool: safe(r.tool), file: file(r.filename) },
+      });
+  }
+  return out;
+}
+const cache = new Map();
+function logs(root, p) {
+  const list = [];
+  function walk(dir, depth) {
+    if (depth > 6) return;
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      const path = join(dir, e.name);
+      if (e.isDirectory()) walk(path, depth + 1);
+      else if (
+        e.isFile() &&
+        (p === gemini
+          ? /[\\/]chats[\\/]session-.*\.jsonl?$/.test(path)
+          : path.endsWith(".jsonl"))
+      )
+        list.push({ path, ...fs.statSync(path) });
+    }
+  }
+  walk(root, 0);
+  return list
+    .sort((a, b) => b.mtimeMs - a.mtimeMs)
+    .slice(0, 5)
+    .flatMap(({ path, size, mtimeMs }) => {
+      if (cache.get(path)?.mtimeMs === mtimeMs) return cache.get(path).events;
+      const buf = Buffer.alloc(Math.min(size, 2e6)),
+        fd = fs.openSync(path, "r");
+      try {
+        fs.readSync(fd, buf, 0, buf.length, size - buf.length);
+      } finally {
+        fs.closeSync(fd);
+      }
+      const doc = path.endsWith(".json") ? parse(buf.toString()) : null;
+      if (path.endsWith(".json") && !doc) throw Error();
+      const rows =
+        doc?.messages || buf.toString().split("\n").map(parse).filter(Boolean);
+      const events = jsonEvents(
+        p,
+        rows,
+        doc?.sessionId || basename(path, ".jsonl"),
+      ).slice(-90);
+      if (cache.size > 30) cache.clear();
+      cache.set(path, { mtimeMs, events });
+      return events;
+    });
+}
+export function snapshot(home = homedir()) {
+  const events = [],
+    warnings = [];
+  function read(name, path, fn) {
+    if (!fs.existsSync(path)) return;
+    try {
+      events.push(...fn(path).filter(Boolean));
+    } catch {
+      warnings.push(name + " source unreadable or unsupported");
+    }
+  }
+  for (const [p, path] of [
+    [
+      claude,
+      join(process.env.CLAUDE_CONFIG_DIR || join(home, ".claude"), "projects"),
+    ],
+    [codex, join(process.env.CODEX_HOME || join(home, ".codex"), "sessions")],
+    [gemini, join(home, ".gemini/tmp")],
+  ])
+    read(p, path, (x) => logs(x, p));
+  for (const [name, path, fn] of [
+    ["T3", ".t3/userdata/statev2.sqlite", t3],
+    [open, ".local/share/opencode/opencode.db", openEvents],
+  ])
+    read(name, join(home, path), (x) => {
+      const db = new DatabaseSync(x, { readOnly: true });
+      try {
+        return fn(db);
+      } finally {
+        db.close();
+      }
+    });
+  events.sort((a, b) => b.timestamp - a.timestamp);
+  return { events: events.slice(0, 1200), warnings };
+}

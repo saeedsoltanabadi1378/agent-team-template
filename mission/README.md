@@ -1,0 +1,23 @@
+﻿# Agent Mission Control
+
+Use Node 24 with npm. From the repository root run `npm --prefix mission ci && npm --prefix mission start` on a fresh checkout (PowerShell 5 users can run the two commands separately). After setup use **npm --prefix mission start**. Visit http://127.0.0.1:4178 and stop with Ctrl+C. MISSION_PORT overrides the port. Installation downloads packages. The running dashboard requires no network service or agent credentials.
+
+Choose a desk for the latest session, or an activity row for its specific session. Switch to Flow map for explicit T3 transfers and reported relationships. Demo mode switches the display to synthetic browser-only data. Exit demo returns to the live stream. The server keeps polling while the page is connected.
+
+## Coverage
+
+- Claude Code 2.1.348 reads ~/.claude/projects JSONL (CLAUDE_CONFIG_DIR supported). Tool requests, edit basenames, message metadata and reported output tokens.
+- Codex CLI 0.178.0 reads ~/.codex/sessions JSONL (CODEX_HOME supported). Turn IDs, cumulative reported tokens, tool requests and lifecycle events.
+- Gemini CLI reads ~/.gemini/tmp/*/chats/session-*.json or JSONL. Fixture tested only. Antigravity 1.5.32 is a separate T3 lane.
+- OpenCode 2.5.1 reads ~/.local/share/opencode/opencode.db session_message and session_v2 in read-only mode. Input plus output tokens and cost come from session totals. No calls to its generation API.
+- T3 reads ~/.t3/userdata/statev2.sqlite v2 projections for recent runs, items, workspace basename and explicit handoffs. T3 thread IDs identify sessions and run IDs identify tasks. Schemas may change across versions.
+
+GET /events streams snapshots over SSE every two seconds when changed. Events include provider, agentId, sessionId, timestamp (epoch ms), type, status, nullable taskId and parentAgentId, payload and optional usage or links. History comes directly from local stores. No new activity database, hooks, commands or provider configuration changes. Keep the listener local. Host and origin checks restrict browser access, but other processes on your machine can read it. Message and reasoning bodies, raw command lines, arguments and outputs are withheld. Identifiers, tool/model names and file/project basenames are filtered metadata and may still be sensitive.
+
+## Interpretation
+
+One desk per provider, including unavailable sources. Activity is inferred from the latest observation for 90 seconds. Idle does not prove a process exited. Recent concurrent desks suggest parallel work. Connections animate for ten seconds after recorded transfers. Direct recipient, child and dependency IDs appear below the graph when reported. Absence of links does not imply agents worked independently. Tool and file events may be requests, not verified changes. No inferred billing.
+
+The window includes up to five recent files per CLI (last 2 MB and 90 normalized events each), 180 OpenCode messages, 100 T3 runs and 300 items, capped at 1,200 observations. Partial lines are ignored. Large single-document JSON files may be unavailable. CLI and T3 can both report the same work. Counts reflect source records across projects, not unique jobs. Tasks require IDs and pending means no terminal record observed. Token counts are the latest available report for that provider and project and can be from a different session. Codex duration starts at the first visible turn record. Warnings include unreadable sources.
+
+Run `npm --prefix mission test` for isolated fixtures. With Chrome installed and the server running, `node mission/verify.mjs` checks demo controls, narrow layout and a live timestamp change. Generate a real agent event within 90 seconds. Set BROWSER_CHANNEL=msedge for Edge.

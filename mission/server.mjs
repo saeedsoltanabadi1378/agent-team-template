@@ -1,0 +1,71 @@
+﻿import { createServer } from "node:http";
+import { build } from "esbuild";
+import { snapshot, providers } from "./sources.mjs";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+process.chdir(fileURLToPath(new URL(".", import.meta.url)));
+const js = (
+  await build({
+    entryPoints: ["ui.tsx"],
+    bundle: true,
+    minify: true,
+    write: false,
+  })
+).outputFiles[0].contents;
+const css = readFileSync("style.css");
+const port = Number(process.env.MISSION_PORT || 4178),
+  host = "127.0.0.1:" + port;
+const clients = new Set();
+let data = "";
+function update() {
+  if (!clients.size) return;
+  const next = "data: " + JSON.stringify({ ...snapshot(), providers }) + "\n\n";
+  for (const res of clients)
+    if (!res.writableNeedDrain)
+      res.write(next === data ? ": heartbeat\n\n" : next);
+  data = next;
+}
+setInterval(update, 2000);
+createServer((req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  res.setHeader(
+    "Content-Security-Policy",
+    "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+  );
+  if (
+    req.method !== "GET" ||
+    req.headers.host !== host ||
+    (req.headers.origin && req.headers.origin !== "http://" + host) ||
+    req.headers["sec-fetch-site"] === "cross-site"
+  ) {
+    res.writeHead(403);
+    return res.end();
+  }
+  if (req.url === "/events") {
+    res.writeHead(200, { "Content-Type": "text/event-stream" });
+    clients.add(res);
+    res.on("close", () => clients.delete(res));
+    if (data) res.write(data);
+    else update();
+    return;
+  }
+  const asset = new Map([
+    [
+      "/",
+      [
+        "text/html",
+        '<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Agent Mission Control</title><link rel=stylesheet href=/style.css><div id=root></div><script src=/ui.js></script>',
+      ],
+    ],
+    ["/ui.js", ["text/javascript", js]],
+    ["/style.css", ["text/css", css]],
+  ]).get(req.url);
+  if (!asset) {
+    res.writeHead(404);
+    return res.end();
+  }
+  res.setHeader("Content-Type", asset[0] + "; charset=utf-8");
+  res.end(asset[1]);
+}).listen(port, "127.0.0.1", () =>
+  console.log("Agent Mission Control http://" + host),
+);
