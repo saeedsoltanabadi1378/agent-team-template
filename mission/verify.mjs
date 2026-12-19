@@ -9,29 +9,35 @@ try {
   await p.goto("http://127.0.0.1:" + (process.env.MISSION_PORT || 4178));
   await p.waitForSelector(".office button", { timeout: 6000 });
   console.log(await p.locator(".metrics").innerText());
-  const sessions = p.getByLabel("Session", { exact: true });
-  const initial = await sessions.inputValue();
+  const sessions = p.locator(".session-list");
+  const selected = () =>
+    sessions.locator('[aria-current="page"]').getAttribute("data-session");
+  const switchTo = (id) =>
+    sessions.locator('[data-session="' + id + '"]').click();
+  const initial = await selected();
   await p.getByLabel("Find session").fill(initial);
-  assert.equal(await sessions.locator("option").count(), 1);
+  assert.equal(await sessions.locator("button").count(), 1);
   await p.getByLabel("Find session").fill("");
   const other = await sessions
-    .locator("option")
+    .locator("button")
     .evaluateAll(
       (opts, id) =>
-        opts.find((o) => o.value !== id && o.value.startsWith("T3:"))?.value,
+        opts
+          .map((o) => o.dataset.session)
+          .find((value) => value !== id && value.startsWith("T3:")),
       initial,
     );
   if (other) {
-    await sessions.selectOption(other);
+    await switchTo(other);
     await p.waitForFunction((key) => location.hash === "#" + key, other);
     await p.reload();
     await p.waitForSelector(".office .brief", { timeout: 7000 });
-    assert.equal(await sessions.inputValue(), other);
-    await sessions.selectOption(initial);
+    assert.equal(await selected(), other);
+    await switchTo(initial);
     await p.waitForFunction((key) => location.hash === "#" + key, initial);
     await p.reload();
     await p.waitForSelector(".office .brief", { timeout: 7000 });
-    assert.equal(await sessions.inputValue(), initial);
+    assert.equal(await selected(), initial);
   }
   assert.match(await p.locator(".roster .brief").first().innerText(), /MODEL/);
   if (await p.locator(".runs button").count()) {
@@ -39,6 +45,15 @@ try {
     assert.equal(await p.locator("dialog h3").innerText(), "Run history");
     await p.keyboard.press("Escape");
   }
+  await p.getByLabel("Hide sessions").click();
+  assert.equal(await sessions.count(), 0);
+  await p.getByLabel("Show sessions").click();
+  assert.equal(await selected(), initial);
+  await p.setViewportSize({ width: 390, height: 840 });
+  await switchTo(initial);
+  assert.equal(await sessions.count(), 0);
+  assert(await p.evaluate(() => document.documentElement.scrollWidth <= 390));
+  await p.setViewportSize({ width: 1280, height: 800 });
   const before = await p.locator(".rows time").first().getAttribute("title");
   await p.getByText("Demo mode").click();
   assert.equal(await p.locator(".rail button").count(), 5);

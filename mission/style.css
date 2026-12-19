@@ -282,21 +282,6 @@ dialog .rows {
     transition: none !important;
   }
 }
-.sessions {
-  display: flex;
-  gap: 12px;
-  align-items: center;
-  flex-wrap: wrap;
-  margin-bottom: 18px;
-}
-.sessions select[aria-label="Session"] {
-  flex: 1;
-  min-width: 0;
-  max-width: 100%;
-}
-.sessions span {
-  color: #88e7ce;
-}
 .runs {
   max-height: 240px;
   overflow: auto;
@@ -325,9 +310,6 @@ dialog .rows {
   flex-wrap: wrap;
 }
 @media (max-width: 700px) {
-  .sessions select[aria-label="Session"] {
-    flex-basis: 100%;
-  }
   .runs button {
     grid-template-columns: 1fr 1fr;
   }
@@ -353,15 +335,6 @@ dialog .rows {
 .sequence button:focus-visible {
   opacity: 1;
   transform: scaleY(1.3);
-}
-.sessions input {
-  width: 186px;
-  cursor: text;
-}
-@media (max-width: 700px) {
-  .sessions input {
-    width: 100%;
-  }
 }
 .parallel-controls,
 .counts {
@@ -686,7 +659,7 @@ dialog .rows {
 .metrics {
   margin-top: 16px;
 }
-main > section {
+.workspace > section {
   padding: 13px 0;
 }
 main > header {
@@ -797,5 +770,172 @@ main > header {
   .parallel-badge {
     font-size: 9px;
     padding: 2px;
+  }
+}
+main {
+  max-width: 1840px;
+  padding-inline: 2.5%;
+}
+.dashboard.split {
+  display: grid;
+  grid-template-columns: clamp(224px, 19vw, 302px) minmax(0, 1fr);
+  gap: 22px;
+}
+.workspace {
+  min-width: 0;
+  container-type: inline-size;
+}
+.workspace > section {
+  justify-content: flex-start;
+  gap: 12px;
+}
+.office-title {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  min-width: 0;
+  margin-right: auto;
+}
+.office-title h1 {
+  overflow-wrap: anywhere;
+}
+.sessions {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  position: sticky;
+  top: 12px;
+  height: calc(100dvh - 92px);
+  margin-top: 16px;
+  min-width: 0;
+  border: 1px solid #2a3547;
+  border-radius: 15px;
+  background: #121923;
+  padding: 14px 10px 10px;
+}
+.session-head {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 17px;
+  font-weight: 600;
+  padding-left: 5px;
+}
+.session-head small {
+  background: #243448;
+  color: #b5cce7;
+  padding: 2px 7px;
+  border-radius: 8px;
+}
+.session-head button {
+  margin-left: auto;
+  padding: 6px;
+  background: transparent;
+  border: 0;
+}
+.sessions input,
+.sessions select,
+.sessions button {
+  min-width: 0;
+  font-size: 13px;
+}
+.sessions input {
+  cursor: text;
+}
+.sessions button:hover {
+  background: #222f40;
+}
+.sessions input,
+.sessions select {
+  width: 100%;
+  padding: 10px;
+}
+.session-list {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: #394960 transparent;
+  position: relative;
+  min-height: 0;
+  flex: 1;
+}
+.session-list button {
+  display: grid;
+  gap: 4px;
+  background: transparent;
+  border-color: transparent;
+  width: 100%;
+  text-align: left;
+  padding: 11px 12px;
+  margin-bottom: 3px;
+}
+.session-list button b {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.session-list small {
+  font: 12px monospace;
+}
+.session-list time {
+  font-size: 12px;
+  color: #91a3bd;
+}
+.sessions button[aria-current] {
+  background: #193335;
+  color: #86f3d1;
+  border-color: #336961;
+  box-shadow: inset 3px 0 #61ebbc;
+}
+@container (max-width:980px) {
+  .parallel-controls {
+    position: static;
+  }
+  .metrics {
+    grid-template-columns: repeat(auto-fit, minmax(135px, 1fr));
+  }
+  .metrics article {
+    padding: 12px;
+  }
+  .hq {
+    grid-template-columns: minmax(0, 1fr) 220px;
+  }
+  .floor button {
+    flex-basis: 50%;
+  }
+  .filters {
+    position: static;
+    padding: 0 14px 14px;
+    flex-wrap: wrap;
+  }
+}
+@container (max-width:760px) {
+  .hq {
+    display: block;
+  }
+  .roster {
+    height: auto;
+    max-height: 300px;
+    flex: auto;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  }
+}
+@media (max-width: 900px) {
+  .dashboard.split {
+    display: block;
+  }
+  .sessions {
+    position: static;
+    height: min(64dvh, 520px);
+  }
+  .workspace > section {
+    gap: 8px;
+  }
+  .office-title h1 {
+    font-size: 21px;
+  }
+  .workspace > section span {
+    flex-wrap: wrap;
   }
 }
