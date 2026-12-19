@@ -3,9 +3,9 @@
 Works across Windows/macOS/Linux, any repository, and any coordinator
 (Codex, Claude Code, Antigravity or OpenCode). In auto routing:
 - The coordinator's own provider is always skipped.
-- Light roles (qa, plus research/implement with --small) try OpenCode (NVIDIA) first and
+- Light roles (qa, plus research/implement/backend/frontend with --small) try OpenCode (NVIDIA) first and
   automatically fall back to the subscription providers on any failure.
-- Heavy roles (design, review, architecture, and standard research/implement) stay on
+- Heavy roles (design, review, architecture, and standard research/implement/backend/frontend) stay on
   Antigravity / Claude Code / Codex subscriptions.
 """
 import argparse
@@ -30,7 +30,7 @@ SUBSCRIPTIONS = {"antigravity", "claude", "codex"}
 ALIASES = {"gemini": "antigravity", "nvidia": "opencode"}
 NVIDIA_DEFAULT_MODEL = "nvidia/nemotron-3-ultra-550b-a55b"
 LIGHT_ROLES_ALWAYS = {"qa"}
-LIGHT_ROLES_SMALL = {"qa", "research", "implement"}
+LIGHT_ROLES_SMALL = {"qa", "research", "implement", "backend", "frontend"}
 
 # Ordered subscription candidates per role: (provider, model). None = provider's configured default.
 # Consecutive candidates belong to different subscriptions so a usage limit can fail over.
@@ -41,6 +41,10 @@ roles = {
                  "Trace dependencies, evidence and unknowns."),
     "implement": ([("antigravity", "gemini-4-neon-medium"), ("claude", "sonnet"), ("codex", None)],
                   "Draft a minimal code patch and targeted tests."),
+    "backend": ([("antigravity", "gemini-4-neon-medium"), ("claude", "sonnet"), ("codex", None)],
+                "Draft a minimal backend patch and targeted regression tests."),
+    "frontend": ([("claude", "sonnet"), ("antigravity", "gemini-4-neon-medium"), ("codex", None)],
+                 "Draft a minimal frontend patch and targeted UI/component tests."),
     "review": ([("claude", "sonnet"), ("antigravity", "claude-opus-5-5-medium"), ("codex", None)],
                "Identify concrete regressions and missing tests."),
     "architecture": ([("antigravity", "claude-opus-5-5-high"), ("claude", "opus"), ("codex", None)],
@@ -49,6 +53,7 @@ roles = {
                "Produce a concise UI/UX spec or critique covering layout, states, design-system reuse, responsiveness, accessibility, and RTL/i18n."),
 }
 SKILLS = {"research": "scout", "architecture": "architect", "implement": "developer",
+          "backend": "backend-developer", "frontend": "frontend-developer",
           "review": "reviewer", "qa": "qa", "design": "designer"}
 quota = re.compile(r"hit your (?:\w+ )?limit|(?:usage|session|weekly|rate|request|capacity|credit)[ _-]?limit (?:reached|exceeded)|quota (?:has been )?(?:exceeded|exhausted|reached)|out of (?:credits|usage)|resource_exhausted|rate_limit_error|too many requests|(?:http|status)[: ]+429", re.I)
 auth = re.compile(r"authentication required|authentication (?:failed|timed out)|not logged in|please (?:log ?in|sign in)|/login", re.I)
@@ -249,7 +254,7 @@ def consult(provider, model, prompt):
 
 
 def route(role, brief, coordinator, provider="auto", ticket="UNTICKETED", coordinator_exhausted=False,
-          small=False, skills_dir=None, skill_prefix="team-"):
+          small=False, skills_dir=None, skill_prefix="team-", skill_map=None):
     base_candidates, task = roles[role]
     if provider == "opencode":
         candidates = [("opencode", None)]
@@ -261,7 +266,8 @@ def route(role, brief, coordinator, provider="auto", ticket="UNTICKETED", coordi
             candidates.insert(0, ("opencode", None))
 
     skills_root = Path(skills_dir) if skills_dir else Path(__file__).resolve().parents[2]
-    path = skills_root / (skill_prefix + SKILLS[role]) / "SKILL.md"
+    skill_name = (skill_map or SKILLS)[role]
+    path = skills_root / (skill_prefix + skill_name) / "SKILL.md"
     instructions = path.read_text(encoding="utf-8").split("---", 2)[2].strip()
     prompt = instructions + "\n" + task + " Use only supplied data. No tools, files or actions. Be concise. Data:\n" + brief
 
@@ -344,9 +350,10 @@ def route(role, brief, coordinator, provider="auto", ticket="UNTICKETED", coordi
 
 def main(argv=None, default_skills_dir=None, default_skill_prefix="team-",
          ticket_pattern=r"[A-Z0-9][A-Z0-9_-]{0,31}",
-         ticket_error="Expected ticket/bucket key matching [A-Z0-9][A-Z0-9_-]{0,31} (e.g. PROJ-42 or UNTICKETED)"):
+         ticket_error="Expected ticket/bucket key matching [A-Z0-9][A-Z0-9_-]{0,31} (e.g. PROJ-42 or UNTICKETED)",
+         allowed_roles=None, skill_map=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("role", choices=roles)
+    parser.add_argument("role", choices=allowed_roles or roles)
     parser.add_argument("--coordinator", type=str.lower, choices=PROVIDERS + tuple(ALIASES),
                         help="host running this workflow; default: $TEAM_COORDINATOR or auto-detect")
     parser.add_argument("--provider", type=str.lower, choices=("auto",) + PROVIDERS + tuple(ALIASES),
@@ -357,7 +364,7 @@ def main(argv=None, default_skills_dir=None, default_skill_prefix="team-",
                         action="store_true",
                         help="coordinator's own subscription has no worker left (enables paid Sonnet fallback)")
     parser.add_argument("--small", action="store_true",
-                        help="Route light research/implement drafts to OpenCode (NVIDIA) first; qa always tries it first in auto mode")
+                        help="Route light research/implement/backend/frontend drafts to OpenCode (NVIDIA) first; qa always tries it first in auto mode")
     parser.add_argument("--skills-dir", default=default_skills_dir,
                         help="Override root directory containing role skills")
     parser.add_argument("--skill-prefix", default=default_skill_prefix,
@@ -373,7 +380,7 @@ def main(argv=None, default_skills_dir=None, default_skill_prefix="team-",
     if not brief or len(brief) > 12000:
         parser.error("Provide 1-12000 characters on stdin.")
     return route(args.role, brief, coordinator, provider, args.ticket, args.coordinator_exhausted, args.small,
-                 args.skills_dir, args.skill_prefix)
+                 args.skills_dir, args.skill_prefix, skill_map=skill_map)
 
 
 if __name__ == "__main__":

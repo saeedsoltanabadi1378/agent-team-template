@@ -96,6 +96,31 @@ class AdvisorRoutingTests(unittest.TestCase):
         self.assertEqual(c3, [("claude", "sonnet")])
         self.assertEqual(c4, [("opencode", self.adv.NVIDIA_DEFAULT_MODEL)])
 
+    def test_backend_and_frontend_roles_routing_and_prompts(self):
+        _, c_be_ag, p_be_ag, _ = self._run_case("backend", "antigravity", small=False)
+        _, c_be_cl, _, _ = self._run_case("backend", "claude", small=False)
+        _, c_be_fail, _, _ = self._run_case(
+            "backend", "codex", small=False, responses={"antigravity": (1, "", "usage limit reached")}
+        )
+        _, c_be_small, _, _ = self._run_case("backend", "antigravity", small=True)
+        self.assertEqual(c_be_ag, [("claude", "sonnet")])
+        self.assertIn("# Team Backend Developer", p_be_ag[0])
+        self.assertEqual(c_be_cl, [("antigravity", "gemini-4-neon-medium")])
+        self.assertEqual(c_be_fail, [("antigravity", "gemini-4-neon-medium"), ("claude", "sonnet")])
+        self.assertEqual(c_be_small, [("opencode", self.adv.NVIDIA_DEFAULT_MODEL)])
+
+        _, c_fe_ag, p_fe_ag, _ = self._run_case("frontend", "antigravity", small=False)
+        _, c_fe_cl, _, _ = self._run_case("frontend", "claude", small=False)
+        _, c_fe_fail, _, _ = self._run_case(
+            "frontend", "codex", small=False, responses={"claude": (1, "", "usage limit reached")}
+        )
+        _, c_fe_small, _, _ = self._run_case("frontend", "antigravity", small=True)
+        self.assertEqual(c_fe_ag, [("claude", "sonnet")])
+        self.assertIn("# Team Frontend Developer", p_fe_ag[0])
+        self.assertEqual(c_fe_cl, [("antigravity", "gemini-4-neon-medium")])
+        self.assertEqual(c_fe_fail, [("claude", "sonnet"), ("antigravity", "gemini-4-neon-medium")])
+        self.assertEqual(c_fe_small, [("opencode", self.adv.NVIDIA_DEFAULT_MODEL)])
+
     def test_heavy_roles_never_route_to_opencode_in_auto(self):
         _, c_design, p_design, _ = self._run_case("design", "antigravity", small=True)
         _, c_design_cl, _, _ = self._run_case("design", "claude", small=True)
@@ -132,6 +157,23 @@ class AdvisorRoutingTests(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertEqual(paid_calls, [])
         self.assertEqual([x[0] for x in calls], ["opencode", "claude", "codex"])
+
+    def test_allowed_roles_and_skill_map_overrides(self):
+        with contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaises(SystemExit) as ctx:
+                self.adv.main(["frontend", "--coordinator", "codex"], allowed_roles=("qa", "backend"))
+        self.assertEqual(ctx.exception.code, 2)
+
+        orig_consult = self.adv.consult
+        prompts = []
+        self.adv.consult = lambda p, m, pr: (prompts.append(pr) or (0, "ok", ""))
+        try:
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                rc = self.adv.route("backend", "brief", "antigravity", skill_map={"backend": "developer"})
+        finally:
+            self.adv.consult = orig_consult
+        self.assertEqual(rc, 0)
+        self.assertIn("# Team Developer", prompts[0])
 
     def test_main_ticket_validation_rejects_bad_key(self):
         with contextlib.redirect_stderr(io.StringIO()):

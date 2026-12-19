@@ -9,7 +9,7 @@
 ## Multi-model team workflow
 
 {{EXTRA_NOTE}}- When asked for the **team** or **multi-model** workflow, follow the global `team` skill (`~/.agents/skills/team/SKILL.md`) and `team-planner` skill (`~/.agents/skills/team-planner/SKILL.md`), or the active repository's specialized team skill if present.
-- Dispatch sanitized external consultations with `{{CMD_PREFIX}} ROLE --coordinator {{COORDINATOR_FLAG}}` (add `--small` for lightweight `research` / `implement` drafts; `qa` routes to OpenCode/NVIDIA first automatically; `design`, `review`, and `architecture` stay on subscriptions).
+- Dispatch sanitized external consultations with `{{CMD_PREFIX}} ROLE --coordinator {{COORDINATOR_FLAG}}` (add `--small` for lightweight `research` / `implement` / `backend` / `frontend` drafts; `qa` routes to OpenCode/NVIDIA first automatically; `design`, `review`, and `architecture` stay on subscriptions).
 
 ## Task completion report (agents & models)
 

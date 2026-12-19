@@ -31,6 +31,7 @@ Standing engineering guide for all AI coding agents and human contributors in th
 - When asked for the **team** or **multi-model** workflow, follow the global `team` skill (`~/.agents/skills/team/SKILL.md`) and `team-planner` skill (`~/.agents/skills/team-planner/SKILL.md`).
 - Store local plans under `.agents/plans/<KEY>/` (git-ignored).
 - Use `design` (`team-designer`) only for frontend/UI tasks; skip on backend-only work.
+- Use `backend` (`team-backend-developer`) for backend drafts, `frontend` (`team-frontend-developer`) for frontend drafts, and `implement` (`team-developer`) for shared/full-stack drafts.
 
 ## Task completion report (agents & models)
 

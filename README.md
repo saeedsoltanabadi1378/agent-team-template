@@ -11,7 +11,7 @@ python3 install.py          # Windows: python install.py
 python3 install.py --doctor # verify links, rules, CLIs, and optional key status
 ```
 
-`install.py` wires a single canonical copy of all 9 skills into:
+`install.py` wires a single canonical copy of all 11 skills into:
 - `~/.agents/skills/` (shared root)
 - `~/.codex/skills/` (directory junctions on Windows, symlinks on macOS/Linux)
 - `~/.claude/skills/` (junctions/symlinks; also watched by OpenCode)
@@ -44,18 +44,22 @@ Any of the four hosts can coordinate; `auto` routing always skips the coordinato
 |---|---|---|---|
 | Light | `qa` | OpenCode (`nvidia/nemotron-3-ultra-550b-a55b`) -> Antigravity -> Claude -> Codex | Automatic; free-tier failures fall back to subscriptions |
 | Light | `research --small` | OpenCode (`nvidia/nemotron-3-ultra-550b-a55b`) -> Antigravity -> Claude -> Codex | Opt-in lightweight brief |
-| Light | `implement --small` | OpenCode (`nvidia/nemotron-3-ultra-550b-a55b`) -> Antigravity -> Claude -> Codex | Opt-in small draft |
+| Light | `implement --small` | OpenCode (`nvidia/nemotron-3-ultra-550b-a55b`) -> Antigravity -> Claude -> Codex | Opt-in small shared/full-stack draft |
+| Light | `backend --small` | OpenCode (`nvidia/nemotron-3-ultra-550b-a55b`) -> Antigravity -> Claude -> Codex | Opt-in small backend draft |
+| Light | `frontend --small` | OpenCode (`nvidia/nemotron-3-ultra-550b-a55b`) -> Claude -> Antigravity -> Codex | Opt-in small frontend draft |
 | Standard | `research` | Antigravity -> Claude -> Codex | Subscriptions only |
-| Standard | `implement` | Antigravity -> Claude -> Codex | Subscriptions only |
+| Standard | `implement` | Antigravity -> Claude -> Codex | Shared/full-stack draft; subscriptions only |
+| Standard | `backend` | Antigravity (`gemini-4-neon-medium`) -> Claude (`sonnet`) -> Codex | Backend draft; subscriptions only |
+| Standard | `frontend` | Claude (`sonnet`) -> Antigravity (`gemini-4-neon-medium`) -> Codex | Frontend draft; subscriptions only |
 | UI / FE | `design` | Claude (`sonnet`) -> Antigravity (`gemini-4-neon-medium`) -> Codex | Frontend/UI tasks only; skipped on backend-only work |
 | Heavy | `review` | Claude (`sonnet`) -> Antigravity (`claude-opus-5-5-medium`) -> Codex | Subscriptions only |
 | Deep | `architecture` | Antigravity (`claude-opus-5-5-high`) -> Claude (`opus`) -> Codex | Subscriptions only |
 
-### Included skills (9)
+### Included skills (11)
 
 - `team` — coordinator rules + `scripts/advisor.py` + `scripts/paid.py`
 - `team-planner` — local plans under `.agents/plans/<KEY>/` + `scripts/plan.py`
-- `team-scout`, `team-architect`, `team-designer`, `team-developer`, `team-qa`, `team-reviewer`, `team-verifier`
+- `team-scout`, `team-architect`, `team-designer`, `team-backend-developer`, `team-frontend-developer`, `team-developer`, `team-qa`, `team-reviewer`, `team-verifier`
 
 ### Optional paid API fallback (`paid.py`)
 
