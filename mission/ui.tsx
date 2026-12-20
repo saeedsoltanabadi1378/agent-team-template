@@ -1,6 +1,7 @@
 import { Office } from "./office";
 import { Parallel } from "./parallel";
 import { PlanPanel } from "./plan";
+import { TeamPanel } from "./team";
 import React, { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
@@ -621,6 +622,13 @@ function App() {
               </article>
             ))}
           </div>
+          <TeamPanel
+            demo={sim}
+            coordinator={(() => {
+              const t = ((current?.name || "") + " " + (current?.provider || "")).toLowerCase();
+              return /claude/.test(t) ? "claude" : /codex/.test(t) ? "codex" : /gemini|antigravity/.test(t) ? "antigravity" : /opencode/.test(t) ? "opencode" : "claude";
+            })()}
+          />
           <PlanPanel
             key={"plan-" + (sim ? "demo" : key)}
             details={data.key === key ? data.details || null : null}

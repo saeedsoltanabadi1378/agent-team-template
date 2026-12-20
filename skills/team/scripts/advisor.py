@@ -124,6 +124,25 @@ def plan_candidates(role, coordinator, provider="auto", small=False):
     return planned
 
 
+def routing_matrix(role_names=None, skill_map=None, skill_prefix="team-"):
+    """Effective routing for dashboards: per role, the chain and the attempts for each coordinator."""
+    path = models_file()
+    out = {"models_file": str(path) if path.is_file() else None, "coordinators": list(PROVIDERS),
+           "codex_model": codex_model(), "opencode_model": opencode_model(), "roles": {}}
+    for role in role_names or roles:
+        light = "always" if role in LIGHT_ROLES_ALWAYS else "small" if role in LIGHT_ROLES_SMALL else None
+        out["roles"][role] = {
+            "skill": skill_prefix + (skill_map or SKILLS)[role],
+            "task": roles[role][1],
+            "light": light,
+            "chain": [[n, m] for n, m in role_candidates(role)],
+            "plans": {c: {"normal": [[n, m] for n, m in plan_candidates(role, c)],
+                          "small": [[n, m] for n, m in plan_candidates(role, c, small=True)] if light == "small" else None}
+                      for c in PROVIDERS},
+        }
+    return out
+
+
 def detect_coordinator():
     explicit = os.environ.get("TEAM_COORDINATOR", "").strip().lower()
     if explicit:
@@ -464,7 +483,7 @@ def main(argv=None, default_skills_dir=None, default_skill_prefix="team-",
          ticket_error="Expected ticket/bucket key matching [A-Z0-9][A-Z0-9_-]{0,31} (e.g. PROJ-42 or UNTICKETED)",
          allowed_roles=None, skill_map=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("role", choices=allowed_roles or roles)
+    parser.add_argument("role", nargs="?", choices=allowed_roles or roles)
     parser.add_argument("--coordinator", type=str.lower, choices=PROVIDERS + tuple(ALIASES),
                         help="host running this workflow; default: $TEAM_COORDINATOR or auto-detect")
     parser.add_argument("--provider", type=str.lower, choices=("auto",) + PROVIDERS + tuple(ALIASES),
@@ -476,6 +495,8 @@ def main(argv=None, default_skills_dir=None, default_skill_prefix="team-",
                         help="coordinator's own subscription has no worker left (enables paid Sonnet fallback)")
     parser.add_argument("--small", action="store_true",
                         help="Route light research/implement/backend/frontend drafts to OpenCode (NVIDIA) first; qa always tries it first in auto mode")
+    parser.add_argument("--routing-json", action="store_true",
+                        help="Print every role's effective routing for every coordinator as JSON, then exit (no calls)")
     parser.add_argument("--dry-run", action="store_true",
                         help="Print the providers and models this call would try, in order, then exit (no brief, no calls)")
     parser.add_argument("--skills-dir", default=default_skills_dir,
@@ -483,6 +504,11 @@ def main(argv=None, default_skills_dir=None, default_skill_prefix="team-",
     parser.add_argument("--skill-prefix", default=default_skill_prefix,
                         help="Override role skill directory prefix (e.g. team-)")
     args = parser.parse_args(argv)
+    if args.routing_json:
+        print(json.dumps(routing_matrix(allowed_roles or tuple(roles), skill_map, args.skill_prefix)))
+        return 0
+    if not args.role:
+        parser.error("the following arguments are required: role")
     if not re.fullmatch(ticket_pattern, args.ticket):
         parser.error(ticket_error)
     coordinator = ALIASES.get(args.coordinator, args.coordinator) if args.coordinator else detect_coordinator()

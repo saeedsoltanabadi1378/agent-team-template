@@ -297,7 +297,7 @@ This writes `AGENTS.md`, `CLAUDE.md` and `.agents/skills.json`, filling in build
 npm --prefix mission ci && npm --prefix mission start
 ```
 
-Open http://127.0.0.1:4178. It's read-only: it shows sessions, agents, advisor dispatches, plans and decisions. See [mission/README.md](mission/README.md).
+Open http://127.0.0.1:4178. It's read-only: it shows sessions, agents, advisor dispatches, plans and decisions. **Advisors & routing** adds a scoreboard of every advisor attempt and the effective routing for each coordinator, which is a quick way to check a `models.json` change. See [mission/README.md](mission/README.md).
 
 ### Dispatch log
 

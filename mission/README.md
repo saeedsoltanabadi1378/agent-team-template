@@ -14,6 +14,15 @@ Auto range shows five minutes for recent work and fits older history. Choose Fit
 
 T3 provides explicit run and operation times. Standalone Codex contributes completed turns with matching start and end IDs. Sources without reliable timing stay out of concurrency counts. Overlap indicates shared elapsed time, not simultaneous CPU use. The office uses recent activity and may differ from the running count.
 
+## Advisors & routing
+
+Open **Advisors & routing** (below the metrics) for team-wide views that are not tied to the selected session. The panel loads only while open and refreshes every 15 seconds.
+
+- **Scoreboard:** every `advisor.py` attempt from the metadata-only dispatch log (`~/.config/agent-team/dispatches.jsonl`, or `TEAM_DISPATCH_LOG`). Pick a window (24h, 7d, 30d, All) and group by provider and model, by role, or by role and model. Columns: attempts, success rate, an outcome bar (success, quota, sign-in, error), median time of successful attempts and when it was last used. These count attempts, not tasks: one call that falls back counts once per provider tried. Success means a non-empty reply, not that the advice was right.
+- **Routing:** the order each role tries for the chosen coordinator, including the `--small` order, which provider is skipped as the coordinator, and whether `~/.config/agent-team/models.json` or the built-in defaults apply. It comes from `advisor.py --routing-json`, so it always matches what the engine will do. Each step shows that role's 30-day success rate on that exact provider and model.
+
+To get the routing, the server runs `python <advisor.py> --routing-json` locally. It does this at most once a minute, or sooner when `advisor.py`, `models.json` or the Codex config changes. The command makes no provider calls and logs nothing. It uses the installed `~/.agents/skills/team/scripts/advisor.py`, falling back to this repository's copy. Set `MISSION_ADVISOR` to use another path, or `MISSION_PYTHON` to pick the interpreter. `GET /team` returns both views as JSON. The panel is hidden in demo mode.
+
 ## Coverage
 
 - Claude Code 2.1.348 reads ~/.claude/projects JSONL (CLAUDE_CONFIG_DIR supported). Tool requests, edit basenames, message metadata and reported output tokens.
@@ -22,7 +31,7 @@ T3 provides explicit run and operation times. Standalone Codex contributes compl
 - OpenCode 2.5.1 reads ~/.local/share/opencode/opencode.db session_message and session_v2 in read-only mode. Input plus output tokens and cost come from session totals. No calls to its generation API.
 - T3 reads ~/.t3/userdata/statev2.sqlite v2 projections for recent runs, items, workspace basename and explicit handoffs. T3 thread IDs identify sessions and run IDs identify tasks. Schemas may change across versions.
 
-GET /events returns the session catalog. GET /events?session=KEY streams snapshots over SSE every two seconds when changed. Events include provider, agentId, sessionId, timestamp (epoch ms), type, status, nullable taskId and parentAgentId, payload and optional usage or links. History comes directly from local stores. No new activity database, hooks, commands or provider configuration changes. Keep the listener local. Host and origin checks restrict browser access, but other processes on your machine can read it. Message and reasoning bodies, raw command lines, arguments and outputs are withheld. Identifiers, tool/model names and file/project basenames are filtered metadata and may still be sensitive.
+GET /events returns the session catalog. GET /events?session=KEY streams snapshots over SSE every two seconds when changed. Events include provider, agentId, sessionId, timestamp (epoch ms), type, status, nullable taskId and parentAgentId, payload and optional usage or links. History comes directly from local stores. No new activity database, hooks or provider configuration changes; the only command run is the read-only `advisor.py --routing-json` above. Keep the listener local. Host and origin checks restrict browser access, but other processes on your machine can read it. Message and reasoning bodies, raw command lines, arguments and outputs are withheld. Identifiers, tool/model names and file/project basenames are filtered metadata and may still be sensitive.
 
 ## Interpretation
 

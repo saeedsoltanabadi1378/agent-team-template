@@ -1,6 +1,7 @@
 ﻿import { createServer } from "node:http";
 import { build } from "esbuild";
 import { snapshot, providers } from "./sources.mjs";
+import { team } from "./team.mjs";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 process.chdir(fileURLToPath(new URL(".", import.meta.url)));
@@ -55,6 +56,16 @@ createServer((req, res) => {
     res.on("close", () => clients.delete(res));
     update();
     return;
+  }
+  if (req.url === "/team") {
+    let body;
+    try {
+      body = JSON.stringify(team());
+    } catch {
+      body = JSON.stringify({ error: "team data unavailable" });
+    }
+    res.setHeader("Content-Type", "application/json; charset=utf-8");
+    return res.end(body);
   }
   const asset = new Map([
     [

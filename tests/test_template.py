@@ -155,6 +155,26 @@ class AdvisorRoutingTests(unittest.TestCase):
         with contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(self.adv.role_candidates("review"), list(self.adv.roles["review"][0]))
 
+    def test_routing_json_matches_plan_and_respects_allowed_roles(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = self.adv.main(["--routing-json"], allowed_roles=("qa", "research"),
+                               skill_map={"qa": "qa", "research": "scout"}, default_skill_prefix="acme-")
+        data = json.loads(out.getvalue())
+        self.assertEqual(rc, 0)
+        self.assertEqual(sorted(data["roles"]), ["qa", "research"])
+        self.assertEqual(data["roles"]["qa"]["skill"], "acme-qa")
+        self.assertEqual(data["roles"]["qa"]["light"], "always")
+        self.assertEqual(data["roles"]["research"]["light"], "small")
+        self.assertIsNone(data["roles"]["qa"]["plans"]["claude"]["small"])
+        for coord in self.adv.PROVIDERS:
+            self.assertEqual([tuple(x) for x in data["roles"]["research"]["plans"][coord]["small"]],
+                             self.adv.plan_candidates("research", coord, small=True))
+        self.assertNotIn("claude", [p for p, _ in data["roles"]["qa"]["plans"]["claude"]["normal"]])
+        with contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaises(SystemExit):
+                self.adv.main(["--coordinator", "claude"])
+
     def test_qa_auto_opencode_first_then_failover(self):
         rc, calls, _, _ = self._run_case("qa", "antigravity", responses={"opencode": (429, "", "rate limit")})
         self.assertEqual(rc, 0)
