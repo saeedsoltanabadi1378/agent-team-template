@@ -3,6 +3,8 @@ import { Parallel } from "./parallel";
 import { PlanPanel } from "./plan";
 import { TeamPanel } from "./team";
 import { AttentionPanel } from "./attention";
+import { TicketList, TicketView, TicketChips } from "./tickets";
+import { WorkflowPanel } from "./workflow";
 import React, { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
@@ -260,6 +262,8 @@ function App() {
     if (matchMedia("(max-width: 900px)").matches) showSidebar(false);
     window.scrollTo(0, 0);
   }, []);
+  const ticketId = key.startsWith("ticket:") ? key.slice(7) : null;
+  const openTicket = (k) => openSession("ticket:" + k);
   const lane = (e) => e.provider + ":" + (e.agentId || e.sessionId);
   const names = sim
     ? data.providers.filter((p) => p !== "Unrecorded provider")
@@ -459,6 +463,7 @@ function App() {
                 All T3 sessions
               </button>
             )}
+            <TicketList open={openTicket} selected={ticketId || ""} term={term} />
             <SessionList
               entries={matches}
               selected={key}
@@ -467,12 +472,13 @@ function App() {
             />
           </nav>
         )}
-        <div className="workspace">
+        <div className={ticketId && !sim ? "workspace ticket-mode" : "workspace"}>
           <AttentionPanel
             demo={sim}
             openSession={openSession}
             known={new Set(catalog.map((c) => c.key))}
           />
+          {ticketId && !sim && <TicketView id={ticketId} openSession={openSession} />}
           <section>
             <div className="office-title">
               {!sim && !sidebar && (
@@ -526,6 +532,7 @@ function App() {
                 Rename
               </button>
             )}
+            {!sim && current && <TicketChips text={current.title} open={openTicket} />}
           </section>
           {!sim && data.warnings.map((w) => <p key={w}>{w}</p>)}
           <details open className="office-shell">
@@ -634,6 +641,11 @@ function App() {
               const t = ((current?.name || "") + " " + (current?.provider || "")).toLowerCase();
               return /claude/.test(t) ? "claude" : /codex/.test(t) ? "codex" : /gemini|antigravity/.test(t) ? "antigravity" : /opencode/.test(t) ? "opencode" : "claude";
             })()}
+          />
+          <WorkflowPanel
+            key={"wf-" + key}
+            workflow={data.key === key ? data.details?.workflow || null : null}
+            demo={sim}
           />
           <PlanPanel
             key={"plan-" + (sim ? "demo" : key)}

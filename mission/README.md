@@ -14,6 +14,34 @@ Auto range shows five minutes for recent work and fits older history. Choose Fit
 
 T3 provides explicit run and operation times. Standalone Codex contributes completed turns with matching start and end IDs. Sources without reliable timing stay out of concurrency counts. Overlap indicates shared elapsed time, not simultaneous CPU use. The office uses recent activity and may differ from the running count.
 
+## Session workflow
+
+**Workflow** (above Plan & decisions) maps what the selected session did onto the team stages: Plan & clarify, Research, Architecture, Design, Implement, QA, Review, Verify and Deliver.
+
+- **Pipeline:** each stage shows its number of steps, who did them (the coordinator, a subagent, or an advisor with provider and model) and a status: done, last attempt failed, outcome not recorded, reading only, or not seen. Select a stage to list its steps with times, actors and results.
+- **Order:** the sequence the stages actually happened in, with repeated steps merged (for example Implement → Verify ✗ → Implement → Verify → Review → Deliver).
+- **Sources:** Claude Code and Codex sessions use the whole log; T3 sessions use T3's turn items; advisor calls come from the dispatch log or are inferred from `advisor.py` commands.
+- **Classification uses fixed patterns:**
+  - skills invoked (by name: planner, scout, architect, designer, developer, qa, reviewer, verifier/build)
+  - subagents (Explore counts as research, Plan as architecture, others by their description)
+  - file edits (plan files count as planning, memory notes are ignored)
+  - test, build and lint commands
+  - commits, pushes, PRs and issue-tracker updates (tracker updates before any edit count as planning)
+
+  Reading code counts as light research. Commands, arguments and outputs are never sent to the page, only stage labels.
+
+## Ticket view
+
+Open **Tickets** in the sidebar, use a ticket button in a session header, or go to `#ticket:KEY` to see everything recorded for one ticket:
+
+- **Sessions:** a session matches when its title names the key, its T3 branch names it, an advisor call filed under it came from that session, or one of its linked PRs names it.
+- **Pull requests:** PRs T3 linked, PRs named in the plan folder, and PRs mentioned in matching Claude Code sessions, with state, title and branch when T3 has them. PRs that were only mentioned and whose title and branch don't name the ticket go under "Also mentioned".
+- **Advisors:** every `advisor.py` attempt with `--ticket KEY`, by role and model.
+- **Timeline:** sessions, advisor attempts, linked PRs and plan file updates, newest first.
+- **Plan folder:** `.agents/plans/KEY/` (`progress.md`, `plan.md`, `decisions.md`). It's looked up in T3 workspaces, Claude Code session folders and their parent folders.
+
+Keys look like `ABC-123`. Look-alikes such as `UTF-8` or `SHA-256` are ignored; set `MISSION_NOT_TICKETS` to change that list. `GET /tickets` and `GET /ticket?key=KEY` return the data as JSON.
+
 ## Needs attention
 
 The strip at the top of the page lists things, across all sessions, that are waiting on you or look broken. It checks every 10 seconds, and the tab title shows the count (with `!` when something is waiting on you).

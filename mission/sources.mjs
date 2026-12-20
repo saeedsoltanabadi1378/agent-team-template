@@ -3,6 +3,7 @@ import fs from "node:fs";
 import { join, basename } from "node:path";
 import { homedir } from "node:os";
 import { DatabaseSync } from "node:sqlite";
+import { WORKFLOW_MARKERS, actionsFromRows, actionsFromT3, advisorActions, buildWorkflow } from "./workflow.mjs";
 export const providers = [
   "Claude Code",
   "Codex",
@@ -469,6 +470,7 @@ function logs(root, p, catalog, key, names = new Map(), out = {}) {
     .flatMap(({ path, size, mtimeMs }) => {
       if (cache.get(path)?.mtimeMs === mtimeMs) {
         out.notes = cache.get(path).notes;
+        out.actions = cache.get(path).actions;
         return cache.get(path).events;
       }
       const buf = Buffer.alloc(Math.min(size, 2e6)),
@@ -484,7 +486,8 @@ function logs(root, p, catalog, key, names = new Map(), out = {}) {
         doc?.messages || buf.toString().split("\n").map(parse).filter(Boolean);
       const sid = doc?.sessionId || basename(path, ".jsonl");
       const events = jsonEvents(p, rows, sid).slice(-90);
-      let notes = null;
+      let notes = null,
+        actions = [];
       if (p !== gemini) {
         // advisor calls and plan records may sit before the 2 MB tail: scan the whole log.
         const full =
@@ -498,6 +501,13 @@ function logs(root, p, catalog, key, names = new Map(), out = {}) {
           full
             .split("\n")
             .filter((l) => planMarkers.some((m) => l.includes(m)))
+            .map(parse)
+            .filter(Boolean),
+        );
+        actions = actionsFromRows(
+          full
+            .split("\n")
+            .filter((l) => WORKFLOW_MARKERS.some((m) => l.includes(m)))
             .map(parse)
             .filter(Boolean),
         );
@@ -515,8 +525,9 @@ function logs(root, p, catalog, key, names = new Map(), out = {}) {
         }
       }
       if (cache.size > 30) cache.clear();
-      cache.set(path, { mtimeMs, events, notes });
+      cache.set(path, { mtimeMs, events, notes, actions });
       out.notes = notes;
+      out.actions = actions;
       return events;
     });
 }
@@ -902,6 +913,7 @@ export function snapshot(home = homedir(), key = "") {
         }
         if (name === "T3" && key === "all-t3") return t3(db, null);
         const selected = ids.find((r) => name + ":" + r.id === key);
+        if (selected && name === "T3") found.actions = actionsFromT3(db, selected.id);
         return selected ? fn(db, selected.id) : [];
       } finally {
         db.close();
@@ -934,6 +946,15 @@ export function snapshot(home = homedir(), key = "") {
         ...(notes || { decisions: [], plans: [], checklist: null }),
         folders: planFolders(notes, { cwd: entry.cwd, title: entry.title, tickets }),
       };
+      try {
+        const host = entry.name === "T3"
+          ? (/claude/i.test(entry.provider || "") ? claude : /codex/i.test(entry.provider || "") ? codex : /antigravity|gemini/i.test(entry.provider || "") ? agy : entry.provider || "T3")
+          : entry.name;
+        const model = events.find((e) => e.model && !e.payload?.tool?.startsWith?.("advisor"))?.model || null;
+        details.workflow = buildWorkflow([...(found.actions || []), ...advisorActions(events)], { coordinator: host, model });
+      } catch {
+        warnings.push("workflow unavailable");
+      }
       delete details.cwd;
     } catch {
       warnings.push("plan records unreadable");

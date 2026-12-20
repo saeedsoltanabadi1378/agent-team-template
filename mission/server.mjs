@@ -3,6 +3,7 @@ import { build } from "esbuild";
 import { snapshot, providers } from "./sources.mjs";
 import { team } from "./team.mjs";
 import { attention } from "./attention.mjs";
+import { ticketList, ticket } from "./tickets.mjs";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 process.chdir(fileURLToPath(new URL(".", import.meta.url)));
@@ -57,6 +58,21 @@ createServer((req, res) => {
     res.on("close", () => clients.delete(res));
     update();
     return;
+  }
+  const path = req.url.split("?")[0];
+  if (path === "/tickets" || path === "/ticket") {
+    let body;
+    try {
+      body = JSON.stringify(
+        path === "/tickets"
+          ? { tickets: ticketList() }
+          : ticket(new URLSearchParams(req.url.split("?")[1] || "").get("key") || ""),
+      );
+    } catch {
+      body = JSON.stringify({ error: "ticket data unavailable" });
+    }
+    res.setHeader("Content-Type", "application/json; charset=utf-8");
+    return res.end(body);
   }
   if (req.url === "/attention") {
     let body;
