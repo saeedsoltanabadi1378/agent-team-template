@@ -32,7 +32,7 @@ For each engineering ticket or implementation task, first follow `../team-planne
 
 Before assigning implementation, editing code, or publishing anything, check whether the goal, scope, expected behavior, and testable acceptance criteria are clear. If clear, proceed without an extra approval step.
 
-If unclear, start with read-only discovery (issue description, comments, docs, current code, `team-scout` / `team-architect` if helpful). Summarize current behavior, intended outcome, scope and exclusions, assumptions, affected modules/services, and UI/consumer impact. Propose a short implementation and verification plan with concrete acceptance examples.
+If unclear, start with read-only discovery (issue description, comments, docs, current code, `team-scout` / `team-architect` if helpful). For a capability the project has never had, run `team-feature-research` first (coordinator or native workers with web access; advisors have no tools). Summarize current behavior, intended outcome, scope and exclusions, assumptions, affected modules/services, and UI/consumer impact. Propose a short implementation and verification plan with concrete acceptance examples.
 
 Resolve routine technical details from evidence. Ask only focused questions about remaining decisions that materially change user-visible behavior, scope, compatibility, or data, with a recommended option and trade-offs. Pause dependent implementation until answered; continue independent discovery. Incorporate answers into the plan and acceptance criteria before delegating implementation. Keep these records local unless publication is requested.
 

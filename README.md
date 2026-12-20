@@ -11,7 +11,7 @@ python3 install.py          # Windows: python install.py
 python3 install.py --doctor # verify links, rules, CLIs, and optional key status
 ```
 
-`install.py` wires a single canonical copy of all 11 skills into:
+`install.py` wires a single canonical copy of all 12 skills into:
 - `~/.agents/skills/` (shared root)
 - `~/.codex/skills/` (directory junctions on Windows, symlinks on macOS/Linux)
 - `~/.claude/skills/` (junctions/symlinks; also watched by OpenCode)
@@ -55,11 +55,12 @@ Any of the four hosts can coordinate; `auto` routing always skips the coordinato
 | Heavy | `review` | Claude (`sonnet`) -> Antigravity (`claude-opus-5-5-medium`) -> Codex | Subscriptions only |
 | Deep | `architecture` | Antigravity (`claude-opus-5-5-high`) -> Claude (`opus`) -> Codex | Subscriptions only |
 
-### Included skills (11)
+### Included skills (12)
 
 - `team` — coordinator rules + `scripts/advisor.py` + `scripts/paid.py`
 - `team-planner` — local plans under `.agents/plans/<KEY>/` + `scripts/plan.py`
 - `team-scout`, `team-architect`, `team-designer`, `team-backend-developer`, `team-frontend-developer`, `team-developer`, `team-qa`, `team-reviewer`, `team-verifier`
+- `team-feature-research` — market-wide deep research for a brand-new capability (tools, libraries, SaaS, standards, competitors), then fit to the stack and a proof-of-concept plan. Runs in the coordinator (needs web access); not an `advisor.py` role
 
 ### Optional paid API fallback (`paid.py`)
 
