@@ -2,6 +2,7 @@ import { Office } from "./office";
 import { Parallel } from "./parallel";
 import { PlanPanel } from "./plan";
 import { TeamPanel } from "./team";
+import { AttentionPanel } from "./attention";
 import React, { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
@@ -467,6 +468,11 @@ function App() {
           </nav>
         )}
         <div className="workspace">
+          <AttentionPanel
+            demo={sim}
+            openSession={openSession}
+            known={new Set(catalog.map((c) => c.key))}
+          />
           <section>
             <div className="office-title">
               {!sim && !sidebar && (

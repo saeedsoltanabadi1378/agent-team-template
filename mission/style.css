@@ -1261,3 +1261,90 @@ main {
   border: 0;
   padding: 0;
 }
+/* Needs attention */
+.attention {
+  display: block;
+  background: #151b25;
+  border: 1px solid #2a3442;
+  border-radius: 14px;
+  padding: 12px 16px;
+}
+.attention.calm {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 8px 14px;
+  color: #8fa0b5;
+  font-size: 13px;
+}
+.attention.calm svg { color: #61ebbc; }
+.attention.calm button,
+.attention header button {
+  margin-left: auto;
+  font-size: 12px;
+  padding: 4px 10px;
+}
+.attention .notice { color: #ffd374; display: block; margin-top: 6px; }
+.attention > header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border: 0;
+  padding: 0 0 8px;
+}
+.attention > header svg { color: #ffa071; }
+.attention > header small { color: #8fa0b5; }
+.attention ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+.attention li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  background: #0f141c;
+  border-left: 3px solid #9aa3ad;
+  border-radius: 10px;
+  padding: 8px 12px;
+}
+.attention li.action { border-color: #ffa071; }
+.attention li.warn { border-color: #ff8a8a; }
+.attention li.info { border-color: #83b4ff; }
+.attention li.dismissed { opacity: 0.5; }
+.attention li > em {
+  font-style: normal;
+  font-size: 11px;
+  min-width: 70px;
+  color: #8fa0b5;
+}
+.attention li.action > em { color: #ffa071; }
+.attention li.warn > em { color: #ff8a8a; }
+.attention li > div {
+  flex: 1;
+  min-width: 0;
+}
+.attention li p {
+  margin: 2px 0;
+  font-size: 12px;
+  color: #c3cfdd;
+  overflow-wrap: anywhere;
+}
+.attention li small { font-size: 11px; color: #8fa0b5; }
+.attention li button {
+  font-size: 12px;
+  padding: 4px 8px;
+  gap: 4px;
+}
+.attention > header { justify-content: flex-start; }
+.attention > header small { margin-right: auto; }
+.attention li b { color: #e6edf5; }
+.attention li p code {
+  font-size: 11px;
+  background: #1b2330;
+  border-radius: 4px;
+  padding: 1px 5px;
+}

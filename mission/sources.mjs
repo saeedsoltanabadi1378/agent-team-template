@@ -52,7 +52,7 @@ export const title = (x) => {
 };
 const titles = new Map();
 // Claude Code writes custom-title / ai-title records; read the head and tail only.
-function claudeTitle(path, size, mtimeMs) {
+export function claudeTitle(path, size, mtimeMs) {
   const hit = titles.get(path);
   if (hit?.mtimeMs === mtimeMs) return hit.title;
   let found = null;

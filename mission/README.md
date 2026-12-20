@@ -14,6 +14,23 @@ Auto range shows five minutes for recent work and fits older history. Choose Fit
 
 T3 provides explicit run and operation times. Standalone Codex contributes completed turns with matching start and end IDs. Sources without reliable timing stay out of concurrency counts. Overlap indicates shared elapsed time, not simultaneous CPU use. The office uses recent activity and may differ from the running count.
 
+## Needs attention
+
+The strip at the top of the page lists things, across all sessions, that are waiting on you or look broken. It checks every 10 seconds, and the tab title shows the count (with `!` when something is waiting on you).
+
+| Severity | What triggers it | Source |
+|---|---|---|
+| **Needs you** | A T3 thread waiting for your answer or approval | T3 pending runtime requests |
+| **Needs you** | A Claude Code question (`AskUserQuestion`) or plan (`ExitPlanMode`) with no reply, in a session touched in the last 6 hours | Claude Code session files (last 512 KB) |
+| **Needs you** | An advisor CLI that isn't signed in, with the exact sign-in command. Clears when that provider next succeeds | Dispatch log, last 24 hours |
+| **Problem** | An advisor provider at its usage limit. Clears when it next succeeds | Dispatch log |
+| **Problem** | An advisor call where every provider failed | Dispatch log (attempts less than 2 minutes apart count as one call) |
+| **Problem** | A T3 thread whose latest run failed in the last 24 hours | T3 runs |
+| **Check** | A T3 run still running after 45 minutes | T3 runs |
+| **Check** | A Claude Code background command with no result after 30 minutes | Claude Code session files |
+
+Questions T3 already reports aren't repeated from the Claude Code files. **Open** selects the session when it's in the catalog. **Dismiss** hides an item in this browser until something new happens (a new item has a new id). Question text is redacted and shortened. "Check" items are hints: a long run may just be a long task, and a background command may have ended with its session. `GET /attention` returns the same list as JSON. Hidden in demo mode.
+
 ## Advisors & routing
 
 Open **Advisors & routing** (below the metrics) for team-wide views that are not tied to the selected session. The panel loads only while open and refreshes every 15 seconds.

@@ -26,7 +26,7 @@ export function dispatchLogPath(home = homedir()) {
 }
 
 // Compact, validated rows, newest last. Unknown values are dropped, never echoed.
-export function scoreRows(text, limit = 5000) {
+export function scoreRows(text, limit = 5000, { links = false } = {}) {
   const rows = [];
   for (const raw of text.split("\n")) {
     const d = parse(raw);
@@ -43,6 +43,16 @@ export function scoreRows(text, limit = 5000) {
       model: word(d.model),
       outcome: OUTCOMES.has(d.outcome) ? d.outcome : "error",
       coordinator: word(d.coordinator, 20),
+      ...(links
+        ? {
+            parents: Object.fromEntries(
+              Object.entries(d.parents && typeof d.parents === "object" ? d.parents : {})
+                .map(([k, v]) => [word(k, 20), word(v, 120)])
+                .filter(([k, v]) => k && v),
+            ),
+            ticket: word(d.ticket, 40),
+          }
+        : {}),
     });
   }
   rows.sort((a, b) => a.t - b.t);

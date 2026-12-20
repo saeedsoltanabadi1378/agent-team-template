@@ -2,6 +2,7 @@
 import { build } from "esbuild";
 import { snapshot, providers } from "./sources.mjs";
 import { team } from "./team.mjs";
+import { attention } from "./attention.mjs";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 process.chdir(fileURLToPath(new URL(".", import.meta.url)));
@@ -56,6 +57,16 @@ createServer((req, res) => {
     res.on("close", () => clients.delete(res));
     update();
     return;
+  }
+  if (req.url === "/attention") {
+    let body;
+    try {
+      body = JSON.stringify(attention());
+    } catch {
+      body = JSON.stringify({ items: [], warnings: ["attention check failed"], checked: Date.now() });
+    }
+    res.setHeader("Content-Type", "application/json; charset=utf-8");
+    return res.end(body);
   }
   if (req.url === "/team") {
     let body;
