@@ -1,5 +1,6 @@
 import { Office } from "./office";
 import { Parallel } from "./parallel";
+import { PlanPanel } from "./plan";
 import React, { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
@@ -620,6 +621,11 @@ function App() {
               </article>
             ))}
           </div>
+          <PlanPanel
+            key={"plan-" + (sim ? "demo" : key)}
+            details={data.key === key ? data.details || null : null}
+            demo={sim}
+          />
           <Parallel
             key={sim ? "demo" : key}
             rows={rows}

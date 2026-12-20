@@ -428,7 +428,7 @@ export function t3(db, selected = null) {
   return out;
 }
 const cache = new Map();
-function logs(root, p, catalog, key, names = new Map()) {
+function logs(root, p, catalog, key, names = new Map(), out = {}) {
   const list = [];
   function walk(dir, depth) {
     if (depth > 6) return;
@@ -467,7 +467,10 @@ function logs(root, p, catalog, key, names = new Map()) {
     .sort((a, b) => b.mtimeMs - a.mtimeMs)
 
     .flatMap(({ path, size, mtimeMs }) => {
-      if (cache.get(path)?.mtimeMs === mtimeMs) return cache.get(path).events;
+      if (cache.get(path)?.mtimeMs === mtimeMs) {
+        out.notes = cache.get(path).notes;
+        return cache.get(path).events;
+      }
       const buf = Buffer.alloc(Math.min(size, 2e6)),
         fd = fs.openSync(path, "r");
       try {
@@ -481,10 +484,23 @@ function logs(root, p, catalog, key, names = new Map()) {
         doc?.messages || buf.toString().split("\n").map(parse).filter(Boolean);
       const sid = doc?.sessionId || basename(path, ".jsonl");
       const events = jsonEvents(p, rows, sid).slice(-90);
+      let notes = null;
       if (p !== gemini) {
-        // advisor calls may sit before the 2 MB tail: scan the whole log for them.
+        // advisor calls and plan records may sit before the 2 MB tail: scan the whole log.
         const full =
-          size > buf.length ? fs.readFileSync(path, "utf8") : buf.toString();
+          size > buf.length
+            ? size <= 64e6
+              ? fs.readFileSync(path, "utf8")
+              : buf.toString()
+            : buf.toString();
+        notes = sessionNotes(
+          p,
+          full
+            .split("\n")
+            .filter((l) => planMarkers.some((m) => l.includes(m)))
+            .map(parse)
+            .filter(Boolean),
+        );
         if (full.includes("advisor.py")) {
           const all = full
             .split("\n")
@@ -499,9 +515,164 @@ function logs(root, p, catalog, key, names = new Map()) {
         }
       }
       if (cache.size > 30) cache.clear();
-      cache.set(path, { mtimeMs, events });
+      cache.set(path, { mtimeMs, events, notes });
+      out.notes = notes;
       return events;
     });
+}
+// ---- Plans and decisions -------------------------------------------------
+// Local display only; secrets are redacted but plan text is shown as written.
+export const redact = (x, max = 200000) =>
+  typeof x === "string"
+    ? x.replace(secretish, "[redacted]").slice(0, max)
+    : null;
+const planMarkers = [
+  "AskUserQuestion",
+  "ExitPlanMode",
+  "TodoWrite",
+  "update_plan",
+  "request_user_input",
+  ".agents",
+  '"answers"',
+  '"cwd"',
+  "tool_result",
+  "function_call_output",
+];
+const planDirPattern =
+  /((?:[A-Za-z]:|\/[a-z](?=\/))?[^\s"'`<>|;]*?[\\/]\.agents[\\/]+plans[\\/]+)([\w.-]+)/g;
+const posix = (x) =>
+  x
+    .replace(/[\\/]+/g, "/")
+    .replace(/^\/([a-z])\//i, (_, d) => d.toUpperCase() + ":/");
+// Plan-mode plans, answered questions, checklists and plan folders the session touched.
+export function sessionNotes(p, rows) {
+  const asked = new Map(),
+    notes = { decisions: [], plans: [], checklist: null, folders: [], cwd: null };
+  const folders = new Map();
+  const addFolders = (text, t, edited = false) => {
+    for (const m of String(text).matchAll(planDirPattern)) {
+      const raw = posix(m[1] + m[2]);
+      const dir = /^[A-Za-z]:\//.test(raw) ? raw : raw.replace(/^[./]*/, "");
+      const evidence = edited ? "edited in session" : "referenced in session";
+      const prev = folders.get(dir.toLowerCase());
+      if (!prev || (edited && prev.evidence !== evidence))
+        folders.set(dir.toLowerCase(), { id: m[2], dir, evidence, t });
+    }
+  };
+  for (const r of rows) {
+    const t = Date.parse(r.timestamp);
+    if (!Number.isFinite(t)) continue;
+    const a = r.payload || r.message || r;
+    if (!notes.cwd && (r.cwd || a.cwd)) notes.cwd = String(r.cwd || a.cwd);
+    for (const b of Array.isArray(a.content) ? a.content : []) {
+      if (b.type === "tool_use") {
+        const input = b.input || {};
+        const writes =
+          /^(Write|Edit|MultiEdit|NotebookEdit)$/.test(b.name) ||
+          (typeof input.command === "string" &&
+            /plan\.py|(?:>|Set-Content|Add-Content|Out-File|tee)\s*["']?[^|;\n]*\.agents[\\/]+plans/i.test(input.command));
+        addFolders(JSON.stringify(input), t, writes);
+        if (b.name === "AskUserQuestion")
+          asked.set(b.id, { t, questions: Array.isArray(input.questions) ? input.questions : [] });
+        if (b.name === "ExitPlanMode" && typeof input.plan === "string")
+          notes.plans.push({ t, id: b.id, text: redact(input.plan), status: "proposed", source: "plan mode" });
+        if (b.name === "TodoWrite" && Array.isArray(input.todos))
+          notes.checklist = {
+            t,
+            source: "TodoWrite",
+            items: input.todos.map((x) => ({ text: redact(String(x.content || x.activeForm || ""), 300), status: safe(x.status) })),
+          };
+      }
+      if (b.type === "tool_result") {
+        const plan = notes.plans.find((x) => x.id === b.tool_use_id);
+        if (plan) plan.status = b.is_error ? "rejected or revised" : "approved";
+        const q = asked.get(b.tool_use_id);
+        const answers = r.toolUseResult?.answers;
+        if (q) {
+          q.done = true;
+          for (const x of q.questions)
+            notes.decisions.push({
+              t,
+              header: redact(x.header, 80),
+              question: redact(x.question, 1000),
+              options: (x.options || []).map((o) => redact(o.label, 200)),
+              answer:
+                answers && typeof answers === "object"
+                  ? redact(String(answers[x.question] ?? ""), 2000) || "No answer recorded"
+                  : b.is_error
+                    ? "Dismissed"
+                    : "Answer not structured in log",
+              source: "asked in session",
+            });
+        }
+      }
+    }
+    if (a.type === "function_call" && a.name === "update_plan") {
+      const x = parse(a.arguments);
+      if (Array.isArray(x?.plan))
+        notes.checklist = {
+          t,
+          source: "update_plan",
+          note: redact(x.explanation, 1000),
+          items: x.plan.map((s) => ({ text: redact(String(s.step || ""), 300), status: safe(s.status) })),
+        };
+    }
+    if (a.type === "function_call" || a.type === "custom_tool_call")
+      addFolders(a.arguments || a.input || "", t);
+  }
+  for (const q of asked.values())
+    if (!q.done)
+      for (const x of q.questions)
+        notes.decisions.push({
+          t: q.t,
+          header: redact(x.header, 80),
+          question: redact(x.question, 1000),
+          options: (x.options || []).map((o) => redact(o.label, 200)),
+          answer: null,
+          source: "asked in session (pending)",
+        });
+  notes.folders = [...folders.values()].sort(
+    (a, b) => (a.evidence === "edited in session" ? 0 : 1) - (b.evidence === "edited in session" ? 0 : 1) || b.t - a.t,
+  );
+  notes.decisions.sort((a, b) => a.t - b.t);
+  return notes;
+}
+const planFileCache = new Map();
+function readPlanFile(path) {
+  try {
+    const st = fs.statSync(path);
+    const hit = planFileCache.get(path);
+    if (hit?.mtimeMs === st.mtimeMs) return hit.value;
+    const value = { text: redact(fs.readFileSync(path, "utf8")), mtimeMs: st.mtimeMs };
+    planFileCache.set(path, { mtimeMs: st.mtimeMs, value });
+    return value;
+  } catch {
+    return null;
+  }
+}
+// Resolve plan folders (team-planner: plan.md, decisions.md, progress.md) for a session.
+export function planFolders(notes, { cwd, title, tickets = [] } = {}) {
+  const found = new Map();
+  const add = (dir, id, evidence) => {
+    if (!dir) return;
+    const key = dir.replaceAll("\\", "/").replace(/\/+$/, "").toLowerCase();
+    if (found.has(key)) return;
+    const files = {};
+    for (const f of ["plan", "decisions", "progress"]) {
+      const v = readPlanFile(join(dir, f + ".md"));
+      if (v) files[f] = v;
+    }
+    if (Object.keys(files).length) found.set(key, { id, dir, evidence, files });
+  };
+  const base = cwd || notes?.cwd;
+  for (const f of notes?.folders || [])
+    add(/^[A-Za-z]:/.test(f.dir) ? f.dir : base && join(base, f.dir), f.id, f.evidence);
+  for (const t of tickets)
+    if (base && safe(t)) add(join(base, ".agents/plans", t), t, "advisor dispatch ticket");
+  if (base && title)
+    for (const k of new Set(title.match(/\b[A-Z][A-Z0-9]+-\d+\b/g) || []))
+      add(join(base, ".agents/plans", k), k, "ticket key in session title (inferred)");
+  return [...found.values()];
 }
 // One advisor attempt as a child agent of the coordinator session.
 function advisorEvents(d) {
@@ -681,7 +852,8 @@ export function loggedDispatches(home, entry) {
 export function snapshot(home = homedir(), key = "") {
   const events = [],
     catalog = [],
-    warnings = [];
+    warnings = [],
+    found = {};
   function read(name, path, fn) {
     if (!fs.existsSync(path)) return;
     try {
@@ -699,7 +871,7 @@ export function snapshot(home = homedir(), key = "") {
     [gemini, join(home, ".gemini/tmp")],
   ])
     read(p, path, (x) =>
-      logs(x, p, catalog, key, p === codex ? codexTitles(home) : undefined),
+      logs(x, p, catalog, key, p === codex ? codexTitles(home) : undefined, found),
     );
   for (const [name, path, fn] of [
     ["T3", ".t3/userdata/statev2.sqlite", t3],
@@ -711,7 +883,7 @@ export function snapshot(home = homedir(), key = "") {
         const ids = db
           .prepare(
             name === "T3"
-              ? "select r.thread_id id,max(r.requested_at) t,r.provider,max(th.title) title from orchestration_v2_projection_runs r left join orchestration_v2_projection_threads th on th.thread_id=r.thread_id group by r.thread_id"
+              ? "select r.thread_id id,max(r.requested_at) t,r.provider,max(th.title) title,max(pr.workspace_root) cwd from orchestration_v2_projection_runs r left join orchestration_v2_projection_threads th on th.thread_id=r.thread_id left join projection_projects pr on pr.project_id=th.project_id group by r.thread_id"
               : "select id,time_updated t,title from session_v2",
           )
           .all();
@@ -724,6 +896,7 @@ export function snapshot(home = homedir(), key = "") {
             ref: safe(r.id),
             provider: safe(r.provider),
             title: title(r.title),
+            cwd: typeof r.cwd === "string" ? r.cwd : undefined,
             t: typeof r.t === "number" ? r.t : Date.parse(r.t),
           });
         }
@@ -746,7 +919,26 @@ export function snapshot(home = homedir(), key = "") {
   } catch {
     warnings.push("advisor dispatch log unreadable");
   }
+  let details = null;
+  if (entry)
+    try {
+      const notes = found.notes || null;
+      const tickets = [
+        ...new Set(
+          dispatchLog(home)
+            .filter((d) => d.ticket && d.ticket !== "UNTICKETED" && Object.values(d.parents || {}).includes(entry.ref))
+            .map((d) => d.ticket),
+        ),
+      ];
+      details = {
+        ...(notes || { decisions: [], plans: [], checklist: null }),
+        folders: planFolders(notes, { cwd: entry.cwd, title: entry.title, tickets }),
+      };
+      delete details.cwd;
+    } catch {
+      warnings.push("plan records unreadable");
+    }
   events.sort((a, b) => b.timestamp - a.timestamp);
   catalog.sort((a, b) => b.t - a.t);
-  return { catalog, key, events: events.slice(0, 1200), warnings };
+  return { catalog, key, events: events.slice(0, 1200), warnings, details };
 }

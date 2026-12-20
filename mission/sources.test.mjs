@@ -253,3 +253,43 @@ test("dispatch log links attempts to the parent session", () => {
     rmSync(home, { recursive: true, force: true });
   }
 });
+import { sessionNotes, planFolders } from "./sources.mjs";
+test("session notes: answered questions, plan mode, checklist and plan folders", () => {
+  const home = mkdtempSync(join(tmpdir(), "amc-"));
+  try {
+    const dir = join(home, ".agents/plans/PROJ-7");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "plan.md"), "# Plan\n- [ ] step token=abc123");
+    writeFileSync(join(dir, "decisions.md"), "| Date | Decision |\n|---|---|\n| d | x |");
+    const ts = "2026-12-20T10:00:00Z";
+    const rows = [
+      { timestamp: ts, cwd: home, type: "assistant", message: { content: [
+        { type: "tool_use", id: "q1", name: "AskUserQuestion", input: { questions: [
+          { header: "Timer", question: "Which timer?", options: [{ label: "A" }, { label: "B" }] },
+          { header: "Who", question: "Who can remind?", options: [] },
+        ] } },
+        { type: "tool_use", id: "w1", name: "Write", input: { file_path: join(home, ".agents", "plans", "PROJ-7", "plan.md") } },
+        { type: "tool_use", id: "p1", name: "ExitPlanMode", input: { plan: "# Fix\nDo it" } },
+        { type: "tool_use", id: "t1", name: "TodoWrite", input: { todos: [{ content: "Build", status: "completed" }, { content: "Test", status: "in_progress" }] } },
+        { type: "tool_use", id: "q2", name: "AskUserQuestion", input: { questions: [{ header: "Open", question: "Still open?" }] } },
+      ] } },
+      { timestamp: ts, type: "user", toolUseResult: { answers: { "Which timer?": "B", "Who can remind?": "anyone" } },
+        message: { content: [{ type: "tool_result", tool_use_id: "q1", content: "answered" }] } },
+      { timestamp: ts, type: "user", message: { content: [{ type: "tool_result", tool_use_id: "p1", content: "ok" }] } },
+    ];
+    const n = sessionNotes("Claude Code", rows);
+    assert.deepEqual(n.decisions.map((d) => [d.header, d.answer]), [["Timer", "B"], ["Who", "anyone"], ["Open", null]]);
+    assert.equal(n.plans[0].status, "approved");
+    assert.deepEqual(n.checklist.items.map((x) => x.status), ["completed", "in_progress"]);
+    assert.equal(n.folders[0].evidence, "edited in session");
+    const f = planFolders(n, {});
+    assert.equal(f.length, 1);
+    assert.equal(f[0].id, "PROJ-7");
+    assert.match(f[0].files.plan.text, /\[redacted\]/);
+    assert.ok(f[0].files.decisions && !f[0].files.progress);
+    const byTitle = planFolders({ folders: [] }, { cwd: home, title: "PROJ-7 work" });
+    assert.match(byTitle[0].evidence, /inferred/);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
