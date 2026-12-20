@@ -61,6 +61,69 @@ auth = re.compile(r"authentication required|authentication (?:failed|timed out)|
 STRIP = ("CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "ANTIGRAVITY_", "CODEX_THREAD_ID", "CODEX_SANDBOX")
 
 
+def models_file():
+    explicit = os.environ.get("TEAM_MODELS_FILE", "").strip()
+    return Path(explicit).expanduser() if explicit else Path.home() / ".config" / "agent-team" / "models.json"
+
+
+def load_models():
+    """Optional user model registry (see INSTALL.md). A missing file means the built-in defaults."""
+    path = models_file()
+    if not path.is_file():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        print(f"warning: ignoring {path}: {error}", file=sys.stderr)
+        return {}
+    if not isinstance(data, dict):
+        print(f"warning: ignoring {path}: expected a JSON object", file=sys.stderr)
+        return {}
+    return data
+
+
+def role_candidates(role, models=None):
+    """Ordered (provider, model) subscription chain for a role: models.json "roles" entry or the built-in one."""
+    chain = ((load_models() if models is None else models).get("roles") or {}).get(role)
+    if chain is None:
+        return list(roles[role][0])
+    out = []
+    for item in chain if isinstance(chain, list) else [None]:
+        name = ALIASES.get(str(item.get("provider", "")).lower(), str(item.get("provider", "")).lower()) \
+            if isinstance(item, dict) else None
+        model = item.get("model") if isinstance(item, dict) else None
+        if name not in SUBSCRIPTIONS or not (model is None or (isinstance(model, str) and model.strip())):
+            print(f"warning: models.json role {role!r} has an invalid entry {item!r}; using the built-in chain",
+                  file=sys.stderr)
+            return list(roles[role][0])
+        out.append((name, model.strip() if model else None))
+    return out or list(roles[role][0])
+
+
+def plan_candidates(role, coordinator, provider="auto", small=False):
+    """The attempts route() will make, in order, with resolved models."""
+    if provider == "opencode":
+        candidates = [("opencode", None)]
+    else:
+        candidates = role_candidates(role)
+        if provider == "auto" and coordinator != "opencode" and (
+            role in LIGHT_ROLES_ALWAYS or (small and role in LIGHT_ROLES_SMALL)
+        ):
+            candidates.insert(0, ("opencode", None))
+    planned = []
+    for name, model in candidates:
+        if provider == "auto" and name == coordinator:
+            continue  # the coordinator's own provider is reserved for the coordinator and its native workers
+        if provider not in ("auto", name):
+            continue
+        if name == "opencode":
+            model = model or opencode_model()
+        else:
+            model = model or (codex_model() if name == "codex" else None)
+        planned.append((name, model))
+    return planned
+
+
 def detect_coordinator():
     explicit = os.environ.get("TEAM_COORDINATOR", "").strip().lower()
     if explicit:
@@ -81,9 +144,9 @@ def child_env():
 
 
 def codex_model():
-    model = os.environ.get("TEAM_CODEX_MODEL", "").strip()
-    if model:
-        return model
+    model = os.environ.get("TEAM_CODEX_MODEL", "").strip() or load_models().get("codex_model")
+    if isinstance(model, str) and model.strip():
+        return model.strip()
     try:
         import tomllib
         with open(Path(os.environ.get("CODEX_HOME", Path.home() / ".codex")) / "config.toml", "rb") as f:
@@ -155,7 +218,10 @@ def opencode_cli():
 
 
 def opencode_model():
-    return os.environ.get("TEAM_OPENCODE_MODEL") or os.environ.get("TEAM_NVIDIA_MODEL") or NVIDIA_DEFAULT_MODEL
+    configured = load_models().get("opencode_model")
+    configured = configured.strip() if isinstance(configured, str) else ""
+    return (os.environ.get("TEAM_OPENCODE_MODEL") or os.environ.get("TEAM_NVIDIA_MODEL")
+            or configured or NVIDIA_DEFAULT_MODEL)
 
 
 def _opencode_state_file():
@@ -290,15 +356,8 @@ def _iso(t):
 
 def route(role, brief, coordinator, provider="auto", ticket="UNTICKETED", coordinator_exhausted=False,
           small=False, skills_dir=None, skill_prefix="team-", skill_map=None):
-    base_candidates, task = roles[role]
-    if provider == "opencode":
-        candidates = [("opencode", None)]
-    else:
-        candidates = list(base_candidates)
-        if provider == "auto" and coordinator != "opencode" and (
-            role in LIGHT_ROLES_ALWAYS or (small and role in LIGHT_ROLES_SMALL)
-        ):
-            candidates.insert(0, ("opencode", None))
+    task = roles[role][1]
+    candidates = plan_candidates(role, coordinator, provider, small)
 
     skills_root = Path(skills_dir) if skills_dir else Path(__file__).resolve().parents[2]
     skill_name = (skill_map or SKILLS)[role]
@@ -308,15 +367,9 @@ def route(role, brief, coordinator, provider="auto", ticket="UNTICKETED", coordi
 
     sub_exhausted = 0
     for name, model in candidates:
-        if provider == "auto" and name == coordinator:
-            continue  # the coordinator's own provider is reserved for the coordinator and its native workers
-        if provider not in ("auto", name):
-            continue
         if name == "opencode":
-            model = model or opencode_model()
             print(f"{role}: opencode nvidia/{model} [coordinator={coordinator}]", file=sys.stderr)
         else:
-            model = model or (codex_model() if name == "codex" else None)
             print(f"{role}: {name} {model or '(default model)'} [coordinator={coordinator}]", file=sys.stderr)
 
         started = time.time()
@@ -423,6 +476,8 @@ def main(argv=None, default_skills_dir=None, default_skill_prefix="team-",
                         help="coordinator's own subscription has no worker left (enables paid Sonnet fallback)")
     parser.add_argument("--small", action="store_true",
                         help="Route light research/implement/backend/frontend drafts to OpenCode (NVIDIA) first; qa always tries it first in auto mode")
+    parser.add_argument("--dry-run", action="store_true",
+                        help="Print the providers and models this call would try, in order, then exit (no brief, no calls)")
     parser.add_argument("--skills-dir", default=default_skills_dir,
                         help="Override root directory containing role skills")
     parser.add_argument("--skill-prefix", default=default_skill_prefix,
@@ -434,6 +489,16 @@ def main(argv=None, default_skills_dir=None, default_skill_prefix="team-",
     if coordinator not in PROVIDERS:
         parser.error("Cannot detect the coordinator; pass --coordinator codex|claude|antigravity|opencode")
     provider = ALIASES.get(args.provider, args.provider)
+    if args.dry_run:
+        source = models_file() if models_file().is_file() else "built-in defaults"
+        print(f"{args.role} [coordinator={coordinator}, provider={provider}, small={args.small}] models: {source}")
+        planned = plan_candidates(args.role, coordinator, provider, args.small)
+        for n, (name, model) in enumerate(planned, 1):
+            shown = f"nvidia/{model}" if name == "opencode" else (model or "(host default model)")
+            print(f"  {n}. {name} {shown}")
+        if not planned:
+            print("  (none: no external advisor for this role; the coordinator uses its native workers)")
+        return 0
     brief = sys.stdin.read(12001).strip()
     if not brief or len(brief) > 12000:
         parser.error("Provide 1-12000 characters on stdin.")

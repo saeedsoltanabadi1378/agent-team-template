@@ -1,0 +1,119 @@
+{
+  "_comment": "Copy to ~/.config/agent-team/models.json (or point TEAM_MODELS_FILE at it) and edit. Delete roles you don't change; missing roles keep the built-in chain. provider: antigravity | claude | codex. model: null = that CLI's default.",
+  "codex_model": null,
+  "opencode_model": "nvidia/nemotron-3-ultra-550b-a55b",
+  "roles": {
+    "qa": [
+      {
+        "provider": "antigravity",
+        "model": "gemini-4-hydrogen-low"
+      },
+      {
+        "provider": "claude",
+        "model": "sonnet"
+      },
+      {
+        "provider": "codex",
+        "model": null
+      }
+    ],
+    "research": [
+      {
+        "provider": "antigravity",
+        "model": "gemini-4-carbon-medium"
+      },
+      {
+        "provider": "claude",
+        "model": "sonnet"
+      },
+      {
+        "provider": "codex",
+        "model": null
+      }
+    ],
+    "implement": [
+      {
+        "provider": "antigravity",
+        "model": "gemini-4-neon-medium"
+      },
+      {
+        "provider": "claude",
+        "model": "sonnet"
+      },
+      {
+        "provider": "codex",
+        "model": null
+      }
+    ],
+    "backend": [
+      {
+        "provider": "antigravity",
+        "model": "gemini-4-neon-medium"
+      },
+      {
+        "provider": "claude",
+        "model": "sonnet"
+      },
+      {
+        "provider": "codex",
+        "model": null
+      }
+    ],
+    "frontend": [
+      {
+        "provider": "claude",
+        "model": "sonnet"
+      },
+      {
+        "provider": "antigravity",
+        "model": "gemini-4-neon-medium"
+      },
+      {
+        "provider": "codex",
+        "model": null
+      }
+    ],
+    "review": [
+      {
+        "provider": "claude",
+        "model": "sonnet"
+      },
+      {
+        "provider": "antigravity",
+        "model": "claude-opus-5-5-medium"
+      },
+      {
+        "provider": "codex",
+        "model": null
+      }
+    ],
+    "architecture": [
+      {
+        "provider": "antigravity",
+        "model": "claude-opus-5-5-high"
+      },
+      {
+        "provider": "claude",
+        "model": "opus"
+      },
+      {
+        "provider": "codex",
+        "model": null
+      }
+    ],
+    "design": [
+      {
+        "provider": "claude",
+        "model": "sonnet"
+      },
+      {
+        "provider": "antigravity",
+        "model": "gemini-4-neon-medium"
+      },
+      {
+        "provider": "codex",
+        "model": null
+      }
+    ]
+  }
+}

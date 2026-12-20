@@ -4,6 +4,8 @@ A cross-platform (Windows, macOS, Linux), zero-dependency Python 3 template for 
 
 ## Quick start (new machine)
 
+> **Full guide: [INSTALL.md](INSTALL.md).** It covers signing in to each host, registering coordinators, agents and models (`~/.config/agent-team/models.json`), project-specific teams, a prompt to let Claude Code, Codex or Antigravity install it for you, and troubleshooting.
+
 ```bash
 git clone <your-private-repo-url> agent-team-template
 cd agent-team-template
@@ -38,7 +40,7 @@ Trigger the workflow in any host opened at a repo root by asking for the **`team
 
 ### Coordinators & advisor routing (`advisor.py`)
 
-Any of the four hosts can coordinate; `auto` routing always skips the coordinator's own provider:
+Any of the four hosts can coordinate; `auto` routing always skips the coordinator's own provider. The table shows the built-in defaults; override them per role in `~/.config/agent-team/models.json` and check with `advisor.py ROLE --coordinator HOST --dry-run`:
 
 | Tier | Role | Routing order (`auto`) | Notes |
 |---|---|---|---|
@@ -79,6 +81,7 @@ Every completed task (solo or delegated) ends its chat reply — and updates `.a
 ## Environment variable overrides
 
 - `TEAM_COORDINATOR` — explicit coordinator host (`antigravity`, `claude`, `codex`, `opencode`)
+- `TEAM_MODELS_FILE` — model registry path (default `~/.config/agent-team/models.json`; see [INSTALL.md](INSTALL.md#8-register-models) and `templates/models.example.json`)
 - `TEAM_CODEX_MODEL`, `TEAM_OPENCODE_MODEL`, `TEAM_NVIDIA_MODEL` — model overrides
 - `TEAM_AGY_BIN`, `TEAM_CLAUDE_BIN`, `TEAM_CODEX_BIN`, `TEAM_OPENCODE_BIN` — custom CLI binary paths
 - `TEAM_API_BUDGET_DB`, `TEAM_BUDGET_TZ_OFFSET` — budget ledger path and UTC hour offset

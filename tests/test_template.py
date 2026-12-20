@@ -51,8 +51,14 @@ class AdvisorRoutingTests(unittest.TestCase):
         self.adv = load_module("tmpl_advisor", REPO_ROOT / "skills/team/scripts/advisor.py")
         self._tmp = tempfile.TemporaryDirectory()
         self.dispatch_log = Path(self._tmp.name) / "dispatches.jsonl"
-        self._env = {k: os.environ.get(k) for k in ("TEAM_DISPATCH_LOG", "CLAUDE_CODE_SESSION_ID", "T3CODE_THREAD_ID")}
+        self.models_file = Path(self._tmp.name) / "models.json"
+        self._env = {k: os.environ.get(k) for k in ("TEAM_DISPATCH_LOG", "CLAUDE_CODE_SESSION_ID", "T3CODE_THREAD_ID",
+                                                    "TEAM_MODELS_FILE", "TEAM_CODEX_MODEL", "TEAM_OPENCODE_MODEL",
+                                                    "TEAM_NVIDIA_MODEL")}
         os.environ["TEAM_DISPATCH_LOG"] = str(self.dispatch_log)
+        os.environ["TEAM_MODELS_FILE"] = str(self.models_file)  # never read the user's real registry
+        for k in ("TEAM_CODEX_MODEL", "TEAM_OPENCODE_MODEL", "TEAM_NVIDIA_MODEL"):
+            os.environ.pop(k, None)
 
     def tearDown(self):
         import os
@@ -110,6 +116,44 @@ class AdvisorRoutingTests(unittest.TestCase):
                 sys.modules.pop("paid", None)
             else:
                 sys.modules["paid"] = orig_paid
+
+    def test_models_json_overrides_role_chains_and_dry_run_makes_no_calls(self):
+        self.models_file.write_text(json.dumps({
+            "roles": {"review": [{"provider": "gemini", "model": "gemini-4-carbon-high"},
+                                 {"provider": "codex", "model": None}]},
+            "codex_model": "my-codex-model",
+            "opencode_model": "my/nvidia-model",
+        }), encoding="utf-8")
+        _, calls, _, _ = self._run_case("review", "claude", responses={"antigravity": (1, "", "boom")})
+        self.assertEqual(calls, [("antigravity", "gemini-4-carbon-high")])
+        _, calls, _, _ = self._run_case("review", "antigravity")
+        self.assertEqual(calls, [("codex", "my-codex-model")])
+        _, calls, _, _ = self._run_case("qa", "claude")
+        self.assertEqual(calls, [("opencode", "my/nvidia-model")])
+
+        out, called = io.StringIO(), []
+        orig = self.adv.consult
+        self.adv.consult = lambda *a: called.append(a) or (0, "ok", "")
+        try:
+            with contextlib.redirect_stdout(out):
+                rc = self.adv.main(["qa", "--coordinator", "claude", "--dry-run"])
+        finally:
+            self.adv.consult = orig
+        self.assertEqual((rc, called), (0, []))
+        lines = out.getvalue().splitlines()
+        self.assertIn("models.json", lines[0])
+        self.assertEqual([l.strip() for l in lines[1:]],
+                         ["1. opencode nvidia/my/nvidia-model", "2. antigravity gemini-4-hydrogen-low",
+                          "3. codex my-codex-model"])
+
+        self.models_file.write_text(json.dumps({"roles": {"review": [{"provider": "nope", "model": "x"}]}}),
+                                    encoding="utf-8")
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(self.adv.role_candidates("review"), list(self.adv.roles["review"][0]))
+        self.assertIn("invalid entry", err.getvalue())
+        self.models_file.write_text("{not json", encoding="utf-8")
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(self.adv.role_candidates("review"), list(self.adv.roles["review"][0]))
 
     def test_qa_auto_opencode_first_then_failover(self):
         rc, calls, _, _ = self._run_case("qa", "antigravity", responses={"opencode": (429, "", "rate limit")})

@@ -76,7 +76,7 @@ End every completed task's final chat reply with an **Agents & models** section 
 
 ## Model selection
 
-Per-role order in `auto` routing (the coordinator's own provider is skipped, so the next candidate takes its place):
+Per-role order in `auto` routing (the coordinator's own provider is skipped, so the next candidate takes its place). These are the built-in defaults; the user may override chains in `~/.config/agent-team/models.json` (`TEAM_MODELS_FILE`). Before announcing routing, run `advisor.py ROLE --coordinator <host> --dry-run` to see the effective order without calling any provider:
 
 | Role | 1st | 2nd | 3rd | 4th |
 |---|---|---|---|---|
