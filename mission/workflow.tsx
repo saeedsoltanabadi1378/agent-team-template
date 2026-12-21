@@ -47,6 +47,25 @@ export function WorkflowPanel({ workflow, demo }: { workflow: any; demo: boolean
       ) : (
         <>
           <StageDiagram workflow={workflow} open={open} setOpen={setOpen} />
+          <ol className="stage-list" aria-label="Stages">
+            {stages.map((s: any) => {
+              const back = (workflow.edges || []).filter((e: any) => e.from === s.id && e.back);
+              return (
+                <li key={s.id} className={s.status}>
+                  <button disabled={!s.count && !s.minor} aria-expanded={open === s.id} onClick={() => setOpen(open === s.id ? null : s.id)}>
+                    <i style={{ background: STAGE_COLOR[s.id] }} />
+                    <span className="glyph">{GLYPH[s.status]}</span>
+                    <b>{s.label}</b>
+                    <span className="n">{s.count || (s.minor ? s.minor + " reads" : "not seen")}</span>
+                    {s.failures > 0 && <em>{s.failures} failed</em>}
+                    {back.map((e: any) => (
+                      <small key={e.to}>↩ {short[e.to]} ×{e.n}</small>
+                    ))}
+                  </button>
+                </li>
+              );
+            })}
+          </ol>
           {flow.length > 0 && (
             <div className="flow" aria-label="Order the stages happened in">
               <small>Sequence</small>

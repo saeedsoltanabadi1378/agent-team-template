@@ -2,9 +2,20 @@
 
 Use Node 24 with npm. From the repository root run `npm --prefix mission ci && npm --prefix mission start` on a fresh checkout (PowerShell 5 users can run the two commands separately). After setup use **npm --prefix mission start**. Visit http://127.0.0.1:4178 and stop with Ctrl+C. MISSION_PORT overrides the port. Installation downloads packages. The running dashboard requires no network service or agent credentials.
 
-The initial view pins the most recently started T3 conversation, falling back to the newest local record. Use Find session to search IDs, nicknames, source or date, then select a session. The URL fragment persists the selection across reloads and can be bookmarked. Rename saves a browser-local nickname, leaving the provider record untouched. CLI files and T3 conversations may represent the same work and are kept separate.
+## Layout
 
-The office floor opens above the charts. Each animated desk shows a provider thread, its model, status and recent operation. The badge above a desk counts simultaneous tool calls when more than one is in progress. Hover or focus a teammate to highlight their desk, select either to inspect, or use Expand office to hide the roster. The skyline and screen decorations are illustrative. Select a desk to inspect its events. The colored run strip goes from oldest to newest. Select a segment or history row for that run. Skill labels distinguish explicit tool invocations, instruction file reads and advisor requests. The latter two are inferred from tool arguments and do not confirm execution. Command categories are inferred from fixed patterns. Missing signals stay unavailable. Switch to Flow map for explicit T3 transfers and reported relationships. Demo mode switches the display to synthetic browser-only data. Exit demo returns to the live stream. The server keeps polling while the page is connected.
+- **Top bar:** **Sessions · Tickets · Advisors** views, the Live indicator (amber "Reconnecting…" if the local server stops answering), the **Needs attention** bell and Demo mode. The bell shows how many items are open (`2!` when something is waiting on you) and opens a drawer with all of them. A banner also appears above the page while an item is waiting on you.
+- **Session list (left):** search (Ctrl+K jumps to it), source chips (All, Claude Code, Codex, T3 …, plus All T3) and sessions grouped Today / Yesterday / This week / Older. The dot shows the state: green pulse = activity in the last 2 minutes, orange = waiting on you, red = a problem from Needs attention, grey = idle. ↑/↓ move between sessions. Below 1100px the list becomes a drawer opened with ☰.
+- **Session page:** title, state, ticket chips, project, source, model and start time, with Rename and Copy ID. A summary strip (agents, tasks, duration, tokens, errors; unknown values are left out) sits above four tabs. ←/→ switch tabs, and the last tab you chose is remembered.
+  - **Overview:** this session's attention items, the workflow diagram and the latest runs.
+  - **Plan & decisions:** plan files, progress and questions asked in the session.
+  - **Agents:** the office floor / flow map, parallel execution and the full run history.
+  - **Activity:** the event stream with search and filters.
+- **Tickets** and **Advisors** are their own pages (see below). Colours, type sizes and spacing come from CSS variables at the end of `style.css`.
+
+The initial view pins the most recently started T3 conversation, falling back to the newest local record. The URL fragment keeps the selection across reloads and can be bookmarked (`#advisors`, `#ticket:KEY`, or a session key). Rename saves a browser-local nickname, leaving the provider record untouched. CLI files and T3 conversations may represent the same work and are kept separate.
+
+The office floor is on the Agents tab. Each animated desk shows a provider thread, its model, status and recent operation. The badge above a desk counts simultaneous tool calls when more than one is in progress. Hover or focus a teammate to highlight their desk, select either to inspect, or use Expand office to hide the roster. The skyline and screen decorations are illustrative. Select a desk to inspect its events. The colored run strip goes from oldest to newest. Select a segment or history row for that run. Skill labels distinguish explicit tool invocations, instruction file reads and advisor requests. The latter two are inferred from tool arguments and do not confirm execution. Command categories are inferred from fixed patterns. Missing signals stay unavailable. Switch to Flow map for explicit T3 transfers and reported relationships. Demo mode switches the display to synthetic browser-only data. Exit demo returns to the live stream. The server keeps polling while the page is connected.
 
 ## Parallel execution
 
@@ -32,7 +43,7 @@ T3 provides explicit run and operation times. Standalone Codex contributes compl
 
 ## Ticket view
 
-Open **Tickets** in the sidebar, use a ticket button in a session header, or go to `#ticket:KEY` to see everything recorded for one ticket:
+Open **Tickets** in the top bar, use a ticket button in a session header, or go to `#ticket:KEY` to see everything recorded for one ticket:
 
 - **Sessions:** a session matches when its title names the key, its T3 branch names it, an advisor call filed under it came from that session, or one of its linked PRs names it.
 - **Pull requests:** PRs T3 linked, PRs named in the plan folder, and PRs mentioned in matching Claude Code sessions, with state, title and branch when T3 has them. PRs that were only mentioned and whose title and branch don't name the ticket go under "Also mentioned".
@@ -44,7 +55,7 @@ Keys look like `ABC-123`. Look-alikes such as `UTF-8` or `SHA-256` are ignored; 
 
 ## Needs attention
 
-The strip at the top of the page lists things, across all sessions, that are waiting on you or look broken. It checks every 10 seconds, and the tab title shows the count (with `!` when something is waiting on you).
+The bell in the top bar lists things, across all sessions, that are waiting on you or look broken. It checks every 10 seconds, and the tab title shows the count (with `!` when something is waiting on you).
 
 | Severity | What triggers it | Source |
 |---|---|---|
@@ -61,7 +72,7 @@ Questions T3 already reports aren't repeated from the Claude Code files. **Open*
 
 ## Advisors & routing
 
-Open **Advisors & routing** (below the metrics) for team-wide views that are not tied to the selected session. The panel loads only while open and refreshes every 15 seconds.
+Open **Advisors** in the top bar for team-wide views that are not tied to a session. The page loads only while shown and refreshes every 15 seconds.
 
 - **Scoreboard:** every `advisor.py` attempt from the metadata-only dispatch log (`~/.config/agent-team/dispatches.jsonl`, or `TEAM_DISPATCH_LOG`). Pick a window (24h, 7d, 30d, All) and group by provider and model, by role, or by role and model. Columns: attempts, success rate, an outcome bar (success, quota, sign-in, error), median time of successful attempts and when it was last used. These count attempts, not tasks: one call that falls back counts once per provider tried. Success means a non-empty reply, not that the advice was right.
 - **Routing:** the order each role tries for the chosen coordinator, including the `--small` order, which provider is skipped as the coordinator, and whether `~/.config/agent-team/models.json` or the built-in defaults apply. It comes from `advisor.py --routing-json`, so it always matches what the engine will do. Each step shows that role's 30-day success rate on that exact provider and model.

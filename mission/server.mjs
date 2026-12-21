@@ -99,11 +99,18 @@ createServer((req, res) => {
       "/",
       [
         "text/html",
-        '<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Agent Mission Control</title><link rel=stylesheet href=/style.css><div id=root></div><script src=/ui.js></script>',
+        '<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Agent Mission Control</title><link rel=icon href=/favicon.svg><link rel=stylesheet href=/style.css><div id=root></div><script src=/ui.js></script>',
       ],
     ],
     ["/ui.js", ["text/javascript", js]],
     ["/style.css", ["text/css", css]],
+    [
+      "/favicon.svg",
+      [
+        "image/svg+xml",
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6" fill="none" stroke="#61ebbc" stroke-width="2"/><circle cx="8" cy="8" r="2" fill="#61ebbc"/></svg>',
+      ],
+    ],
   ]).get(req.url);
   if (!asset) {
     res.writeHead(404);

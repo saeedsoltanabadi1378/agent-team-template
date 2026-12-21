@@ -193,8 +193,8 @@ function Routing({ data, rows, now, initial }: { data: any; rows: any[]; now: nu
   );
 }
 
-export function TeamPanel({ demo, coordinator }: { demo: boolean; coordinator: string }) {
-  const [open, setOpen] = useState(false);
+export function TeamPanel({ demo, coordinator, defaultOpen = false }: { demo: boolean; coordinator: string; defaultOpen?: boolean }) {
+  const [open, setOpen] = useState(defaultOpen);
   const [tab, setTab] = useState("score");
   const [data, setData] = useState<any>(null);
   const [failed, setFailed] = useState(false);

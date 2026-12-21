@@ -17,7 +17,7 @@ const ago = (t: number) => {
 // Sidebar list of tickets found in titles, advisor calls, PRs and plan folders.
 export function TicketList({ open, selected, term }: { open: (k: string) => void; selected: string; term: string }) {
   const [list, setList] = useState<any[] | null>(null);
-  const [expanded, setExpanded] = useState(() => localStorage.getItem("mission.tickets") === "open");
+  const expanded = true;
   useEffect(() => {
     if (!expanded) return;
     let live = true;
@@ -36,25 +36,16 @@ export function TicketList({ open, selected, term }: { open: (k: string) => void
   const q = term.trim().toUpperCase();
   const shown = (list || []).filter((t) => !q || t.key.includes(q)).slice(0, 60);
   return (
-    <details
-      className="ticket-list"
-      open={expanded}
-      onToggle={(e) => {
-        const v = (e.target as HTMLDetailsElement).open;
-        setExpanded(v);
-        try {
-          localStorage.setItem("mission.tickets", v ? "open" : "closed");
-        } catch {}
-      }}
-    >
-      <summary>
-        <Ticket size={15} /> Tickets {list && <small>{list.length}</small>}
-      </summary>
-      {!list && expanded && <p className="empty">Loading…</p>}
+    <div className="ticket-list" role="list" aria-label="Tickets">
+      {!list && (
+        <div className="skeleton-rows" aria-label="Loading tickets">
+          <i /><i /><i /><i />
+        </div>
+      )}
       {list && !shown.length && <p className="empty">No tickets found{q ? " for this search" : ""}.</p>}
       {shown.map((t) => (
-        <button key={t.key} aria-current={selected === t.key ? "page" : undefined} onClick={() => open(t.key)}>
-          <b>{t.key}</b>
+        <button key={t.key} role="listitem" aria-current={selected === t.key ? "page" : undefined} onClick={() => open(t.key)}>
+          <b><Ticket size={13} /> {t.key}</b>
           <small>
             {[
               t.sessions && `${t.sessions} session${t.sessions > 1 ? "s" : ""}`,
@@ -68,7 +59,7 @@ export function TicketList({ open, selected, term }: { open: (k: string) => void
           </small>
         </button>
       ))}
-    </details>
+    </div>
   );
 }
 
