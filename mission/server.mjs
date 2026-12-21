@@ -4,6 +4,7 @@ import { snapshot, providers } from "./sources.mjs";
 import { team } from "./team.mjs";
 import { attention } from "./attention.mjs";
 import { ticketList, ticket } from "./tickets.mjs";
+import { skills, skillText } from "./skills.mjs";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 process.chdir(fileURLToPath(new URL(".", import.meta.url)));
@@ -73,6 +74,22 @@ createServer((req, res) => {
     }
     res.setHeader("Content-Type", "application/json; charset=utf-8");
     return res.end(body);
+  }
+  if (path === "/skills" || path === "/skill") {
+    res.setHeader("Content-Type", "application/json; charset=utf-8");
+    if (path === "/skill") {
+      let body;
+      try {
+        body = JSON.stringify(skillText(new URLSearchParams(req.url.split("?")[1] || "").get("id") || ""));
+      } catch {
+        body = JSON.stringify({ error: "skill unreadable" });
+      }
+      return res.end(body);
+    }
+    return skills().then(
+      (v) => res.end(JSON.stringify(v)),
+      () => res.end(JSON.stringify({ error: "skill data unavailable" })),
+    );
   }
   if (req.url === "/attention") {
     let body;

@@ -151,7 +151,7 @@ function roots(t3, cwds) {
 }
 
 let context = { at: 0, value: null };
-function gather(home) {
+export function gather(home) {
   if (context.value && Date.now() - context.at < 10000 && context.home === home) return context.value;
   const { catalog } = snapshot(home, "");
   const files = claudeFiles(home);

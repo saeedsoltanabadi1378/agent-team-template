@@ -4,14 +4,14 @@ Use Node 24 with npm. From the repository root run `npm --prefix mission ci && n
 
 ## Layout
 
-- **Top bar:** **Sessions · Tickets · Advisors** views, the Live indicator (amber "Reconnecting…" if the local server stops answering), the **Needs attention** bell and Demo mode. The bell shows how many items are open (`2!` when something is waiting on you) and opens a drawer with all of them. A banner also appears above the page while an item is waiting on you.
+- **Top bar:** **Sessions · Tickets · Skills · Advisors** views, the Live indicator (amber "Reconnecting…" if the local server stops answering), the **Needs attention** bell and Demo mode. The bell shows how many items are open (`2!` when something is waiting on you) and opens a drawer with all of them. A banner also appears above the page while an item is waiting on you.
 - **Session list (left):** search (Ctrl+K jumps to it), source chips (All, Claude Code, Codex, T3 …, plus All T3) and sessions grouped Today / Yesterday / This week / Older. The dot shows the state: green pulse = activity in the last 2 minutes, orange = waiting on you, red = a problem from Needs attention, grey = idle. ↑/↓ move between sessions. Below 1100px the list becomes a drawer opened with ☰.
 - **Session page:** title, state, ticket chips, project, source, model and start time, with Rename and Copy ID. A summary strip (agents, tasks, duration, tokens, errors; unknown values are left out) sits above four tabs. ←/→ switch tabs, and the last tab you chose is remembered.
   - **Overview:** this session's attention items, the workflow diagram and the latest runs.
   - **Plan & decisions:** plan files, progress and questions asked in the session.
   - **Agents:** the office floor / flow map, parallel execution and the full run history.
   - **Activity:** the event stream with search and filters.
-- **Tickets** and **Advisors** are their own pages (see below). Colours, type sizes and spacing come from CSS variables at the end of `style.css`.
+- **Tickets**, **Skills** and **Advisors** are their own pages (see below). Colours, type sizes and spacing come from CSS variables at the end of `style.css`.
 
 The initial view pins the most recently started T3 conversation, falling back to the newest local record. The URL fragment keeps the selection across reloads and can be bookmarked (`#advisors`, `#ticket:KEY`, or a session key). Rename saves a browser-local nickname, leaving the provider record untouched. CLI files and T3 conversations may represent the same work and are kept separate.
 
@@ -69,6 +69,15 @@ The bell in the top bar lists things, across all sessions, that are waiting on y
 | **Check** | A Claude Code background command with no result after 30 minutes | Claude Code session files |
 
 Questions T3 already reports aren't repeated from the Claude Code files. **Open** selects the session when it's in the catalog. **Dismiss** hides an item in this browser until something new happens (a new item has a new id). Question text is redacted and shortened. "Check" items are hints: a long run may just be a long task, and a background command may have ended with its session. `GET /attention` returns the same list as JSON. Hidden in demo mode.
+
+## Skills
+
+Open **Skills** in the top bar to see every skill the hosts can load on this machine, or go to `#skills`. The list groups them as this template's skills, your other user skills, project skills (from `.claude/skills`, `.codex/skills` or `.agents/skills` in the folders your sessions ran in, and their parent folders) and plugin or built-in skills that sessions used but that aren't in a skills folder. Filter by Template, Project, Plugin or Unused, or search by name and description.
+
+- **Summary:** how many skills are installed, used and unused; the ten most used, split into invoked (a skill call or a slash command), instructions read (an agent opened `SKILL.md`) and advisor calls; and a grid showing whether each template skill is installed for Claude Code, Codex and the shared `~/.agents/skills` folder (which Antigravity reads through `~/.gemini/config/skills.json`). A copy instead of a link is marked, because edits to the template don't reach a copy.
+- **Skill page:** the description, the advisor role that loads it, where it's installed (linked or copy), counts, the sessions that used it most recently (click to open) and the `SKILL.md` instructions. Secrets are masked.
+
+Usage comes from Claude Code and Codex session logs changed in the last 90 days (`MISSION_SKILL_DAYS` changes this). The first load reads them all, which can take a few seconds; after that only new lines are read. Advisor calls come from the dispatch log. `GET /skills` returns the list as JSON and `GET /skill?id=` returns one skill's text. Hidden in demo mode.
 
 ## Advisors & routing
 

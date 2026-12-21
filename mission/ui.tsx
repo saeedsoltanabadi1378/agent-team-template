@@ -5,6 +5,7 @@ import { TeamPanel } from "./team";
 import { useAttention, AttentionBell, AttentionBanner, SessionAttention } from "./attention";
 import { TicketList, TicketView, TicketChips, keysIn } from "./tickets";
 import { WorkflowPanel } from "./workflow";
+import { useSkills, SkillList, SkillsOverview, SkillView, SKILL_FILTERS } from "./skills";
 import React, { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
@@ -32,6 +33,7 @@ import {
   FileText,
   ListTree,
   Inbox,
+  Sparkles,
 } from "lucide-react";
 const colors = ["#ffa071", "#61ebbc", "#83b4ff", "#cb9aff", "#ffd374", "#9aa3ad"];
 const clock = (t) => new Date(t).toLocaleTimeString("en-GB");
@@ -330,10 +332,20 @@ function App() {
   const [copied, setCopied] = useState(false);
   const att = useAttention(sim);
   const searchBox = React.useRef(null);
-  const view = key === "advisors" ? "advisors" : key === "tickets" || key.startsWith("ticket:") ? "tickets" : "sessions";
+  const view =
+    key === "advisors"
+      ? "advisors"
+      : key === "tickets" || key.startsWith("ticket:")
+        ? "tickets"
+        : key === "skills" || key.startsWith("skill:")
+          ? "skills"
+          : "sessions";
+  const [skillKind, setSkillKind] = useState("");
+  const skillData = useSkills(view === "skills" && !sim);
   useEffect(() => {
     if (view === "sessions" && key && key !== "all-t3") localStorage.setItem("mission.lastSession", key);
     if (key.startsWith("ticket:")) localStorage.setItem("mission.lastTicket", key);
+    if (key.startsWith("skill:")) localStorage.setItem("mission.lastSkill", key);
   }, [key]);
   const chooseTab = (t) => {
     setTab(t);
@@ -382,6 +394,9 @@ function App() {
   }, []);
   const ticketId = key.startsWith("ticket:") ? key.slice(7) : null;
   const openTicket = (k) => openSession("ticket:" + k);
+  const skillId = key.startsWith("skill:") ? key.slice(6) : null;
+  const openSkill = (id) => openSession(id ? "skill:" + id : "skills");
+  const skill = skillId && skillData?.skills ? skillData.skills.find((s) => s.id === skillId) : null;
   const lane = (e) => e.provider + ":" + (e.agentId || e.sessionId);
   const names = sim
     ? data.providers.filter((p) => p !== "Unrecorded provider")
@@ -528,8 +543,10 @@ function App() {
   })();
   const loading = !sim && view === "sessions" && data.key !== key;
   const goto = (v) => {
+    findSession("");
     if (v === "advisors") location.hash = "advisors";
     else if (v === "tickets") location.hash = (localStorage.getItem("mission.lastTicket") || "tickets");
+    else if (v === "skills") location.hash = "skills";
     else location.hash = localStorage.getItem("mission.lastSession") || catalog[0]?.key || "";
     showSidebar(false);
   };
@@ -570,6 +587,7 @@ function App() {
   };
   const title = sim ? "Demo office" : key === "all-t3" ? "All T3 sessions" : current ? sessionName(current, aliases) : "Session";
   const hasRail = view !== "advisors";
+  const railName = view === "tickets" ? "Tickets" : view === "skills" ? "Skills" : "Sessions";
   const officeShell = (
     <section className="card office-card">
       <h2 className="card-title">
@@ -655,6 +673,7 @@ function App() {
           {[
             ["sessions", "Sessions", Terminal],
             ["tickets", "Tickets", Ticket],
+            ["skills", "Skills", Sparkles],
             ["advisors", "Advisors", Users],
           ].map(([id, name, Icon]) => (
             <button key={id} aria-current={view === id ? "page" : undefined} onClick={() => goto(id)} disabled={sim && id !== "sessions"}>
@@ -665,7 +684,7 @@ function App() {
         <div className="top-right">
           <span className={"live " + (sim ? "sim" : online ? "on" : "off")} title={online ? "Updating every 2 seconds" : "Lost connection to the local server"}>
             <i />
-            {sim ? "Demo" : online ? "Live" : "Reconnecting…"}
+            <span className="live-label">{sim ? "Demo" : online ? "Live" : "Reconnecting…"}</span>
           </span>
           <AttentionBell att={att} openSession={openSession} known={known} />
           <button
@@ -686,10 +705,11 @@ function App() {
       {hasRail && !sim && (
         <>
           {sidebar && <div className="scrim rail-scrim" onClick={() => showSidebar(false)} />}
-          <nav className="siderail" aria-label={view === "tickets" ? "Tickets" : "Sessions"}>
+          <nav className="siderail" aria-label={railName}>
             <div className="rail-head">
-              <b>{view === "tickets" ? "Tickets" : "Sessions"}</b>
+              <b>{railName}</b>
               {view === "sessions" && <small>{matches.length}</small>}
+              {view === "skills" && skillData?.skills && <small>{skillData.skills.length}</small>}
               <button className="icon close" aria-label="Hide list" onClick={() => showSidebar(false)}>
                 <X />
               </button>
@@ -699,8 +719,8 @@ function App() {
               <input
                 ref={searchBox}
                 type="search"
-                aria-label={view === "tickets" ? "Find ticket" : "Find session"}
-                placeholder={view === "tickets" ? "Find ticket key" : "Find name, ID or date"}
+                aria-label={view === "tickets" ? "Find ticket" : view === "skills" ? "Find skill" : "Find session"}
+                placeholder={view === "tickets" ? "Find ticket key" : view === "skills" ? "Find name or description" : "Find name, ID or date"}
                 value={term}
                 onChange={(e) => findSession(e.target.value)}
               />
@@ -720,7 +740,21 @@ function App() {
                 )}
               </div>
             )}
-            {view === "tickets" ? (
+            {view === "skills" && (
+              <div className="chips" role="group" aria-label="Skill filter">
+                {SKILL_FILTERS.map(([id, name]) => (
+                  <button key={id || "all"} aria-pressed={skillKind === id} onClick={() => setSkillKind(id)}>
+                    {name}
+                  </button>
+                ))}
+                <button className="all-t3" aria-current={key === "skills" ? "page" : undefined} onClick={() => openSkill("")}>
+                  <LayoutDashboard /> Summary
+                </button>
+              </div>
+            )}
+            {view === "skills" ? (
+              <SkillList data={skillData} term={term} kind={skillKind} selected={skillId || ""} open={openSkill} />
+            ) : view === "tickets" ? (
               <TicketList open={openTicket} selected={ticketId || ""} term={term} />
             ) : (
               <SessionList
@@ -742,6 +776,18 @@ function App() {
             <TeamPanel demo={false} coordinator={coordinator} defaultOpen />
           </>
         )}
+        {view === "skills" &&
+          (skill ? (
+            <SkillView skill={skill} hosts={skillData.hosts} openSession={openSession} />
+          ) : skillId && skillData && !skillData.error ? (
+            <div className="placeholder">
+              <Sparkles size={28} />
+              <h1>Skill not found</h1>
+              <p>It may have been removed or renamed. Pick another skill from the list.</p>
+            </div>
+          ) : (
+            <SkillsOverview data={skillData} open={openSkill} />
+          ))}
         {view === "tickets" &&
           (ticketId ? (
             <TicketView id={ticketId} openSession={openSession} />
