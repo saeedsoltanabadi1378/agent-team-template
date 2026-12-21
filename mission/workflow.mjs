@@ -248,5 +248,23 @@ export function buildWorkflow(actions, { coordinator = "Coordinator", model = nu
       if (s.ok !== null) cur.ok = s.ok;
     } else flow.push({ stage: s.stage, from: s.t, to: s.t, n: 1, ok: s.ok });
   }
-  return { stages, flow: flow.slice(-60), total: steps.filter((s) => !s.minor).length };
+  // Hand-offs between stages, over the whole session: forward moves and loops back (rework).
+  const order = Object.fromEntries(STAGES.map(([id], i) => [id, i]));
+  const edges = new Map();
+  for (let i = 1; i < flow.length; i++) {
+    const from = flow[i - 1].stage, to = flow[i].stage;
+    const k = from + ">" + to;
+    const e = edges.get(k) || { from, to, n: 0, back: order[to] < order[from], last: 0 };
+    e.n++;
+    e.last = flow[i].from;
+    edges.set(k, e);
+  }
+  return {
+    stages,
+    flow: flow.slice(-60),
+    edges: [...edges.values()],
+    start: flow[0]?.stage || null,
+    end: flow.at(-1)?.stage || null,
+    total: steps.filter((s) => !s.minor).length,
+  };
 }

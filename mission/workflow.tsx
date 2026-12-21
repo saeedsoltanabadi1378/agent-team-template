@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { ChevronDown, Workflow as WorkflowIcon, Check, X, CircleDashed, HelpCircle, Minus } from "lucide-react";
+import { ChevronDown, Workflow as WorkflowIcon } from "lucide-react";
 
 const providerLabel = (n: string | null) =>
   !n ? "" : n === "Unrecorded provider" ? "provider not recorded" : n;
@@ -15,12 +15,12 @@ const span = (a: number, b: number) => {
   const m = Math.round((b - a) / 60000);
   return m < 1 ? "<1m" : m < 60 ? m + "m" : Math.floor(m / 60) + "h " + (m % 60) + "m";
 };
-const STATUS: Record<string, [any, string]> = {
-  done: [Check, "Done"],
-  failed: [X, "Last attempt failed"],
-  unknown: [HelpCircle, "Outcome not recorded"],
-  light: [CircleDashed, "Only reading, no stage actions"],
-  skipped: [Minus, "Not seen in this session"],
+const STATUS: Record<string, string> = {
+  done: "Done",
+  failed: "Last attempt failed",
+  unknown: "Outcome not recorded",
+  light: "Only reading, no stage actions",
+  skipped: "Not seen in this session",
 };
 
 export function WorkflowPanel({ workflow, demo }: { workflow: any; demo: boolean }) {
@@ -46,41 +46,10 @@ export function WorkflowPanel({ workflow, demo }: { workflow: any; demo: boolean
         </p>
       ) : (
         <>
-          <ol className="pipeline" aria-label="Team stages">
-            {stages.map((s: any) => {
-              const [Icon, title] = STATUS[s.status];
-              return (
-                <li key={s.id} className={s.status + (open === s.id ? " selected" : "")}>
-                  <button
-                    onClick={() => setOpen(open === s.id ? null : s.id)}
-                    disabled={!s.count && !s.minor}
-                    title={title}
-                    aria-expanded={open === s.id}
-                  >
-                    <span className="stage-head">
-                      <Icon size={14} />
-                      {s.label}
-                    </span>
-                    <b>{s.count || (s.minor ? "·" : "—")}</b>
-                    <small>
-                      {s.count
-                        ? s.actors
-                            .slice(0, 2)
-                            .map((a: any) => (a.kind === "coordinator" ? "coordinator" : a.kind === "advisor" ? providerLabel(a.name) : a.name))
-                            .join(", ")
-                        : s.minor
-                          ? `${s.minor} reads`
-                          : "not seen"}
-                    </small>
-                    {s.failures > 0 && <em>{s.failures} failed</em>}
-                  </button>
-                </li>
-              );
-            })}
-          </ol>
+          <StageDiagram workflow={workflow} open={open} setOpen={setOpen} />
           {flow.length > 0 && (
             <div className="flow" aria-label="Order the stages happened in">
-              <small>Order</small>
+              <small>Sequence</small>
               {flow.map((f: any, i: number) => (
                 <React.Fragment key={i}>
                   {i > 0 && <i>→</i>}
@@ -134,5 +103,126 @@ export function WorkflowPanel({ workflow, demo }: { workflow: any; demo: boolean
         </>
       )}
     </details>
+  );
+}
+
+// Diagram geometry (SVG units).
+const NODE_W = 112, NODE_H = 72, GAP = 34, PAD = 18, TOP = 70, BELOW = 78;
+const STAGE_COLOR: Record<string, string> = {
+  plan: "#84dccc", research: "#83b4ff", architecture: "#cb9aff", design: "#ff9ad5", implement: "#ffa071",
+  qa: "#ffd374", review: "#f4f19a", verify: "#61ebbc", deliver: "#9ad0ff",
+};
+const GLYPH: Record<string, string> = { done: "✓", failed: "✕", unknown: "?", light: "○", skipped: "–" };
+const clip = (t: string, n: number) => (t.length > n ? t.slice(0, n - 1) + "…" : t);
+
+function StageDiagram({ workflow, open, setOpen }: { workflow: any; open: string | null; setOpen: (s: string | null) => void }) {
+  const { stages, edges = [], start, end } = workflow;
+  const at = Object.fromEntries(stages.map((s: any, i: number) => [s.id, i]));
+  const x = (i: number) => PAD + i * (NODE_W + GAP);
+  const cx = (i: number) => x(i) + NODE_W / 2;
+  const width = PAD * 2 + stages.length * NODE_W + (stages.length - 1) * GAP;
+  const height = TOP + NODE_H + BELOW;
+  const maxN = Math.max(1, ...edges.map((e: any) => e.n));
+  const stroke = (n: number) => 1.4 + (2.6 * (n - 1)) / Math.max(1, maxN - 1);
+  const label = (id: string) => stages[at[id]]?.label || id;
+
+  const paths = edges.map((e: any) => {
+    const a = at[e.from], b = at[e.to];
+    const dist = Math.abs(b - a);
+    let d: string, lx: number, ly: number;
+    if (!e.back && dist === 1) {
+      const y = TOP + NODE_H / 2;
+      d = `M${x(a) + NODE_W + 2},${y} L${x(b) - 4},${y}`;
+      lx = (x(a) + NODE_W + x(b)) / 2;
+      ly = y - 7;
+    } else if (!e.back) {
+      const h = Math.min((TOP - 12) / 0.75, 22 + 11 * dist);
+      const x1 = cx(a) + 14, x2 = cx(b) - 14, y = TOP;
+      d = `M${x1},${y} C${x1},${y - h} ${x2},${y - h} ${x2},${y - 3}`;
+      lx = (x1 + x2) / 2;
+      ly = y - 0.75 * h - 4;
+    } else {
+      const h = Math.min((BELOW - 14) / 0.75, 26 + 11 * dist);
+      const x1 = cx(a) - 14, x2 = cx(b) + 14, y = TOP + NODE_H;
+      d = `M${x1},${y} C${x1},${y + h} ${x2},${y + h} ${x2},${y + 3}`;
+      lx = (x1 + x2) / 2;
+      ly = y + 0.75 * h + 12;
+    }
+    const touches = !open || e.from === open || e.to === open;
+    return { e, d, lx, ly, touches };
+  });
+
+  const toggle = (s: any) => (s.count || s.minor) && setOpen(open === s.id ? null : s.id);
+  return (
+    <div className="stage-diagram">
+      <svg viewBox={`0 0 ${width} ${height}`} width="100%" role="img" aria-label="Workflow diagram: stages and hand-offs">
+        <defs>
+          {[["fwd", "#7f93ab"], ["back", "#ffa071"]].map(([id, c]) => (
+            <marker key={id} id={"wf-" + id} viewBox="0 0 10 10" refX="8" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse">
+              <path d="M0,1 L9,5 L0,9 z" fill={c} />
+            </marker>
+          ))}
+        </defs>
+        {paths.map(({ e, d, lx, ly, touches }: any) => (
+          <g key={e.from + ">" + e.to} className={"edge" + (e.back ? " back" : "") + (touches ? "" : " dim")}>
+            <path d={d} strokeWidth={stroke(e.n)} markerEnd={`url(#wf-${e.back ? "back" : "fwd"})`}>
+              <title>
+                {`${label(e.from)} → ${label(e.to)}: ${e.n} time${e.n > 1 ? "s" : ""}${e.back ? " (went back: rework)" : ""}${e.last ? " · last " + clock(e.last) : ""}`}
+              </title>
+            </path>
+            {e.n > 1 && (
+              <text x={lx} y={ly} textAnchor="middle">
+                ×{e.n}
+              </text>
+            )}
+          </g>
+        ))}
+        {stages.map((s: any, i: number) => {
+          const clickable = !!(s.count || s.minor);
+          const who = s.count
+            ? s.actors
+                .slice(0, 2)
+                .map((a: any) => (a.kind === "coordinator" ? "coordinator" : a.kind === "advisor" ? providerLabel(a.name) : a.name))
+                .join(", ")
+            : s.minor
+              ? `${s.minor} reads`
+              : "not seen";
+          const tag = s.id === start && s.id === end ? "ONLY" : s.id === start ? "START" : s.id === end ? "LATEST" : "";
+          const kinds = new Set(s.actors.map((a: any) => a.kind));
+          return (
+            <g
+              key={s.id}
+              className={"node " + s.status + (open === s.id ? " selected" : "") + (clickable ? " clickable" : "")}
+              transform={`translate(${x(i)},${TOP})`}
+              role={clickable ? "button" : undefined}
+              tabIndex={clickable ? 0 : undefined}
+              aria-pressed={clickable ? open === s.id : undefined}
+              onClick={() => toggle(s)}
+              onKeyDown={(ev) => (ev.key === "Enter" || ev.key === " ") && (ev.preventDefault(), toggle(s))}
+            >
+              <title>{`${s.label} · ${STATUS[s.status]}${s.count ? ` · ${s.count} steps` : ""}${s.failures ? ` · ${s.failures} failed` : ""}`}</title>
+              <rect className="box" width={NODE_W} height={NODE_H} rx="10" />
+              <rect className="strip" width={NODE_W} height="4" rx="2" fill={STAGE_COLOR[s.id]} />
+              <text className="glyph" x="10" y="22">{GLYPH[s.status]}</text>
+              <text className="name" x="24" y="22">{clip(s.label, 15)}</text>
+              {tag && <text className="tag" x="2" y="-6">{tag}</text>}
+              <text className="count" x="10" y="45">{s.count || (s.minor ? "·" : "—")}</text>
+              {s.failures > 0 && <text className="fails" x={NODE_W - 10} y="45" textAnchor="end">{s.failures} failed</text>}
+              <text className="who" x="10" y="62">{clip(who, 19)}</text>
+              {["advisor", "subagent"].filter((k) => kinds.has(k)).map((k, j) => (
+                <circle key={k} className={"kind " + k} cx={NODE_W - 12 - j * 10} cy="58" r="3.5" />
+              ))}
+            </g>
+          );
+        })}
+      </svg>
+      <div className="diagram-legend">
+        <span><i className="l-fwd" /> moved forward</span>
+        <span><i className="l-back" /> went back (rework)</span>
+        <span><b className="dot advisor" /> advisor</span>
+        <span><b className="dot subagent" /> subagent</span>
+        <span>thicker line = more hand-offs · click a stage for its steps</span>
+      </div>
+    </div>
   );
 }

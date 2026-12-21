@@ -18,8 +18,8 @@ T3 provides explicit run and operation times. Standalone Codex contributes compl
 
 **Workflow** (above Plan & decisions) maps what the selected session did onto the team stages: Plan & clarify, Research, Architecture, Design, Implement, QA, Review, Verify and Deliver.
 
-- **Pipeline:** each stage shows its number of steps, who did them (the coordinator, a subagent, or an advisor with provider and model) and a status: done, last attempt failed, outcome not recorded, reading only, or not seen. Select a stage to list its steps with times, actors and results.
-- **Order:** the sequence the stages actually happened in, with repeated steps merged (for example Implement → Verify ✗ → Implement → Verify → Review → Deliver).
+- **Diagram:** the nine stages as boxes, left to right. Each box shows its number of steps, who did them (the coordinator, a subagent, or an advisor with provider and model) and a status: done, last attempt failed, outcome not recorded, reading only, or not seen. Solid arrows are forward hand-offs; arcs above skip stages. Dashed orange arcs below are loops back (rework, for example Verify → Implement after a failed test). Thicker lines and ×N mean more hand-offs. START and LATEST mark where the session began and where it is now. Select a stage to highlight its arrows and list its steps with times, actors and results.
+- **Sequence:** the order the stages actually happened in, with repeated steps merged (for example Implement → Verify ✗ → Implement → Verify → Review → Deliver).
 - **Sources:** Claude Code and Codex sessions use the whole log; T3 sessions use T3's turn items; advisor calls come from the dispatch log or are inferred from `advisor.py` commands.
 - **Classification uses fixed patterns:**
   - skills invoked (by name: planner, scout, architect, designer, developer, qa, reviewer, verifier/build)

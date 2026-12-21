@@ -74,4 +74,11 @@ test("buildWorkflow: statuses, actors, flow order, failures and early tracker up
   );
   assert.equal(w.flow[3].ok, false);
   assert.equal(w.total, 9);
+  const e = Object.fromEntries(w.edges.map((x) => [x.from + ">" + x.to, x]));
+  assert.equal(e["implement>verify"].n, 2);
+  assert.equal(e["verify>implement"].back, true);
+  assert.equal(e["qa>implement"].back, true);
+  assert.equal(e["plan>qa"].back, false);
+  assert.equal(w.start, "plan");
+  assert.equal(w.end, "deliver");
 });

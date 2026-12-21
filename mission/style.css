@@ -1474,39 +1474,42 @@ main {
 /* Workflow */
 .workflow-panel .empty { color: #8fa0b5; padding: 0 22px 18px; }
 .workflow-panel footer { display: block; font-size: 12px; color: #8fa0b5; padding: 10px 22px 18px; }
-.pipeline {
-  list-style: none;
-  margin: 0;
-  padding: 0 22px;
-  display: grid;
-  grid-template-columns: repeat(9, minmax(0, 1fr));
-  gap: 6px;
-}
-@media (max-width: 1200px) { .pipeline { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
-.pipeline li { display: block; position: relative; }
-.pipeline button {
-  width: 100%;
-  height: 100%;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 4px;
-  padding: 10px;
-  border-radius: 10px;
-  border-top: 3px solid #2a3442;
-  text-align: left;
-}
-.pipeline button:disabled { opacity: 0.45; cursor: default; }
-.pipeline .stage-head { display: flex; align-items: center; gap: 5px; font-size: 12px; color: #c3cfdd; }
-.pipeline b { font-size: 20px; }
-.pipeline small { font-size: 11px; color: #8fa0b5; overflow-wrap: anywhere; }
-.pipeline em { font-style: normal; font-size: 11px; color: #ff8a8a; }
-.pipeline li.done button { border-top-color: #61ebbc; }
-.pipeline li.done .stage-head svg { color: #61ebbc; }
-.pipeline li.failed button { border-top-color: #ff8a8a; }
-.pipeline li.failed .stage-head svg { color: #ff8a8a; }
-.pipeline li.unknown button { border-top-color: #9aa3ad; }
-.pipeline li.light button { border-top: 3px dashed #4a5a6e; }
-.pipeline li.selected button { outline: 1px solid #83b4ff; }
+.stage-diagram { display: block; padding: 4px 22px 0; overflow-x: auto; }
+.stage-diagram svg { display: block; min-width: 980px; font-family: inherit; }
+.stage-diagram .edge path { fill: none; stroke: #7f93ab; transition: opacity 0.15s; }
+.stage-diagram .edge.back path { stroke: #ffa071; stroke-dasharray: 5 4; }
+.stage-diagram .edge text { font-size: 11px; fill: #c3cfdd; font-weight: 600; }
+.stage-diagram .edge.back text { fill: #ffa071; }
+.stage-diagram .edge.dim { opacity: 0.12; }
+.stage-diagram .node .box { fill: #151c26; stroke: #2a3442; stroke-width: 1.5; }
+.stage-diagram .node.done .box { stroke: #61ebbc; }
+.stage-diagram .node.failed .box { stroke: #ff8a8a; }
+.stage-diagram .node.unknown .box { stroke: #9aa3ad; }
+.stage-diagram .node.light .box { stroke: #4a5a6e; stroke-dasharray: 4 3; }
+.stage-diagram .node.skipped { opacity: 0.4; }
+.stage-diagram .node.skipped .box { stroke-dasharray: 3 3; }
+.stage-diagram .node.clickable { cursor: pointer; }
+.stage-diagram .node.clickable:hover .box { fill: #1b2330; }
+.stage-diagram .node:focus { outline: none; }
+.stage-diagram .node:focus-visible .box, .stage-diagram .node.selected .box { stroke: #83b4ff; stroke-width: 2.5; }
+.stage-diagram .node text { fill: #c3cfdd; }
+.stage-diagram .node .name { font-size: 12px; font-weight: 600; }
+.stage-diagram .node .glyph { font-size: 12px; fill: #8fa0b5; }
+.stage-diagram .node.done .glyph { fill: #61ebbc; }
+.stage-diagram .node.failed .glyph { fill: #ff8a8a; }
+.stage-diagram .node .tag { font-size: 8px; letter-spacing: 0.08em; fill: #83b4ff; font-weight: 700; }
+.stage-diagram .node .count { font-size: 19px; font-weight: 700; fill: #e8eef6; }
+.stage-diagram .node .fails { font-size: 10px; fill: #ff8a8a; }
+.stage-diagram .node .who { font-size: 10px; fill: #8fa0b5; }
+.stage-diagram .kind.advisor { fill: #83b4ff; }
+.stage-diagram .kind.subagent { fill: #cb9aff; }
+.diagram-legend { display: flex; flex-wrap: wrap; gap: 14px; padding: 6px 0 0; font-size: 11px; color: #8fa0b5; }
+.diagram-legend span { gap: 5px; }
+.diagram-legend i { display: inline-block; width: 22px; height: 0; border-top: 2px solid #7f93ab; }
+.diagram-legend i.l-back { border-top: 2px dashed #ffa071; }
+.diagram-legend .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; }
+.diagram-legend .dot.advisor { background: #83b4ff; }
+.diagram-legend .dot.subagent { background: #cb9aff; }
 .flow {
   display: flex;
   flex-wrap: wrap;
