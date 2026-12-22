@@ -1,6 +1,6 @@
 ---
 name: team-developer
-description: Draft a bounded code change and targeted regression tests without applying patches.
+description: Draft a bounded code change and targeted regression tests without applying patches, for shared or full-stack work. Prefer team-backend-developer or team-frontend-developer when the task is clearly backend-only or frontend-only.
 ---
 
 # Team Developer

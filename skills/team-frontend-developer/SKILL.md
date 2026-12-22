@@ -1,6 +1,6 @@
 ---
 name: team-frontend-developer
-description: Draft a bounded frontend code change and targeted UI/component tests without applying patches.
+description: Draft a bounded frontend code change and targeted UI/component tests without applying patches. Frontend-only; use team-backend-developer for backend-only work or team-developer for shared/full-stack drafts.
 ---
 
 # Team Frontend Developer

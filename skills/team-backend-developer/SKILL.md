@@ -1,6 +1,6 @@
 ---
 name: team-backend-developer
-description: Draft a bounded backend code change and targeted regression tests without applying patches.
+description: Draft a bounded backend code change and targeted regression tests without applying patches. Backend-only; use team-frontend-developer for frontend-only work or team-developer for shared/full-stack drafts.
 ---
 
 # Team Backend Developer
