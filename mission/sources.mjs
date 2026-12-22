@@ -8,6 +8,8 @@ import { t3Family, t3Parents } from "./t3-family.mjs";
 import { t3TokenUsage } from "./t3-usage.mjs";
 import { t3SessionUsage, logSessionUsage } from "./usage-data.mjs";
 import { WORKFLOW_MARKERS, actionsFromRows, actionsFromT3, advisorActions, buildWorkflow } from "./workflow.mjs";
+import { facets, sessionHints } from "./hints.mjs";
+import { installedSkills, claudeSubagentActions } from "./hints-data.mjs";
 export const providers = [
   "Claude Code",
   "Codex",
@@ -493,6 +495,9 @@ function logs(root, p, catalog, key, names = new Map(), out = {}) {
       if (cache.get(path)?.mtimeMs === mtimeMs) {
         out.notes = cache.get(path).notes;
         out.actions = cache.get(path).actions;
+        out.typedSkills = cache.get(path).typedSkills;
+        out.truncated = cache.get(path).truncated;
+        out.logPath = path;
         return cache.get(path).events;
       }
       const buf = Buffer.alloc(Math.min(size, 2e6)),
@@ -509,15 +514,22 @@ function logs(root, p, catalog, key, names = new Map(), out = {}) {
       const sid = doc?.sessionId || basename(path, ".jsonl");
       const events = jsonEvents(p, rows, sid).slice(-90);
       let notes = null,
-        actions = [];
+        actions = [],
+        typedSkills = [],
+        truncated = false;
       if (p !== gemini) {
         // advisor calls and plan records may sit before the 2 MB tail: scan the whole log.
+        truncated = size > buf.length && size > 64e6;
         const full =
           size > buf.length
             ? size <= 64e6
               ? fs.readFileSync(path, "utf8")
               : buf.toString()
             : buf.toString();
+        if (full.includes("<command-name>")) {
+          for (const m of full.matchAll(/<command-name>\/?([\w.:-]{1,80})<\/command-name>/g))
+            typedSkills.push(m[1]);
+        }
         notes = sessionNotes(
           p,
           full
@@ -547,9 +559,12 @@ function logs(root, p, catalog, key, names = new Map(), out = {}) {
         }
       }
       if (cache.size > 30) cache.clear();
-      cache.set(path, { mtimeMs, events, notes, actions });
+      cache.set(path, { mtimeMs, events, notes, actions, typedSkills, truncated });
       out.notes = notes;
       out.actions = actions;
+      out.typedSkills = typedSkills;
+      out.truncated = truncated;
+      out.logPath = path;
       return events;
     });
 }
@@ -993,10 +1008,10 @@ export function snapshot(home = homedir(), key = "") {
         ...(notes || { decisions: [], plans: [], checklist: null }),
         folders: planFolders(notes, { cwd: entry.cwd, title: entry.title, tickets }),
       };
+      const host = entry.name === "T3"
+        ? (/claude/i.test(entry.provider || "") ? claude : /codex/i.test(entry.provider || "") ? codex : /antigravity|gemini/i.test(entry.provider || "") ? agy : entry.provider || "T3")
+        : entry.name;
       try {
-        const host = entry.name === "T3"
-          ? (/claude/i.test(entry.provider || "") ? claude : /codex/i.test(entry.provider || "") ? codex : /antigravity|gemini/i.test(entry.provider || "") ? agy : entry.provider || "T3")
-          : entry.name;
         const model = events.find((e) => e.model && (!found.threads || e.agentId === entry.ref) && !e.payload?.tool?.startsWith?.("advisor"))?.model || null;
         const transfers = events.filter((e) => e.type === "handoff").map((e) => ({
           t: e.timestamp, owner: e.agentId, handoff: { from: e.from, to: e.provider }, ok: null,
@@ -1004,6 +1019,18 @@ export function snapshot(home = homedir(), key = "") {
         details.workflow = buildWorkflow([...(found.actions || []), ...advisorActions(events), ...transfers], { coordinator: host, model, threads: found.threads });
       } catch {
         warnings.push("workflow unavailable");
+      }
+      try {
+        const sub = entry.name === claude && found.logPath ? claudeSubagentActions(found.logPath) : { actions: [], typedSkills: [] };
+        const allActions = [...(found.actions || []), ...sub.actions, ...advisorActions(events)];
+        const allTyped = [...(found.typedSkills || []), ...sub.typedSkills];
+        const f = facets(allActions, { source: host, typedSkills: allTyped });
+        if (found.truncated) f.coverage = "partial";
+        const installed = installedSkills(home, [entry.cwd, notes?.cwd].filter(Boolean));
+        const items = sessionHints({ facets: f, workflow: details.workflow, source: host, installed, sessionKey: entry.key });
+        details.hints = { items, facets: f };
+      } catch {
+        warnings.push("hints unavailable");
       }
       try {
         // Token usage: T3 records it per turn; Claude Code and Codex logs record it per message.

@@ -2172,3 +2172,62 @@ button:disabled { opacity: 0.45; cursor: default; }
 .week-col i.cost { background: var(--purple); }
 .card .table-scroll + .table-scroll { margin-top: 12px; }
 .week-bars + .table-scroll { margin-top: 14px; }
+
+/* Skill hints */
+.session-hints .empty-line { padding-block: 4px; }
+.skill-suggestions, .skill-ideas { margin-bottom: 16px; }
+.finding.hint-item { grid-template-columns: 18px minmax(0, 1fr) auto; align-items: start; }
+.hint-item.dismissed, .hint-unused li.dismissed { opacity: 0.55; }
+.hint-body { min-width: 0; overflow-wrap: anywhere; }
+.hint-item .att-actions { display: flex; gap: 4px; }
+button.hint-skill { border: 1px solid transparent; cursor: pointer; max-width: 100%; }
+button.hint-skill:hover { border-color: var(--border); background: var(--surface-3); color: var(--text); }
+.hint-toggle { margin-top: 10px; }
+.hint-ai-box { border-top: 1px solid var(--border); margin-top: 14px; padding-top: 12px; }
+.hint-optin { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; cursor: pointer; }
+.hint-disclosure { font-size: 12px; margin: 4px 0 10px; }
+.hint-ai-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.hint-ai-controls button { display: inline-flex; align-items: center; gap: 6px; font-variant-numeric: tabular-nums; }
+.hint-ai-box .finding-list { margin-top: 10px; }
+.finding.ai-hint { border-inline-start-color: var(--purple); }
+.hint-ai-tag { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; color: var(--purple); border: 1px solid var(--purple); border-radius: 999px; padding: 0 7px; }
+details.hint-sessions, details.hint-unused { margin: 8px 0 0; overflow: visible; background: none; border: 0; border-radius: 0; box-shadow: none; }
+details.hint-sessions > summary, details.hint-unused > summary { padding: 2px 0; font-size: 13px; font-weight: 500; color: var(--text-2); }
+.hint-sessions ul { margin: 4px 0 0; padding-inline-start: 18px; font-size: 13px; }
+.hint-sessions li button.link { text-align: start; overflow-wrap: anywhere; }
+.hint-unused ul.chips { list-style: none; margin: 8px 0 0; padding: 0; }
+.hint-unused li { display: inline-flex; align-items: center; gap: 2px; min-width: 0; }
+.idea-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 14px; }
+.idea-item p { margin: 0; }
+.idea-steps { list-style: none; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 6px 0 0; padding: 0; }
+.idea-steps li { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.idea-steps .skill-chip { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+.spin { animation: hint-spin 1s linear infinite; }
+@keyframes hint-spin { to { transform: rotate(360deg); } }
+.rtl-flip:dir(rtl) { transform: scaleX(-1); }
+@media (max-width: 760px) {
+  .hint-item .att-actions { grid-column: 2; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .spin { animation: none; }
+}
+
+.hint-scan { color: var(--text-muted); font-size: 0.85em; margin: 0 4px 8px; }
+
+/* Copy instruction and Create skill */
+.hint-instruction { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
+.hint-instruction-text { font-size: 12px; color: var(--text-2); background: var(--surface-2); border: 1px solid var(--border); border-radius: 6px; padding: 3px 8px; min-width: 0; max-width: 100%; white-space: normal; overflow-wrap: anywhere; user-select: all; }
+button.hint-copy { flex: none; }
+.hint-copy-failed { display: flex; flex-wrap: wrap; gap: 6px; color: var(--warn); font-size: 12px; min-width: 0; }
+button.idea-create { margin-top: 8px; }
+.idea-editor { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-0); }
+.idea-editor label { font-size: 12px; font-weight: 600; color: var(--text-2); }
+.idea-editor input, .idea-editor textarea { width: 100%; min-width: 0; font-size: 13px; cursor: text; padding: 7px 10px; }
+.idea-editor textarea { font: 12px/1.5 ui-monospace, Consolas, monospace; color: inherit; background: var(--surface-2); border: 1px solid var(--border-strong); border-radius: 9px; resize: vertical; }
+.idea-editor [aria-invalid="true"] { border-color: var(--danger); }
+.idea-label { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.idea-item p.idea-error { color: var(--danger); font-size: 12px; }
+.idea-over { color: var(--danger); }
+.idea-editor .hint-disclosure { overflow-wrap: anywhere; }
+.idea-created { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; overflow-wrap: anywhere; }
+.idea-created > svg { color: var(--accent); }

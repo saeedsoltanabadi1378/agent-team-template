@@ -1,6 +1,6 @@
 ﻿# Agent Mission Control
 
-Use Node 24 with npm. From the repository root run `npm --prefix mission ci && npm --prefix mission start` on a fresh checkout (PowerShell 5 users can run the two commands separately). After setup use **npm --prefix mission start**. Visit http://127.0.0.1:4178 and stop with Ctrl+C. MISSION_PORT overrides the port. Installation downloads packages. The running dashboard requires no network service or agent credentials.
+Use Node 24 with npm. From the repository root run `npm --prefix mission ci && npm --prefix mission start` on a fresh checkout (PowerShell 5 users can run the two commands separately). After setup use **npm --prefix mission start**. Visit http://127.0.0.1:4178 and stop with Ctrl+C. MISSION_PORT overrides the port. Installation downloads packages. The running dashboard requires no network service or agent credentials; only the optional, opt-in **AI hints** button (see Skill hints) calls your local `claude` or `codex` CLI, which uses that CLI's own sign-in.
 
 ## Layout
 
@@ -47,7 +47,7 @@ T3 sessions group linked subagents under their coordinator. On **Overview** or *
   - test, build and lint commands
   - commits, pushes, PRs and issue-tracker updates (tracker updates before any edit count as planning)
 
-  Reading code counts as light research. Commands, arguments and outputs are never sent to the page, only stage labels.
+  Reading code counts as light research. Commands, arguments and outputs are never sent to the page, only stage labels (the one exception is **New skill ideas**, which shows allow-listed program and subcommand names such as `git commit`, never arguments).
 
 ## Insights
 
@@ -110,6 +110,25 @@ Open **Skills** in the top bar to see every skill the hosts can load on this mac
 
 Usage comes from Claude Code and Codex session logs changed in the last 90 days (`MISSION_SKILL_DAYS` changes this). The first load reads them all, which can take a few seconds; after that only new lines are read. Advisor calls come from the dispatch log. `GET /skills` returns the list as JSON and `GET /skill?id=` returns one skill's text. Hidden in demo mode.
 
+## Skill hints
+
+The app suggests skills from what your sessions actually did (`hints.mjs` rules, `hints-data.mjs` scanning, `ai-hints.mjs` for the optional AI step).
+
+- **Session → Overview → Skill hints:** fixed rules over the session's recorded actions, suggesting only skills you have installed:
+  - *Missed skill* — database files edited (`.sql`, `migrations/`, `schema.prisma`, `alembic/`, `knexfile`, `drizzle`, `.db`/`.sqlite`) without `team-db-administrator`; three or more UI files without a designer/frontend skill; a large change without `team-planner`; code edits with no test run.
+  - *Rework* — two or more failed check → edit → failed check cycles, or three back-edges to Implement: try `team-qa` / `team-reviewer`.
+  - *Unreviewed delivery* — commit, push or PR with no review after the last edit.
+  - *Read but not invoked* — Claude Code only (Codex activates a skill by reading it).
+  Rules that rely on something being *absent* stay silent when a log could not be read fully (for example Codex `exec` calls it cannot unwrap). A skill counts as used when it was called, typed as a slash command, read (Codex), used through an advisor role or named in a delegated brief. Claude Code subagent logs are merged into their parent session.
+- **Skills → Suggestions:** the same hints added up over the last 90 days (up to 300 sessions; logs are read 64 MB at a time in the background, and the page says while it is still reading), plus installed skills with no recorded use in Claude Code / Codex logs or advisor calls.
+- **Skills → New skill ideas:** command sequences of three or more steps that repeat in at least three sessions, shown as allow-listed program + subcommand verbs only (git, npm, npx, pnpm, yarn, node, python, pytest, uv, pip, cargo, go, dotnet, docker, gh, make). Arguments, paths and other programs are dropped.
+- **Dismiss / snooze:** each hint can be dismissed or snoozed for 7 days; this is stored in the browser (`mission.hints`).
+- **Copy instruction:** every hint shows a ready-to-paste instruction (for example "Before committing or pushing, run the team-reviewer skill on the current diff and address its findings.") with a **Copy** button, to paste into your next prompt or a `CLAUDE.md` / `AGENTS.md` rule.
+- **Create skill:** each New skill idea has **Create skill**, which opens an editable draft (name, one-line description, steps with placeholders for the arguments you use). Confirming writes `~/.agents/skills/<name>/SKILL.md` and links that folder into `~/.claude/skills` and `~/.codex/skills` where those hosts are installed (junctions on Windows, the same layout as `install.py`; `CLAUDE_CONFIG_DIR` and `CODEX_HOME` are honoured). It never overwrites: a name that exists in any of those folders is refused, and if a link fails everything this attempt created is removed. Names are lowercase words joined by single hyphens (no Windows reserved names); descriptions are one line up to 600 characters; bodies up to 16 KB and may not contain Claude Code's load-time command syntax (`` !`…` `` or ```` ```! ````). Draft descriptions say to use the skill only when asked, so a skill that pushes won't run on its own.
+- **AI hints (optional):** off until you tick the opt-in box (stored in the browser). Choosing Claude or Codex runs that CLI once with a summary of stage ids and counts, activity counts, rule hints and your installed skill names and descriptions — no file paths, commands, titles or messages. Claude runs `claude.exe -p` with no tools, no MCP servers, no settings and no saved session; Codex runs `codex exec` read-only, ephemeral and with user config ignored, in a temporary folder. One run at a time, 120 s timeout. Only same-origin `POST /hints/ai` requests are accepted; set `MISSION_AI_HINTS=0` to turn the feature off on the server.
+
+`GET /skills/hints` returns the aggregated hints and ideas, `GET /hints/ai/status` whether AI hints are enabled and which CLIs were found, and same-origin `POST /skills/create` creates a skill (201, or 400/409/413 with a reason). Hidden in demo mode except for sample session hints.
+
 ## Advisors & routing
 
 Open **Advisors** in the top bar for team-wide views that are not tied to a session. The page loads only while shown and refreshes every 15 seconds.
@@ -127,7 +146,7 @@ To get the routing, the server runs `python <advisor.py> --routing-json` locally
 - OpenCode 2.5.1 reads ~/.local/share/opencode/opencode.db session_message and session_v2 in read-only mode. Input plus output tokens and cost come from session totals. No calls to its generation API.
 - T3 reads ~/.t3/userdata/statev2.sqlite v2 projections for recent runs, items, workspace basename and explicit handoffs. T3 thread IDs identify sessions and run IDs identify tasks. Schemas may change across versions.
 
-GET /events returns the session catalog. GET /events?session=KEY streams snapshots over SSE every two seconds when changed. Events include provider, agentId, sessionId, timestamp (epoch ms), type, status, nullable taskId and parentAgentId, payload and optional usage or links. History comes directly from local stores. No new activity database, hooks or provider configuration changes; the only command run is the read-only `advisor.py --routing-json` above. Keep the listener local. Host and origin checks restrict browser access, but other processes on your machine can read it. Message and reasoning bodies, raw command lines, arguments and outputs are withheld. Identifiers, tool/model names and file/project basenames are filtered metadata and may still be sensitive.
+GET /events returns the session catalog. GET /events?session=KEY streams snapshots over SSE every two seconds when changed. Events include provider, agentId, sessionId, timestamp (epoch ms), type, status, nullable taskId and parentAgentId, payload and optional usage or links. History comes directly from local stores. No new activity database, hooks or provider configuration changes; the only commands run are the read-only `advisor.py --routing-json` above and, when you press the opt-in AI hints button, one `claude` or `codex` call. The dashboard writes files only when you ask it to: `models.json` (Configure models) and a new skill folder (Create skill). Keep the listener local. Host and origin checks restrict browser access, but other processes on your machine can read it. Message and reasoning bodies, raw command lines, arguments and outputs are withheld. Identifiers, tool/model names and file/project basenames are filtered metadata and may still be sensitive.
 
 ## Interpretation
 

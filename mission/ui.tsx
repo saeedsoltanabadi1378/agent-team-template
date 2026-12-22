@@ -5,6 +5,7 @@ import { TeamPanel } from "./team";
 import { useAttention, AttentionBell, AttentionBanner, SessionAttention } from "./attention";
 import { TicketList, TicketView, TicketChips, keysIn } from "./tickets";
 import { WorkflowPanel } from "./workflow";
+import { SessionHints } from "./hints";
 import { SessionInsights, TeamInsights } from "./insights";
 import { groupSessions } from "./session-group.mjs";
 import { useSkills, SkillList, SkillsOverview, SkillView, SKILL_FILTERS } from "./skills";
@@ -498,7 +499,7 @@ function App() {
   const openTicket = (k) => openSession("ticket:" + k);
   const skillId = key.startsWith("skill:") ? key.slice(6) : null;
   const openSkill = (id) => openSession(id ? "skill:" + id : "skills");
-  const skill = skillId && skillData?.skills ? skillData.skills.find((s) => s.id === skillId) : null;
+  const skill = skillId && skillData?.skills ? skillData.skills.find((s) => s.id === skillId) || skillData.skills.find((s) => s.name === skillId) : null;
   const threads = !sim && data.key === key ? data.details?.threads || [] : [];
   const members = new Map(threads.map(t => [t.id, t]));
   const lane = (e) => e.laneId || e.provider + ":" + (e.agentId || e.sessionId);
@@ -887,7 +888,7 @@ function App() {
               </div>
             )}
             {view === "skills" ? (
-              <SkillList data={skillData} term={term} kind={skillKind} selected={skillId || ""} open={openSkill} />
+              <SkillList data={skillData} term={term} kind={skillKind} selected={skill?.id || skillId || ""} open={openSkill} />
             ) : view === "tickets" ? (
               <TicketList open={openTicket} selected={ticketId || ""} term={term} />
             ) : (
@@ -921,7 +922,7 @@ function App() {
               <p>It may have been removed or renamed. Pick another skill from the list.</p>
             </div>
           ) : (
-            <SkillsOverview data={skillData} open={openSkill} />
+            <SkillsOverview data={skillData} open={openSkill} openSession={openSession} />
           ))}
         {view === "tickets" &&
           (ticketId ? (
@@ -1041,6 +1042,7 @@ function App() {
                       {!sim && <SessionAttention att={att} session={key} known={known} />}
                       <SessionTeam threads={threads} agents={agents} pick={pick} />
                       <WorkflowPanel key={"wf-" + key} workflow={data.key === key ? data.details?.workflow || null : null} demo={sim} focus={focus} />
+                      <SessionHints key={"h-" + (sim ? "demo" : key)} hints={data.key === key ? data.details?.hints : null} session={key} demo={sim} openSkill={openSkill} />
                       <RunHistory total={total} rows={rows} lane={lane} pick={pick} limit={5} more={() => chooseTab("agents")} />
                       {(sim || !data.details?.workflow) && !total.length && (
                         <p className="empty-line">

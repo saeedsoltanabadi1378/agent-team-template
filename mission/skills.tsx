@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { Sparkles, Check, Minus, Link2, Copy as CopyIcon, FileText, Clock, Bot, Terminal, BookOpen, Package, FolderGit2, Puzzle, Inbox } from "lucide-react";
 import { Markdown } from "./plan";
+import { SkillSuggestions } from "./hints";
 
 const ago = (t?: number | null) => {
   if (!t) return "";
@@ -24,9 +25,12 @@ export function useSkills(active: boolean) {
         .catch(() => live && setData((x: any) => x || { error: "Could not load skills from the local server." }));
     load();
     const id = setInterval(load, 60000);
+    // Reload right after a skill is created.
+    window.addEventListener("mission:skills-refresh", load);
     return () => {
       live = false;
       clearInterval(id);
+      window.removeEventListener("mission:skills-refresh", load);
     };
   }, [active]);
   return data;
@@ -129,7 +133,7 @@ function InstallGrid({ skills, hosts, open }: { skills: any[]; hosts: any[]; ope
   );
 }
 
-export function SkillsOverview({ data, open }: { data: any; open: (id: string) => void }) {
+export function SkillsOverview({ data, open, openSession }: { data: any; open: (id: string) => void; openSession: (k: string) => void }) {
   if (!data)
     return (
       <div className="skeleton" aria-label="Loading skills">
@@ -210,6 +214,7 @@ export function SkillsOverview({ data, open }: { data: any; open: (id: string) =
           )}
         </section>
       </div>
+      <SkillSuggestions open={open} openSession={openSession} />
     </>
   );
 }
