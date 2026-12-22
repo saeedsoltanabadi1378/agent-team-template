@@ -95,6 +95,23 @@ If delegation or access is unavailable, pause that portion and report the blocke
 
 Give each native subagent the sibling skill's path (see the role table above) and its scope; `advisor.py` injects those same instructions automatically for external providers. For new screens or major UI changes, the coordinator may optionally render an interactive HTML preview or visual mockup to confirm layout before or after coding. Use `team-verifier` locally after integration — it has no `advisor.py` role, so always run it as a native worker. Except for database work, standalone role calls (no team workflow in progress) stay in the current chat unless delegation is requested. Preserve the role and verified progress on reassignment.
 
+## Follow-ups and worker reuse
+
+Send each follow-up to the worker that did the original work rather than spawning a new one, so it keeps what it already read and decided. A follow-up is more work on the same role and scope: answering its question, revising its draft or patch after review or test failures, extending its trace, or checking that its own findings were addressed.
+
+- **Native subagents:** continue the same worker with the host's continuation mechanism (Claude Code: `SendMessage` to the agent's ID or name; Codex: `send_input` to the spawned agent). If the host cannot continue a finished subagent, spawn a new one and give it the previous worker's result plus what changed.
+- **T3 `delegate_task` children:** continue the child with `t3_thread_send` on its `childThreadId`, keeping the same provider and model. This skill is the user's standing direction to keep working with that delegate, including when it re-checks its own fixes or findings.
+- **`advisor.py` advisors** are stateless one-shot calls and cannot be continued. For a follow-up, dispatch the same role again with a brief that includes its earlier reply (sanitized) and only what changed.
+
+Keep a follow-up short: what changed, what is needed now, and the acceptance check. Do not resend the original brief; the worker already has it. Record each worker's handle (agent ID or name, or `childThreadId`) against its role in `progress.md` so later follow-ups can find it.
+
+Start a new worker instead when:
+
+- the work is a different role, or an unrelated scope or slice;
+- you want an independent second opinion on the same plan or diff (give the new reviewer the original brief and prior findings);
+- the worker failed, hit quota, or cannot be reached (for example a native subagent from an earlier session): hand off to the next provider in the chain with its verified progress, as in *Fallback, quota and budget*;
+- its context is stale or overloaded (after a large rebase or many rounds): start fresh with a compact handoff of verified progress.
+
 ## Delivery after changes
 
 Follow the active repository's `AGENTS.md`, `CLAUDE.md`, branch model, worktree policy, and commit/PR conventions. By default when task delivery is authorized, commit and open ready-for-review PRs only for intended task changes, respecting narrower instructions (`local only`, `no push`, `draft only`, `review only`).
