@@ -38,16 +38,29 @@ Resolve routine technical details from evidence. Ask only focused questions abou
 
 ## Execution
 
-**Dispatch first — that is the whole point of the team workflow.** For every applicable role in the table below, run `advisor.py` for it, or hand it to a native subagent reading the sibling skill, *before* you research, code, review, or test that part yourself. Default and Deep both delegate by default; only explicit **Budget** (coordinator's own subscription only — native workers, no external calls) skips this, and Budget is never inferred from silence. Announce the routing (Budget/Default/Deep, and why) before work. Invoking the team workflow in Default or Deep is itself the user's standing direction to use the non-coordinator providers for relevant work with minimal task context; respect any explicit narrower restriction instead.
+**Dispatch first — that is the whole point of the team workflow.** For every applicable role in the table below, dispatch it according to your host before you research, code, review, or test that part yourself. Default and Deep both delegate by default; only explicit **Budget** (coordinator's own subscription only — native workers, no external calls) skips this, and Budget is never inferred from silence. Announce the routing (Budget/Default/Deep, and why) before work. Invoking the team workflow in Default or Deep is itself the user's standing direction to use the configured providers for relevant work; respect any explicit narrower restriction instead.
 
-Dispatch command, from the active workspace root: `python3 ~/.agents/skills/team/scripts/advisor.py ROLE --coordinator <host> --ticket <KEY>` (Windows PowerShell: `python "$HOME\.agents\skills\team\scripts\advisor.py" ...`; omit `--ticket` for the shared `UNTICKETED` bucket), brief on stdin. This is a real CLI/API call, not a native chat — check its exit status and response, and do not count a planned assignment as delegation. Exit 75 means no external advisor remained for that role.
+### T3 Code hosts (config-driven `delegate_task`)
+
+When T3 Code's `delegate_task` tool is available (Default and Deep), **follow `~/.config/agent-team/models.json` (`TEAM_MODELS_FILE`) strictly from top to bottom (#1 first, even if #1 matches the coordinator's own provider)** for full-tool execution of every role:
+
+1. Read `~/.config/agent-team/models.json` (or run `advisor.py --routing-json` to get each role's resolved `chain` plus `codex_model` and `opencode_model`; if a role is omitted from `models.json`, use the built-in default chain).
+2. Call `orchestrator_capabilities` once per thread to resolve the configured provider (`claude`, `antigravity`, `codex`) and model (using `codex_model` when a Codex entry has `model: null`) to a live `providerInstanceId` and catalog `model`.
+3. Dispatch to **#1 in the role's chain**:
+   - If #1 uses a different provider or model than the coordinator (or needs a separate worktree), call `delegate_task` with `target: { providerInstanceId, model }`, giving the child the sibling skill's path and bounded scope.
+   - If #1 matches the coordinator's own provider and model (and no separate worktree is needed), you may use a native subagent (or `delegate_task`).
+4. If #1 is unavailable, fails, or hits a usage/quota limit, fail over to **#2**, then **#3** in the role's chain. Never silently substitute an unconfigured provider or fall back to a native worker when #1 is another provider.
+
+### Non-T3 CLI hosts (`advisor.py` + native subagents)
+
+Outside T3 Code (where `delegate_task` is unavailable), run `advisor.py` for external advice or hand local work to a native subagent reading the sibling skill. Dispatch command, from the active workspace root: `python3 ~/.agents/skills/team/scripts/advisor.py ROLE --coordinator <host> --ticket <KEY>` (Windows PowerShell: `python "$HOME\.agents\skills\team\scripts\advisor.py" ...`; omit `--ticket` for the shared `UNTICKETED` bucket), brief on stdin. This is a real CLI/API call, not a native chat — check its exit status and response, and do not count a planned assignment as delegation. Exit 75 means no external advisor remained for that role.
 
 | Role | Use it for | Notes | Sibling skill (native fallback) |
 |---|---|---|---|
 | `research` | Tracing behavior/deps before detailed analysis | add `--small` for a lightweight draft | `team-scout` |
 | `architecture` | Design/boundary trade-offs before coding | Deep only | `team-architect` |
 | `design` | UI/UX spec or critique before/after coding | only when the task touches frontend/UI; skip on backend-only work | `team-designer` |
-| `db-administrator` | Database design, SQL and migration advice | native DBA owns execution in every mode | `team-db-administrator` |
+| `db-administrator` | Database design, SQL, migrations, queries and writes | in T3 Code: follow `models.json` via `delegate_task`; outside T3 Code: native DBA owns execution | `team-db-administrator` |
 | `backend` | Backend patch + regression-test draft | add `--small` for a lightweight draft | `team-backend-developer` |
 | `frontend` | Frontend patch + UI/component-test draft | add `--small` for a lightweight draft | `team-frontend-developer` |
 | `implement` | Shared/full-stack patch + test draft, before the coordinator authors code | add `--small` for a lightweight draft | `team-developer` |
@@ -71,7 +84,12 @@ Verify advice against code, reconcile disagreements, run targeted quiet tests, a
 
 ## Database work
 
-Route all database work, even standalone read-only queries, to a native worker using `team-db-administrator` before starting that portion. This includes SQL, ORM and persistence code, schema design, migrations, data changes, access, maintenance and database-backed checks. Other roles use the worker's findings and contracts. Only the assigned worker may perform database work. If delegation or access is unavailable, pause that portion and report the blocker. External `db-administrator` advice is for sanitized drafts only.
+Route all database work, even standalone read-only queries, to a dedicated `team-db-administrator` worker before starting that portion. This includes SQL, ORM and persistence code, schema design, migrations, data changes, access, maintenance and database-backed checks. Other roles use the worker's findings and contracts. Only the assigned worker may perform database work.
+
+- **In T3 Code:** follow the `db-administrator` chain in `~/.config/agent-team/models.json` strictly (#1 first, even if it matches the coordinator) using `delegate_task` (or a native subagent only when #1 matches the coordinator's own provider and model), failing over down the chain if unavailable.
+- **Outside T3 Code:** assign a native worker using `team-db-administrator` for execution; external `advisor.py db-administrator` calls are for sanitized drafts only (never send credentials, connection strings, or private rows).
+
+If delegation or access is unavailable, pause that portion and report the blocker.
 
 ## Specialist handoffs
 
@@ -96,6 +114,7 @@ End every completed task's final chat reply with an **Agents & models** section 
 | Role / Stage | Agent (Host) | Model | Outcome | Work done |
 |---|---|---|---|---|
 | Coordinator | `<Codex / Claude Code / Antigravity / OpenCode>` | `<actual model>` | `success` | Planning, integration, verification, PRs/handoff |
+| Delegated worker (`<role>`) | `<Antigravity / Claude Code / Codex>` | `<actual model via delegate_task>` | `success / error / quota` | Full-tool worker contribution |
 | Native subagent (`<role>`) | `<host>` | `<actual model>` | `success / error / quota` | Subagent contribution |
 | External advisor (`<role>`) | `<Antigravity / Claude Code / Codex CLI / OpenCode (NVIDIA)>` | `<actual model logged by advisor.py, e.g. nvidia/nvidia/nemotron-3-ultra-550b-a55b>` | `success / quota / error / skipped` | Advice provided or blocker |
 | Paid fallback (if used) | `Anthropic API` | `<actual model, e.g. claude-sonnet-4-6>` | `success / error` | Work done + estimated USD cost or retained reservation |
