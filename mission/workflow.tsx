@@ -1,5 +1,10 @@
 import React, { useState } from "react";
-import { ChevronDown, Workflow as WorkflowIcon } from "lucide-react";
+import { ChevronDown, Info, Workflow as WorkflowIcon } from "lucide-react";
+import { ExecutionPanel } from "./execution";
+import { sampleWorkflow } from "./execution.mjs";
+
+const PATTERN_NOTE =
+  "Stages come from fixed patterns: skills invoked, subagents, advisor calls, edits, test and build commands, commits and PRs. Reading code counts as light research. Commands themselves are never shown.";
 
 const providerLabel = (n: string | null) =>
   !n ? "" : n === "Unrecorded provider" ? "provider not recorded" : n;
@@ -23,129 +28,174 @@ const STATUS: Record<string, string> = {
   skipped: "Not seen in this session",
 };
 
-export function WorkflowPanel({ workflow, demo }: { workflow: any; demo: boolean }) {
+export function WorkflowPanel({
+  workflow,
+  demo,
+  focus,
+}: {
+  workflow: any;
+  demo: boolean;
+  focus?: { id: string; n: number } | null;
+}) {
+  const sample = React.useMemo(() => demo ? sampleWorkflow() : null, [demo]);
+  const data = sample || workflow;
+  if (!data) return null;
+  return <>
+    <ExecutionPanel key={demo ? "demo" : "session"} workflow={data} demo={demo} focus={focus} />
+    {data.total > 0 && <StageSummary workflow={data} />}
+  </>;
+}
+
+function StageSummary({ workflow }: { workflow: any }) {
   const [open, setOpen] = useState<string | null>(null);
-  if (demo || !workflow) return null;
+  const [showUnused, setShowUnused] = useState(false);
   const { stages, flow, total } = workflow;
   const seen = stages.filter((s: any) => s.count > 0).length;
+  const skippedCount = stages.filter((s: any) => s.status === "skipped").length;
+  const visibleStages = showUnused || seen === 0 ? stages : stages.filter((s: any) => s.status !== "skipped");
   const failures = stages.reduce((n: number, s: any) => n + s.failures, 0);
   const sel = stages.find((s: any) => s.id === open);
   const short = Object.fromEntries(stages.map((s: any) => [s.id, s.label]));
   return (
-    <details open className="workflow-panel">
+    <details className="workflow-panel">
       <summary>
-        <ChevronDown /> <WorkflowIcon size={16} /> Workflow
+        <ChevronDown /> <WorkflowIcon size={16} /> Stage summary
         <small className="plan-source">
           {total} steps · {seen} of {stages.length} stages · {failures} failed attempt{failures === 1 ? "" : "s"}
         </small>
       </summary>
-      {total === 0 ? (
-        <p className="empty">
-          No team-workflow actions recorded in this session yet (skills, subagents, advisors, edits, tests, commits or
-          PRs).
-        </p>
-      ) : (
-        <>
-          <StageDiagram workflow={workflow} open={open} setOpen={setOpen} />
-          <ol className="stage-list" aria-label="Stages">
-            {stages.map((s: any) => {
-              const back = (workflow.edges || []).filter((e: any) => e.from === s.id && e.back);
-              return (
-                <li key={s.id} className={s.status}>
-                  <button disabled={!s.count && !s.minor} aria-expanded={open === s.id} onClick={() => setOpen(open === s.id ? null : s.id)}>
-                    <i style={{ background: STAGE_COLOR[s.id] }} />
-                    <span className="glyph">{GLYPH[s.status]}</span>
-                    <b>{s.label}</b>
-                    <span className="n">{s.count || (s.minor ? s.minor + " reads" : "not seen")}</span>
-                    {s.failures > 0 && <em>{s.failures} failed</em>}
-                    {back.map((e: any) => (
-                      <small key={e.to}>↩ {short[e.to]} ×{e.n}</small>
-                    ))}
-                  </button>
-                </li>
-              );
-            })}
-          </ol>
-          {flow.length > 0 && (
-            <div className="flow" aria-label="Order the stages happened in">
-              <small>Sequence</small>
-              {flow.map((f: any, i: number) => (
-                <React.Fragment key={i}>
-                  {i > 0 && <i>→</i>}
-                  <span
-                    className={"flow-step " + f.stage + (f.ok === false ? " failed" : "")}
-                    title={`${short[f.stage]} · ${f.n} step${f.n > 1 ? "s" : ""} · ${clock(f.from)}${f.to > f.from ? " – " + span(f.from, f.to) : ""}`}
-                  >
-                    {short[f.stage]}
-                    {f.n > 1 && <sup>{f.n}</sup>}
-                  </span>
-                </React.Fragment>
-              ))}
-            </div>
-          )}
-          {sel && (
-            <section className="stage-detail">
-              <header>
-                <b>{sel.label}</b>
-                <small>
-                  {sel.first && clock(sel.first)}
-                  {sel.last && sel.last > sel.first ? " – " + clock(sel.last) : ""} · {sel.count} steps
-                  {sel.minor ? ` · ${sel.minor} reads` : ""}
-                </small>
-              </header>
-              <div className="stage-actors">
-                {sel.actors.map((a: any, i: number) => (
-                  <span key={i} className={"actor " + a.kind}>
-                    {actorLabel(a)} <small>×{a.n}{a.failed ? ` · ${a.failed} failed` : ""}</small>
-                  </span>
+      <span className="wf-controls">
+        {skippedCount > 0 && seen > 0 && (
+          <button
+            type="button"
+            className="ghost small wf-toggle"
+            aria-pressed={showUnused}
+            onClick={() => setShowUnused((v) => !v)}
+          >
+            {showUnused ? "Hide unused" : `Show unused (${skippedCount})`}
+          </button>
+        )}
+        <span
+          className="wf-info"
+          tabIndex={0}
+          role="note"
+          aria-label={PATTERN_NOTE}
+          title={PATTERN_NOTE}
+        >
+          <Info size={14} />
+        </span>
+      </span>
+      <StageDiagram workflow={workflow} visibleStages={visibleStages} seen={seen} open={open} setOpen={setOpen} />
+      <ol className="stage-list" aria-label="Stages">
+        {visibleStages.map((s: any) => {
+          const back = (workflow.edges || []).filter((e: any) => e.from === s.id && e.back);
+          return (
+            <li key={s.id} className={s.status}>
+              <button disabled={!s.count && !s.minor} aria-expanded={open === s.id} onClick={() => setOpen(open === s.id ? null : s.id)}>
+                <i style={{ background: STAGE_COLOR[s.id] }} />
+                <span className="glyph">{GLYPH[s.status]}</span>
+                <b>{s.label}</b>
+                <span className="n">{s.count || (s.minor ? s.minor + " reads" : "not seen")}</span>
+                {s.failures > 0 && <em>{s.failures} failed</em>}
+                {back.map((e: any) => (
+                  <small key={e.to}>↩ {short[e.to]} ×{e.n}</small>
                 ))}
-              </div>
-              <ol>
-                {sel.steps
-                  .slice()
-                  .reverse()
-                  .map((s: any, i: number) => (
-                    <li key={i} className={s.ok === false ? "failed" : s.ok === true ? "ok" : "unknown"}>
-                      <time>{clock(s.t)}</time>
-                      <span>{s.label}</span>
-                      <small>{actorLabel(s.actor)}</small>
-                      <em>{s.ok === false ? "failed" + (s.note ? ": " + s.note : "") : s.ok === true ? "ok" : "no result"}</em>
-                    </li>
-                  ))}
-              </ol>
-            </section>
-          )}
-          <footer>
-            Stages come from fixed patterns: skills invoked, subagents, advisor calls, edits, test and build commands,
-            commits and PRs. Reading code counts as light research. Commands themselves are never shown.
-          </footer>
-        </>
+              </button>
+            </li>
+          );
+        })}
+      </ol>
+      {flow.length > 0 && (
+        <div className="flow" aria-label="Order the stages happened in">
+          <small>Sequence</small>
+          {flow.map((f: any, i: number) => (
+            <React.Fragment key={i}>
+              {i > 0 && <i>→</i>}
+              <button
+                type="button"
+                className={"flow-step " + f.stage + (f.ok === false ? " failed" : "") + (open === f.stage ? " selected" : "")}
+                aria-pressed={open === f.stage}
+                onClick={() => setOpen(open === f.stage ? null : f.stage)}
+                title={`${short[f.stage]} · ${f.n} step${f.n > 1 ? "s" : ""} · ${clock(f.from)}${f.to > f.from ? " – " + span(f.from, f.to) : ""}`}
+              >
+                {short[f.stage]}
+                {f.n > 1 && <sup>{f.n}</sup>}
+              </button>
+            </React.Fragment>
+          ))}
+        </div>
+      )}
+      {sel && (
+        <section className="stage-detail">
+          <header>
+            <b>{sel.label}</b>
+            <small>
+              {sel.first && clock(sel.first)}
+              {sel.last && sel.last > sel.first ? " – " + clock(sel.last) : ""} · {sel.count} steps
+              {sel.minor ? ` · ${sel.minor} reads` : ""}
+            </small>
+          </header>
+          <div className="stage-actors">
+            {sel.actors.map((a: any, i: number) => (
+              <span key={i} className={"actor " + a.kind}>
+                {actorLabel(a)} <small>×{a.n}{a.failed ? ` · ${a.failed} failed` : ""}</small>
+              </span>
+            ))}
+          </div>
+          <ol>
+            {sel.steps
+              .slice()
+              .reverse()
+              .map((s: any, i: number) => (
+                <li key={i} className={s.ok === false ? "failed" : s.ok === true ? "ok" : "unknown"}>
+                  <time>{clock(s.t)}</time>
+                  <span>{s.label}</span>
+                  <small>{actorLabel(s.actor)}</small>
+                  <em>{s.ok === false ? "failed" + (s.note ? ": " + s.note : "") : s.ok === true ? "ok" : "no result"}</em>
+                </li>
+              ))}
+          </ol>
+        </section>
       )}
     </details>
   );
 }
 
 // Diagram geometry (SVG units).
-const NODE_W = 112, NODE_H = 72, GAP = 34, PAD = 18, TOP = 70, BELOW = 78;
+const NODE_W = 122, NODE_H = 74, GAP = 32, PAD = 18, TOP = 76, BELOW = 84;
 const STAGE_COLOR: Record<string, string> = {
+  communication: "#83b4ff",
   plan: "#84dccc", research: "#83b4ff", architecture: "#cb9aff", design: "#ff9ad5", implement: "#ffa071",
   qa: "#ffd374", review: "#f4f19a", verify: "#61ebbc", deliver: "#9ad0ff",
 };
 const GLYPH: Record<string, string> = { done: "✓", failed: "✕", unknown: "?", light: "○", skipped: "–" };
 const clip = (t: string, n: number) => (t.length > n ? t.slice(0, n - 1) + "…" : t);
 
-function StageDiagram({ workflow, open, setOpen }: { workflow: any; open: string | null; setOpen: (s: string | null) => void }) {
-  const { stages, edges = [], start, end } = workflow;
-  const at = Object.fromEntries(stages.map((s: any, i: number) => [s.id, i]));
+function StageDiagram({
+  workflow,
+  visibleStages,
+  seen,
+  open,
+  setOpen,
+}: {
+  workflow: any;
+  visibleStages: any[];
+  seen: number;
+  open: string | null;
+  setOpen: (s: string | null) => void;
+}) {
+  const { edges = [], start, end } = workflow;
+  const at = Object.fromEntries(visibleStages.map((s: any, i: number) => [s.id, i]));
+  const visibleEdges = edges.filter((e: any) => at[e.from] !== undefined && at[e.to] !== undefined);
   const x = (i: number) => PAD + i * (NODE_W + GAP);
   const cx = (i: number) => x(i) + NODE_W / 2;
-  const width = PAD * 2 + stages.length * NODE_W + (stages.length - 1) * GAP;
+  const width = PAD * 2 + visibleStages.length * NODE_W + Math.max(0, visibleStages.length - 1) * GAP;
   const height = TOP + NODE_H + BELOW;
-  const maxN = Math.max(1, ...edges.map((e: any) => e.n));
+  const maxN = Math.max(1, ...visibleEdges.map((e: any) => e.n));
   const stroke = (n: number) => 1.4 + (2.6 * (n - 1)) / Math.max(1, maxN - 1);
-  const label = (id: string) => stages[at[id]]?.label || id;
+  const label = (id: string) => visibleStages[at[id]]?.label || id;
 
-  const paths = edges.map((e: any) => {
+  const paths = visibleEdges.map((e: any) => {
     const a = at[e.from], b = at[e.to];
     const dist = Math.abs(b - a);
     let d: string, lx: number, ly: number;
@@ -153,19 +203,19 @@ function StageDiagram({ workflow, open, setOpen }: { workflow: any; open: string
       const y = TOP + NODE_H / 2;
       d = `M${x(a) + NODE_W + 2},${y} L${x(b) - 4},${y}`;
       lx = (x(a) + NODE_W + x(b)) / 2;
-      ly = y - 7;
+      ly = y - 10;
     } else if (!e.back) {
-      const h = Math.min((TOP - 12) / 0.75, 22 + 11 * dist);
+      const h = Math.min((TOP - 14) / 0.75, 22 + 14 * dist);
       const x1 = cx(a) + 14, x2 = cx(b) - 14, y = TOP;
       d = `M${x1},${y} C${x1},${y - h} ${x2},${y - h} ${x2},${y - 3}`;
       lx = (x1 + x2) / 2;
-      ly = y - 0.75 * h - 4;
+      ly = y - 0.75 * h;
     } else {
-      const h = Math.min((BELOW - 14) / 0.75, 26 + 11 * dist);
+      const h = Math.min((BELOW - 16) / 0.75, 24 + 14 * dist);
       const x1 = cx(a) - 14, x2 = cx(b) + 14, y = TOP + NODE_H;
       d = `M${x1},${y} C${x1},${y + h} ${x2},${y + h} ${x2},${y + 3}`;
       lx = (x1 + x2) / 2;
-      ly = y + 0.75 * h + 12;
+      ly = y + 0.75 * h + 4;
     }
     const touches = !open || e.from === open || e.to === open;
     return { e, d, lx, ly, touches };
@@ -174,7 +224,13 @@ function StageDiagram({ workflow, open, setOpen }: { workflow: any; open: string
   const toggle = (s: any) => (s.count || s.minor) && setOpen(open === s.id ? null : s.id);
   return (
     <div className="stage-diagram">
-      <svg viewBox={`0 0 ${width} ${height}`} width="100%" role="img" aria-label="Workflow diagram: stages and hand-offs">
+      <svg
+        viewBox={`0 0 ${width} ${height}`}
+        style={{ maxWidth: width + "px", minWidth: Math.min(width, 640) + "px" }}
+        width="100%"
+        role="img"
+        aria-label="Workflow diagram: stages and hand-offs"
+      >
         <defs>
           {[["fwd", "#7f93ab"], ["back", "#ffa071"]].map(([id, c]) => (
             <marker key={id} id={"wf-" + id} viewBox="0 0 10 10" refX="8" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse">
@@ -190,13 +246,16 @@ function StageDiagram({ workflow, open, setOpen }: { workflow: any; open: string
               </title>
             </path>
             {e.n > 1 && (
-              <text x={lx} y={ly} textAnchor="middle">
-                ×{e.n}
-              </text>
+              <g className="edge-badge" transform={`translate(${lx},${ly})`}>
+                <rect x="-14" y="-9" width="28" height="16" rx="8" />
+                <text y="3" textAnchor="middle">
+                  ×{e.n}
+                </text>
+              </g>
             )}
           </g>
         ))}
-        {stages.map((s: any, i: number) => {
+        {visibleStages.map((s: any, i: number) => {
           const clickable = !!(s.count || s.minor);
           const who = s.count
             ? s.actors
@@ -206,8 +265,18 @@ function StageDiagram({ workflow, open, setOpen }: { workflow: any; open: string
             : s.minor
               ? `${s.minor} reads`
               : "not seen";
-          const tag = s.id === start && s.id === end ? "ONLY" : s.id === start ? "START" : s.id === end ? "LATEST" : "";
+          const tag =
+            s.id === start && s.id === end
+              ? seen === 1
+                ? "ONLY"
+                : "START · LATEST"
+              : s.id === start
+                ? "START"
+                : s.id === end
+                  ? "LATEST"
+                  : "";
           const kinds = new Set(s.actors.map((a: any) => a.kind));
+          const roleDots = ["advisor", "subagent"].filter((k) => kinds.has(k));
           return (
             <g
               key={s.id}
@@ -223,24 +292,24 @@ function StageDiagram({ workflow, open, setOpen }: { workflow: any; open: string
               <rect className="box" width={NODE_W} height={NODE_H} rx="10" />
               <rect className="strip" width={NODE_W} height="4" rx="2" fill={STAGE_COLOR[s.id]} />
               <text className="glyph" x="10" y="22">{GLYPH[s.status]}</text>
-              <text className="name" x="24" y="22">{clip(s.label, 15)}</text>
-              {tag && <text className="tag" x="2" y="-6">{tag}</text>}
-              <text className="count" x="10" y="45">{s.count || (s.minor ? "·" : "—")}</text>
-              {s.failures > 0 && <text className="fails" x={NODE_W - 10} y="45" textAnchor="end">{s.failures} failed</text>}
-              <text className="who" x="10" y="62">{clip(who, 19)}</text>
-              {["advisor", "subagent"].filter((k) => kinds.has(k)).map((k, j) => (
-                <circle key={k} className={"kind " + k} cx={NODE_W - 12 - j * 10} cy="58" r="3.5" />
+              <text className="name" x="24" y="22">{clip(s.label, roleDots.length > 0 ? 12 : 15)}</text>
+              {roleDots.map((k, j) => (
+                <circle key={k} className={"kind " + k} cx={NODE_W - 10 - j * 10} cy="18" r="3.5" />
               ))}
+              {tag && <text className="tag" x="2" y="-7">{tag}</text>}
+              <text className="count" x="10" y="46">{s.count || (s.minor ? "·" : "—")}</text>
+              {s.failures > 0 && <text className="fails" x={NODE_W - 10} y="46" textAnchor="end">{s.failures} failed</text>}
+              <text className="who" x="10" y="63">{clip(who, 20)}</text>
             </g>
           );
         })}
       </svg>
       <div className="diagram-legend">
         <span><i className="l-fwd" /> moved forward</span>
-        <span><i className="l-back" /> went back (rework)</span>
+        <span><i className="l-back" /> rework</span>
         <span><b className="dot advisor" /> advisor</span>
         <span><b className="dot subagent" /> subagent</span>
-        <span>thicker line = more hand-offs · click a stage for its steps</span>
+        <span className="legend-hint">thicker line = more hand-offs</span>
       </div>
     </div>
   );

@@ -26,7 +26,7 @@ export function Parallel({ rows, now, pick, all, aliases, demo }) {
   const items = rows.flatMap((e) => {
     const interval = tools ? e.toolInterval : e.interval;
     if (!interval) return [];
-    const agent = e.provider + ":" + (e.agentId || e.sessionId);
+    const agent = e.laneId || e.provider + ":" + (e.agentId || e.sessionId);
     const related = tools
       ? [e]
       : rows.filter(
@@ -141,7 +141,7 @@ export function Parallel({ rows, now, pick, all, aliases, demo }) {
                   <div className="track" key={l.agent + i}>
                     <div className="agentlabel">
                       <b style={{ color: e.color }}>
-                        {e.provider} <small>{e.agentId?.slice(-6)}</small>
+                        {e.agentName || e.provider} {!e.agentName && <small>{e.agentId?.slice(-6)}</small>}
                       </b>
                       <small>{e.model || "Model unavailable"}</small>
                       {all && (

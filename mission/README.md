@@ -27,7 +27,15 @@ T3 provides explicit run and operation times. Standalone Codex contributes compl
 
 ## Session workflow
 
-**Workflow** (above Plan & decisions) maps what the selected session did onto the team stages: Plan & clarify, Research, Architecture, Design, Implement, QA, Review, Verify and Deliver.
+Open **Overview → Workflow** for a single session. To explore with sample data, choose **Demo**, then **Overview**.
+
+T3 sessions group linked subagents under their coordinator. On **Overview** or **Agents**, select a subagent to inspect its history without leaving the session. Repeated dispatches to one worker share one card. The execution graph and handoffs retain each linked dispatch, including older ones outside the normal stage window. Following a linked child session opens its parent. Independent sessions stay separate.
+
+- **Execution graph → Agent communication** shows assignments, follow-ups, messages, results and errors in timestamp order. Arrows run from sender to recipient. Select an agent to filter, or select an arrow for timing and delivery evidence. **Between subagents** isolates recorded worker-to-worker exchanges. Coordinator activity alone does not establish direct communication. Demo includes an example between Explore and Layout.
+- The steps below the communication graph follow recorded actions in time order. Select either end of a connection to inspect that exchange. Adjacent local actions with the same stage, actor and outcome share a card. Select it for the individual steps. Use **Show earlier steps** to expand a long run.
+- **Agent handoffs** shows the sender and recipient when recorded. Filter by stage or participant. A dispatch acknowledgement confirms the tool call only. Advisor results appear at their recorded times. An immediate repeat of the same advisor role after a failure is labeled as a retry. Missing results stay unknown.
+- Direct messages show the recipient and omit the message body. Messages and transfers use the most recent active stage, or Communication if no stage has started. A step labeled “Next” indicates order and does not establish a dependency. Both views retain recorded agent exchanges in addition to the latest 60 actions per stage.
+- Expand **Stage summary** for session totals and the stage diagram.
 
 - **Diagram:** the nine stages as boxes, left to right. Each box shows its number of steps, who did them (the coordinator, a subagent, or an advisor with provider and model) and a status: done, last attempt failed, outcome not recorded, reading only, or not seen. Solid arrows are forward hand-offs; arcs above skip stages. Dashed orange arcs below are loops back (rework, for example Verify → Implement after a failed test). Thicker lines and ×N mean more hand-offs. START and LATEST mark where the session began and where it is now. Select a stage to highlight its arrows and list its steps with times, actors and results.
 - **Sequence:** the order the stages actually happened in, with repeated steps merged (for example Implement → Verify ✗ → Implement → Verify → Review → Deliver).
@@ -40,6 +48,29 @@ T3 provides explicit run and operation times. Standalone Codex contributes compl
   - commits, pushes, PRs and issue-tracker updates (tracker updates before any edit count as planning)
 
   Reading code counts as light research. Commands, arguments and outputs are never sent to the page, only stage labels.
+
+## Insights
+
+**Session → Insights** analyses one session's recorded workflow (`insights.mjs`, computed in the browser):
+
+- **Bottlenecks** — time split between agents in parallel, waiting on one agent and the coordinator alone; the longest assignment; back-to-back assignments to different agents that might have run in parallel.
+- **Rework** — stages in the order they happened, returns to an earlier build stage, and failed tests, QA or review.
+- **Communication** — exchanges through the coordinator vs. directly between subagents, follow-ups, results never acknowledged, assignments with no recorded result, identical briefs sent more than once.
+- **Agent performance** — per agent: assignments, follow-ups, success on recorded results, median/longest time, busy time.
+
+Each finding cites the steps behind it; selecting one opens that step under **Overview → Workflow → Agent handoffs**. Findings are prompts to investigate, not verdicts.
+
+**Insights** (top bar) covers advisor calls across all sessions from the dispatch log (`/insights`, `insights-data.mjs`): first-try vs. eventual success (a request includes its fallbacks), per-model quota/auth/error and fallback counts, per-role repeat rounds, a weekly trend, and **skill effectiveness** — each role's skill compared before and after its latest change in this repository's git history (at least 5 requests per side). Native subagents are only covered per session.
+
+### Tokens & cost
+
+Token counts come from what each tool already records; nothing is estimated from text length.
+
+- **T3 sessions** — T3's own per-turn usage for the thread and its child threads (`t3-usage.mjs`), one row per agent. Claude's in-session subagents appear as unattributed tokens without a model.
+- **Claude Code / Codex sessions** — the session log (Claude: per message, deduplicated across resumed sessions; Codex: running totals, ignoring history replayed into forks). Claude subagent logs count as separate agents.
+- **Team view** — every Claude Code and Codex log from the last 90 days (`usage-data.mjs`, read incrementally in the background; about 20 seconds on the first pass), by model, host, main sessions vs. subagents, and week.
+
+Cost is an **API-equivalent estimate** at public list prices (`usage.mjs`, checked 2026-12-22): input, 5-minute and 1-hour cache writes (1.25× and 2× input on Anthropic models), cache reads, and output are priced separately. Subscription plans aren't billed per token. Models without a known price (currently Gemini) show their tokens as unpriced; add rates in `~/.config/agent-team/prices.json`, e.g. `{ "gemini-4-carbon": { "input": 4, "output": 10, "cacheRead": 0.2 } }` (USD per million tokens).
 
 ## Ticket view
 
@@ -84,7 +115,7 @@ Usage comes from Claude Code and Codex session logs changed in the last 90 days 
 Open **Advisors** in the top bar for team-wide views that are not tied to a session. The page loads only while shown and refreshes every 15 seconds.
 
 - **Scoreboard:** every `advisor.py` attempt from the metadata-only dispatch log (`~/.config/agent-team/dispatches.jsonl`, or `TEAM_DISPATCH_LOG`). Pick a window (24h, 7d, 30d, All) and group by provider and model, by role, or by role and model. Columns: attempts, success rate, an outcome bar (success, quota, sign-in, error), median time of successful attempts and when it was last used. These count attempts, not tasks: one call that falls back counts once per provider tried. Success means a non-empty reply, not that the advice was right.
-- **Routing:** the order each role tries for the chosen coordinator, including the `--small` order, which provider is skipped as the coordinator, and whether `~/.config/agent-team/models.json` or the built-in defaults apply. It comes from `advisor.py --routing-json`, so it always matches what the engine will do. Each step shows that role's 30-day success rate on that exact provider and model.
+- **Routing:** the order each role tries for the chosen coordinator, including the `--small` order, which provider is skipped as the coordinator, and whether `~/.config/agent-team/models.json` or the built-in defaults apply. It comes from `advisor.py --routing-json`, so it always matches what the engine will do. Each step shows that role's 30-day success rate on that exact provider and model. Select **Configure models & order** to edit models, reorder or add/remove fallback steps per role, set default Codex/OpenCode models, save to `~/.config/agent-team/models.json` (`PUT /team/models`), or reset back to built-in defaults (`DELETE /team/models`).
 
 To get the routing, the server runs `python <advisor.py> --routing-json` locally. It does this at most once a minute, or sooner when `advisor.py`, `models.json` or the Codex config changes. The command makes no provider calls and logs nothing. It uses the installed `~/.agents/skills/team/scripts/advisor.py`, falling back to this repository's copy. Set `MISSION_ADVISOR` to use another path, or `MISSION_PYTHON` to pick the interpreter. `GET /team` returns both views as JSON. The panel is hidden in demo mode.
 

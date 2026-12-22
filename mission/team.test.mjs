@@ -1,9 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
+import { mkdtempSync, writeFileSync, readFileSync, existsSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { scoreRows, routing } from "./team.mjs";
+import { scoreRows, routing, validateModelsConfig, saveModels, resetModels } from "./team.mjs";
 import { aggregate, totals, stepStats } from "./team-stats.mjs";
 
 const line = (o) => JSON.stringify(o);
@@ -75,6 +75,100 @@ test("routing asks advisor.py once, caches it and reports a missing python clear
     assert.match(failed.error, /could not run .*ENOENT.*MISSION_PYTHON/);
   } finally {
     delete process.env.MISSION_ADVISOR;
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("validateModelsConfig normalizes valid config and rejects bad providers, roles or models", () => {
+  const clean = validateModelsConfig({
+    codex_model: "  ",
+    opencode_model: "nvidia/nemotron-3-ultra-550b-a55b",
+    roles: {
+      review: [
+        { provider: "Antigravity", model: "gemini-4-neon-high" },
+        { provider: "claude", model: "sonnet" },
+        { provider: "codex", model: "" },
+      ],
+    },
+  });
+  assert.deepEqual(clean, {
+    codex_model: null,
+    opencode_model: "nvidia/nemotron-3-ultra-550b-a55b",
+    roles: {
+      review: [
+        { provider: "antigravity", model: "gemini-4-neon-high" },
+        { provider: "claude", model: "sonnet" },
+        { provider: "codex", model: null },
+      ],
+    },
+  });
+
+  assert.throws(() => validateModelsConfig({ roles: { review: [] } }), /between 1 and 12/);
+  assert.throws(
+    () => validateModelsConfig({ roles: { review: [{ provider: "opencode", model: "x" }] } }),
+    /unsupported provider/,
+  );
+  assert.throws(
+    () => validateModelsConfig({ roles: { review: [{ provider: "claude", model: "bad model!" }] } }),
+    /invalid characters/,
+  );
+});
+
+test("saveModels writes models.json atomically and resetModels removes it", () => {
+  const home = mkdtempSync(join(tmpdir(), "mission-models-"));
+  const target = join(home, ".config", "agent-team", "models.json");
+  const prevFile = process.env.TEAM_MODELS_FILE;
+  const prevAdvisor = process.env.MISSION_ADVISOR;
+  try {
+    process.env.TEAM_MODELS_FILE = target;
+    process.env.MISSION_ADVISOR = join(home, "advisor.py");
+    writeFileSync(process.env.MISSION_ADVISOR, "# fake");
+    const fakeRun = () => ({
+      status: 0,
+      stdout: JSON.stringify({
+        models_file: existsSync(target) ? target : null,
+        coordinators: ["antigravity", "claude", "codex", "opencode"],
+        roles: {
+          architecture: {
+            chain: existsSync(target)
+              ? [["antigravity", "gemini-4-neon-high"], ["claude", "opus"]]
+              : [["antigravity", "claude-opus-5-5-high"], ["claude", "opus"]],
+          },
+        },
+      }),
+      stderr: "",
+    });
+
+    const saved = saveModels(
+      {
+        codex_model: null,
+        opencode_model: "nvidia/nemotron-3-ultra-550b-a55b",
+        roles: {
+          architecture: [
+            { provider: "antigravity", model: "gemini-4-neon-high" },
+            { provider: "claude", model: "opus" },
+          ],
+        },
+      },
+      home,
+      fakeRun,
+    );
+    assert.equal(saved.ok, true);
+    assert.equal(existsSync(target), true);
+    const written = JSON.parse(readFileSync(target, "utf8"));
+    assert.equal(written.roles.architecture[0].model, "gemini-4-neon-high");
+    assert.equal(saved.routing.roles.architecture.chain[0][1], "gemini-4-neon-high");
+
+    const reset = resetModels(home, fakeRun);
+    assert.equal(reset.ok, true);
+    assert.equal(existsSync(target), false);
+    assert.equal(reset.routing.models_file, null);
+    assert.equal(reset.routing.roles.architecture.chain[0][1], "claude-opus-5-5-high");
+  } finally {
+    if (prevFile === undefined) delete process.env.TEAM_MODELS_FILE;
+    else process.env.TEAM_MODELS_FILE = prevFile;
+    if (prevAdvisor === undefined) delete process.env.MISSION_ADVISOR;
+    else process.env.MISSION_ADVISOR = prevAdvisor;
     rmSync(home, { recursive: true, force: true });
   }
 });

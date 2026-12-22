@@ -2,7 +2,11 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import { join, basename } from "node:path";
 import { homedir } from "node:os";
+import { sessionWindow } from "./session-group.mjs";
 import { DatabaseSync } from "node:sqlite";
+import { t3Family, t3Parents } from "./t3-family.mjs";
+import { t3TokenUsage } from "./t3-usage.mjs";
+import { t3SessionUsage, logSessionUsage } from "./usage-data.mjs";
 import { WORKFLOW_MARKERS, actionsFromRows, actionsFromT3, advisorActions, buildWorkflow } from "./workflow.mjs";
 export const providers = [
   "Claude Code",
@@ -327,9 +331,18 @@ function timing(start, end, status) {
   if (status === "running" && !end) return { from, to: null };
   return to > from ? { from, to } : null;
 }
-export function t3(db, selected = null) {
+// T3 app-owned thread IDs can contain percent-encoded segments.
+const validT3Id = (id) => typeof id === "string" && id.length <= 512 && safe(id.replace(/%[\da-f]{2}/gi, "_"));
+const t3Provider = (key) => ({
+  claude, "claude-code": claude, claudeAgent: claude, codex, gemini, antigravity: agy, opencode: open,
+})[key] || unknown;
+
+export function t3(db, selected = null, threads = []) {
   const out = [],
     runs = new Map();
+  const family = new Map(threads.map((thread) => [thread.id, thread]));
+  const filter = family.size ? "thread_id in (select value from json_each(?))" : "(? is null or thread_id=?)";
+  const params = family.size ? [JSON.stringify([...family.keys()])] : [selected, selected];
   const projects = new Map(
     db
       .prepare(
@@ -338,45 +351,39 @@ export function t3(db, selected = null) {
       .all()
       .map((r) => [r.thread_id, file(r.workspace_root)]),
   );
-  const names = {
-    claude,
-    "claude-code": claude,
-    codex,
-    gemini,
-    antigravity: agy,
-    opencode: open,
-  };
   const parents = new Map(
     db
       .prepare(
         "select provider_thread_id,provider from orchestration_v2_projection_provider_threads",
       )
       .all()
-      .map((r) => [r.provider_thread_id, names[r.provider]]),
+      .map((r) => [r.provider_thread_id, t3Provider(r.provider)]),
   );
-  for (const r of db
-    .prepare(
-      "select provider_thread_id,run_id,thread_id,provider,status,requested_at,json_extract(payload_json,'$.startedAt') started,completed_at,json_extract(payload_json,'$.modelSelection.model') model from orchestration_v2_projection_runs where (? is null or thread_id=?) order by rowid desc limit 100",
-    )
-    .all(selected, selected)) {
-    const p = names[r.provider];
-    if (!p) continue;
+  const native = new Map();
+  const seen = new Set();
+  function addRun(r) {
+    const thread = family.get(r.thread_id);
+    const p = r.native ? thread.provider : t3Provider(r.provider);
+    const taskId = safe(r.run_id) || "t3-" + createHash("sha256").update(r.run_id || r.thread_id).digest("hex").slice(0, 24);
     const add = (t, k, x) => {
       if (x?.toolInterval?.to === null && r.status !== "running")
         x.toolInterval = null;
       out.push(
-        event(p, r.thread_id, t, k, {
+        event(p, thread ? selected : r.thread_id, t, k, {
           source: "T3",
-          agentId: safe(r.provider_thread_id) || p,
-          project: projects.get(r.thread_id),
-          taskId: safe(r.run_id),
-          model: safe(r.model),
+          agentId: thread?.id || safe(r.provider_thread_id) || p,
+          ...(thread ? { parentAgentId: thread.parentId, agentName: thread.name } : {}),
+          project: projects.get(r.thread_id) || projects.get(selected),
+          taskId,
+          model: safe(r.model) || thread?.model || null,
           start: Date.parse(r.requested_at),
           ...x,
         }),
       );
     };
-    runs.set(r.run_id, add);
+    if (r.native) native.set(r.thread_id, add);
+    else runs.set(r.run_id, add);
+    seen.add(r.thread_id);
     add(r.requested_at, "assignment", {
       interval: timing(r.started, r.completed_at, r.status),
       runStatus: safe(r.status),
@@ -391,11 +398,25 @@ export function t3(db, selected = null) {
             : "warning",
       );
   }
+  for (const r of db.prepare(
+    `select provider_thread_id,run_id,thread_id,provider,status,requested_at,json_extract(payload_json,'$.startedAt') started,
+       completed_at,json_extract(payload_json,'$.modelSelection.model') model from orchestration_v2_projection_runs
+       where ${filter} order by rowid desc limit ?`,
+  ).all(...params, family.size ? -1 : 100)) addRun(r);
+  // Provider-native children can emit turn items with no run ID or run projection.
+  for (const child of threads) {
+    if (seen.has(child.id) || child.startedAt == null) continue;
+    const started = new Date(child.startedAt).toISOString();
+    addRun({
+      native: true, thread_id: child.id, status: child.status, requested_at: started, started,
+      completed_at: child.completedAt == null ? null : new Date(child.completedAt).toISOString(),
+    });
+  }
   for (const r of db
     .prepare(
-      "select run_id,updated_at,type,status,json_extract(payload_json,'$.startedAt') started,json_extract(payload_json,'$.completedAt') finished,json_extract(payload_json,'$.input') args,json_extract(payload_json,'$.fromProviderThreadIds[0]') origin,json_extract(payload_json,'$.toolName') tool,json_extract(payload_json,'$.fileName') filename from orchestration_v2_projection_turn_items where (? is null or thread_id=?) order by rowid desc limit 600",
+      `select thread_id,run_id,updated_at,type,status,json_extract(payload_json,'$.startedAt') started,json_extract(payload_json,'$.completedAt') finished,json_extract(payload_json,'$.input') args,json_extract(payload_json,'$.fromProviderThreadIds[0]') origin,json_extract(payload_json,'$.toolName') tool,json_extract(payload_json,'$.fileName') filename from orchestration_v2_projection_turn_items where ${filter} order by rowid desc limit ?`,
     )
-    .all(selected, selected)
+    .all(...params, family.size ? 1200 : 600)
     .reverse()) {
     const k = {
       command_execution: "terminal",
@@ -408,7 +429,7 @@ export function t3(db, selected = null) {
       runtime_request: "waiting",
     }[r.type];
     if (k)
-      runs.get(r.run_id)?.(r.updated_at, r.status === "failed" ? "error" : k, {
+      (runs.get(r.run_id) || native.get(r.thread_id))?.(r.updated_at, r.status === "failed" ? "error" : k, {
         ...evidence(
           r.tool,
           r.type === "command_execution" ? { cmd: r.args } : parse(r.args),
@@ -841,14 +862,16 @@ function dispatchLog(home) {
   return dispatchCache.rows;
 }
 // Logged dispatches whose parent session is the selected one.
-export function loggedDispatches(home, entry) {
+export function loggedDispatches(home, entry, threads) {
   if (!entry?.ref) return [];
   const field = { [claude]: "claude", [codex]: codex.toLowerCase(), T3: "t3", [open]: "opencode", [gemini]: "gemini" }[entry.name];
   let n = 0;
+  const owners = new Set(threads?.map(t => t.id) || [entry.ref]);
   return dispatchLog(home)
-    .filter((d) => field && d.parents?.[field] === entry.ref)
-    .flatMap((d) =>
-      advisorEvents({
+    .filter((d) => field && owners.has(d.parents?.[field]))
+    .flatMap((d) => {
+      const owner = d.parents[field];
+      const records = advisorEvents({
         parent: entry.ref,
         n: ++n,
         role: safe(d.role),
@@ -858,8 +881,13 @@ export function loggedDispatches(home, entry) {
         start: d.start,
         end: d.end,
         outcome: d.outcome,
-      }),
-    );
+      });
+      if (!threads) return records;
+      return records.map(e => ({
+        ...e, parentAgentId: owner,
+        agentId: e.type === "delegation" ? owner : e.agentId,
+      }));
+    });
 }
 export function snapshot(home = homedir(), key = "") {
   const events = [],
@@ -899,13 +927,17 @@ export function snapshot(home = homedir(), key = "") {
               : "select id,time_updated t,title from session_v2",
           )
           .all();
+        const parents = name === "T3" ? t3Parents(db) : new Map();
+        const known = new Set(ids.filter((r) => name === "T3" ? validT3Id(r.id) : safe(r.id)).map((r) => r.id));
         for (const r of ids) {
-          if (!safe(r.id)) continue;
+          if (!known.has(r.id)) continue;
           const id = name + ":" + r.id;
+          const parent = parents.get(r.id);
           catalog.push({
             key: id,
             name,
-            ref: safe(r.id),
+            ref: r.id,
+            ...(known.has(parent) ? { parentKey: "T3:" + parent } : {}),
             provider: safe(r.provider),
             title: title(r.title),
             cwd: typeof r.cwd === "string" ? r.cwd : undefined,
@@ -913,8 +945,21 @@ export function snapshot(home = homedir(), key = "") {
           });
         }
         if (name === "T3" && key === "all-t3") return t3(db, null);
-        const selected = ids.find((r) => name + ":" + r.id === key);
-        if (selected && name === "T3") found.actions = actionsFromT3(db, selected.id);
+        const selected = ids.find((r) => known.has(r.id) && name + ":" + r.id === key);
+        if (selected && name === "T3") {
+          const family = t3Family(db, selected.id, parents, { provider: t3Provider, safe, validId: validT3Id });
+          try {
+            found.t3Usage = t3TokenUsage(db, family ? family.threads.map((t) => t.id) : [selected.id]);
+          } catch {
+            delete found.t3Usage;
+          }
+          if (family) {
+            found.actions = family.actions;
+            found.threads = family.threads;
+            return t3(db, selected.id, family.threads);
+          }
+          found.actions = actionsFromT3(db, selected.id);
+        }
         return selected ? fn(db, selected.id) : [];
       } finally {
         db.close();
@@ -922,7 +967,7 @@ export function snapshot(home = homedir(), key = "") {
     });
   const entry = catalog.find((c) => c.key === key);
   try {
-    const logged = loggedDispatches(home, entry);
+    const logged = loggedDispatches(home, entry, found.threads);
     if (logged.length) {
       // Prefer the structured log over command-line inference for the same session.
       for (let i = events.length - 1; i >= 0; i--)
@@ -944,6 +989,7 @@ export function snapshot(home = homedir(), key = "") {
         ),
       ];
       details = {
+        ...(found.threads ? { threads: found.threads } : {}),
         ...(notes || { decisions: [], plans: [], checklist: null }),
         folders: planFolders(notes, { cwd: entry.cwd, title: entry.title, tickets }),
       };
@@ -951,10 +997,24 @@ export function snapshot(home = homedir(), key = "") {
         const host = entry.name === "T3"
           ? (/claude/i.test(entry.provider || "") ? claude : /codex/i.test(entry.provider || "") ? codex : /antigravity|gemini/i.test(entry.provider || "") ? agy : entry.provider || "T3")
           : entry.name;
-        const model = events.find((e) => e.model && !e.payload?.tool?.startsWith?.("advisor"))?.model || null;
-        details.workflow = buildWorkflow([...(found.actions || []), ...advisorActions(events)], { coordinator: host, model });
+        const model = events.find((e) => e.model && (!found.threads || e.agentId === entry.ref) && !e.payload?.tool?.startsWith?.("advisor"))?.model || null;
+        const transfers = events.filter((e) => e.type === "handoff").map((e) => ({
+          t: e.timestamp, owner: e.agentId, handoff: { from: e.from, to: e.provider }, ok: null,
+        }));
+        details.workflow = buildWorkflow([...(found.actions || []), ...advisorActions(events), ...transfers], { coordinator: host, model, threads: found.threads });
       } catch {
         warnings.push("workflow unavailable");
+      }
+      try {
+        // Token usage: T3 records it per turn; Claude Code and Codex logs record it per message.
+        const usage = found.t3Usage
+          ? t3SessionUsage(found.t3Usage, found.threads || [], home)
+          : entry.name === claude || entry.name === codex
+            ? logSessionUsage(entry.key, home)
+            : null;
+        if (usage) details.usage = usage;
+      } catch {
+        warnings.push("token usage unavailable");
       }
       delete details.cwd;
     } catch {
@@ -962,5 +1022,5 @@ export function snapshot(home = homedir(), key = "") {
     }
   events.sort((a, b) => b.timestamp - a.timestamp);
   catalog.sort((a, b) => b.t - a.t);
-  return { catalog, key, events: events.slice(0, 1200), warnings, details };
+  return { catalog, key, events: sessionWindow(events, found.threads), warnings, details };
 }

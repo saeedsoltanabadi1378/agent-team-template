@@ -1,10 +1,11 @@
 ﻿import { createServer } from "node:http";
 import { build } from "esbuild";
 import { snapshot, providers } from "./sources.mjs";
-import { team } from "./team.mjs";
+import { team, saveModels, resetModels } from "./team.mjs";
 import { attention } from "./attention.mjs";
 import { ticketList, ticket } from "./tickets.mjs";
 import { skills, skillText } from "./skills.mjs";
+import { insights } from "./insights-data.mjs";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 process.chdir(fileURLToPath(new URL(".", import.meta.url)));
@@ -37,22 +38,77 @@ function update() {
   }
 }
 setInterval(update, 2000);
+function readJsonBody(req, limit = 65536) {
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    const chunks = [];
+    req.on("data", (chunk) => {
+      size += chunk.length;
+      if (size > limit) {
+        reject(new Error("Request body too large"));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on("end", () => {
+      try {
+        resolve(JSON.parse(Buffer.concat(chunks).toString("utf8")));
+      } catch {
+        reject(new Error("Invalid JSON body"));
+      }
+    });
+    req.on("error", () => reject(new Error("Could not read request body")));
+  });
+}
+
 createServer((req, res) => {
   res.setHeader("Cache-Control", "no-store");
   res.setHeader(
     "Content-Security-Policy",
     "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
   );
+  const path = req.url.split("?")[0];
+  const isModelWrite =
+    path === "/team/models" && (req.method === "PUT" || req.method === "DELETE");
   if (
-    req.method !== "GET" ||
+    (!isModelWrite && req.method !== "GET") ||
     req.headers.host !== host ||
     (req.headers.origin && req.headers.origin !== "http://" + host) ||
-    req.headers["sec-fetch-site"] === "cross-site"
+    req.headers["sec-fetch-site"] === "cross-site" ||
+    (isModelWrite &&
+      req.headers.origin !== "http://" + host &&
+      req.headers["sec-fetch-site"] !== "same-origin")
   ) {
     res.writeHead(403);
     return res.end();
   }
-  if (req.url.split("?")[0] === "/events") {
+  if (isModelWrite) {
+    res.setHeader("Content-Type", "application/json; charset=utf-8");
+    if (req.method === "DELETE") {
+      try {
+        return res.end(JSON.stringify(resetModels()));
+      } catch (e) {
+        res.writeHead(500);
+        return res.end(JSON.stringify({ error: e?.message || "Could not reset models config" }));
+      }
+    }
+    return readJsonBody(req).then(
+      (payload) => {
+        try {
+          res.end(JSON.stringify(saveModels(payload)));
+        } catch (e) {
+          res.writeHead(400);
+          res.end(JSON.stringify({ error: e?.message || "Invalid models config" }));
+        }
+      },
+      (e) => {
+        res.writeHead(400);
+        res.end(JSON.stringify({ error: e?.message || "Invalid request" }));
+      },
+    );
+  }
+  if (path === "/events") {
     res.key = new URLSearchParams(req.url.split("?")[1]).get("session") || "";
     res.writeHead(200, { "Content-Type": "text/event-stream" });
     clients.add(res);
@@ -60,7 +116,6 @@ createServer((req, res) => {
     update();
     return;
   }
-  const path = req.url.split("?")[0];
   if (path === "/tickets" || path === "/ticket") {
     let body;
     try {
@@ -97,6 +152,16 @@ createServer((req, res) => {
       body = JSON.stringify(attention());
     } catch {
       body = JSON.stringify({ items: [], warnings: ["attention check failed"], checked: Date.now() });
+    }
+    res.setHeader("Content-Type", "application/json; charset=utf-8");
+    return res.end(body);
+  }
+  if (req.url === "/insights") {
+    let body;
+    try {
+      body = JSON.stringify(insights());
+    } catch {
+      body = JSON.stringify({ error: "insights unavailable" });
     }
     res.setHeader("Content-Type", "application/json; charset=utf-8");
     return res.end(body);

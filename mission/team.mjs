@@ -2,13 +2,14 @@
 // (from the metadata-only dispatch log) and the effective routing (asked from
 // advisor.py itself so the dashboard never keeps its own copy of the chains).
 import fs from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { homedir } from "node:os";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 const OUTCOMES = new Set(["success", "quota", "auth", "error"]);
 const PROVIDERS = new Set(["antigravity", "claude", "codex", "opencode", "anthropic-api"]);
+const SUBSCRIPTION_PROVIDERS = new Set(["antigravity", "claude", "codex"]);
 const word = (x, max = 80) =>
   typeof x === "string" && /^[\w./:@+-]{1,200}$/.test(x) ? x.slice(0, max) : null;
 const parse = (line) => {
@@ -77,6 +78,76 @@ export function advisorPath(home = homedir()) {
   return fileURLToPath(new URL("../skills/team/scripts/advisor.py", import.meta.url));
 }
 
+export function modelsPath(home = homedir()) {
+  const explicit = (process.env.TEAM_MODELS_FILE || "").trim();
+  return explicit ? explicit.replace(/^~(?=$|[\\/])/, home) : join(home, ".config/agent-team/models.json");
+}
+
+function cleanModel(value, label) {
+  if (value === null || value === undefined || value === "") return null;
+  if (typeof value !== "string") throw new Error(`${label} must be a string or empty`);
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  if (!/^[\w./:@+-]{1,200}$/.test(trimmed)) {
+    throw new Error(`${label} contains invalid characters`);
+  }
+  return trimmed;
+}
+
+export function validateModelsConfig(payload) {
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+    throw new Error("Expected a JSON object");
+  }
+  const out = {
+    codex_model: cleanModel(payload.codex_model, "codex_model"),
+    opencode_model: cleanModel(payload.opencode_model, "opencode_model"),
+    roles: {},
+  };
+  if (payload.roles !== undefined) {
+    if (!payload.roles || typeof payload.roles !== "object" || Array.isArray(payload.roles)) {
+      throw new Error("roles must be an object");
+    }
+    for (const [role, chain] of Object.entries(payload.roles)) {
+      if (!/^[a-z0-9][a-z0-9_-]{0,40}$/.test(role)) {
+        throw new Error(`Invalid role name: ${role}`);
+      }
+      if (!Array.isArray(chain) || chain.length === 0 || chain.length > 12) {
+        throw new Error(`Role "${role}" must have between 1 and 12 fallback entries`);
+      }
+      out.roles[role] = chain.map((entry, idx) => {
+        if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+          throw new Error(`Role "${role}" step ${idx + 1} must be an object`);
+        }
+        const provider = typeof entry.provider === "string" ? entry.provider.trim().toLowerCase() : "";
+        if (!SUBSCRIPTION_PROVIDERS.has(provider)) {
+          throw new Error(`Role "${role}" step ${idx + 1} has unsupported provider "${provider}"`);
+        }
+        const model = cleanModel(entry.model, `Role "${role}" step ${idx + 1} model`);
+        return { provider, model };
+      });
+    }
+  }
+  return out;
+}
+
+export function saveModels(payload, home = homedir(), run = spawnSync) {
+  const config = validateModelsConfig(payload);
+  const target = modelsPath(home);
+  fs.mkdirSync(dirname(target), { recursive: true });
+  const tmp = `${target}.${process.pid}.${Date.now()}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(config, null, 2) + "\n", "utf8");
+  fs.renameSync(tmp, target);
+  routeCache = { key: "", at: 0, value: null };
+  return { ok: true, models_file: target.replace(home, "~"), routing: routing(home, run) };
+}
+
+export function resetModels(home = homedir(), run = spawnSync) {
+  const target = modelsPath(home);
+  if (fs.existsSync(target)) fs.rmSync(target, { force: true });
+  routeCache = { key: "", at: 0, value: null };
+  return { ok: true, models_file: null, routing: routing(home, run) };
+}
+
 const mtime = (p) => {
   try {
     return fs.statSync(p).mtimeMs;
@@ -87,7 +158,7 @@ const mtime = (p) => {
 let routeCache = { key: "", at: 0, value: null };
 export function routing(home = homedir(), run = spawnSync) {
   const advisor = advisorPath(home);
-  const models = process.env.TEAM_MODELS_FILE || join(home, ".config/agent-team/models.json");
+  const models = modelsPath(home);
   const codexCfg = join(process.env.CODEX_HOME || join(home, ".codex"), "config.toml");
   const key = [advisor, mtime(advisor), models, mtime(models), mtime(codexCfg)].join("|");
   // Re-ask when a file changes, and at most once a minute otherwise (env changes).
@@ -118,6 +189,7 @@ export function routing(home = homedir(), run = spawnSync) {
         : `advisor.py --routing-json failed (exit ${r.status}); update the template and re-run install.py`,
     };
   }
+  value.models_target = models.replace(home, "~");
   value.advisor = advisor.replace(home, "~");
   routeCache = { key, at: Date.now(), value };
   return value;

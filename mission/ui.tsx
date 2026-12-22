@@ -5,6 +5,8 @@ import { TeamPanel } from "./team";
 import { useAttention, AttentionBell, AttentionBanner, SessionAttention } from "./attention";
 import { TicketList, TicketView, TicketChips, keysIn } from "./tickets";
 import { WorkflowPanel } from "./workflow";
+import { SessionInsights, TeamInsights } from "./insights";
+import { groupSessions } from "./session-group.mjs";
 import { useSkills, SkillList, SkillsOverview, SkillView, SKILL_FILTERS } from "./skills";
 import React, { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
@@ -34,6 +36,8 @@ import {
   ListTree,
   Inbox,
   Sparkles,
+  ChevronRight,
+  Lightbulb,
 } from "lucide-react";
 const colors = ["#ffa071", "#61ebbc", "#83b4ff", "#cb9aff", "#ffd374", "#9aa3ad"];
 const clock = (t) => new Date(t).toLocaleTimeString("en-GB");
@@ -117,7 +121,7 @@ function Feed({ rows, pick }) {
           <time title={new Date(e.timestamp).toLocaleString()}>
             {clock(e.timestamp)}
           </time>
-          <b style={{ color: e.color }}>{e.provider}</b>
+          <b style={{ color: e.color }} title={e.provider}>{e.agentName || e.provider}</b>
           <span>
             {label(e)}{" "}
             {e.skill && (
@@ -206,6 +210,7 @@ const SessionList = React.memo(function SessionList({
               {ticket && !title.startsWith(ticket) && <code className="chip">{ticket}</code>}
               <small>
                 {[c.name, c.provider].filter(Boolean).join(" / ")}
+                {c.members?.length ? " · With subagents" : ""}
                 {aliases[c.key] && c.title ? " · " + c.title : ""}
               </small>
               <time dateTime={Number.isFinite(c.t) ? new Date(c.t).toISOString() : undefined} title={new Date(c.t).toLocaleString()}>
@@ -223,9 +228,38 @@ const SessionList = React.memo(function SessionList({
     </div>
   );
 });
+function SessionTeam({ threads, agents, pick }) {
+  const children = threads.filter(t => t.depth > 0);
+  if (!children.length) return null;
+  const dispatches = children.reduce((n, t) => n + t.attempts, 0);
+  return (
+    <section className="card session-team" aria-label="Session subagents">
+      <h2 className="card-title"><Users size={16}/> Subagents <small>{children.length}</small>
+        <span>{dispatches} {dispatches === 1 ? "dispatch" : "dispatches"}</span>
+      </h2>
+      <div className="team-members">
+        {children.map(t => {
+          const agent = agents.find(a => a.e.agentId === t.id);
+          const parent = t.depth > 1 && threads.find(p => p.id === t.parentId);
+          const status = t.status || "unknown";
+          return (
+            <button key={t.id} disabled={!agent} onClick={() => pick(agent.id)} title={t.name + " · " + (t.model || t.provider)}>
+              <span className="member-name"><Bot size={15} />{t.name}</span>
+              <span className={"member-state " + status}>{status}</span>
+              <small>{[t.provider, t.model, parent && "via " + parent.name].filter(Boolean).join(" · ")}</small>
+              <small>{t.attempts} {t.attempts === 1 ? "dispatch" : "dispatches"} <ChevronRight /></small>
+            </button>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
+
 function RunHistory({ total, rows, lane, pick, limit = 0, more }) {
   if (!total.length) return null;
-  const shown = limit ? total.slice(0, limit) : total;
+  const ordered = total.slice().sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+  const shown = limit ? ordered.slice(0, limit) : ordered;
   return (
     <section className="card">
       <h2 className="card-title">
@@ -238,7 +272,7 @@ function RunHistory({ total, rows, lane, pick, limit = 0, more }) {
       </h2>
       {!limit && (
         <div className="sequence" aria-label="Runs from oldest to newest">
-          {total
+          {ordered
             .slice()
             .reverse()
             .map((e) => (
@@ -252,17 +286,71 @@ function RunHistory({ total, rows, lane, pick, limit = 0, more }) {
             ))}
         </div>
       )}
-      <div className="runs">
+      <div className="runs-head" aria-hidden="true">
+        <span />
+        <span>Updated</span>
+        <span>Provider</span>
+        <span>Model</span>
+        <span>Skills</span>
+        <span>Last action</span>
+        <span />
+      </div>
+      <div className={"runs" + (limit ? " runs-compact" : "")}>
         {shown.map((e) => {
           const run = rows.filter((r) => r.taskId === e.taskId && lane(r) === lane(e));
           const skills = [...new Set(run.filter((r) => r.skill).map((r) => r.skill))];
+          const runState =
+            e.type === "error" || run.some((r) => r.type === "error")
+              ? "failed"
+              : e.type === "warning"
+                ? "waiting"
+                : e.type === "completion"
+                  ? "done"
+                  : ["working", "thinking", "communicating"].includes(e.status)
+                    ? "running"
+                    : "idle";
+          const runStateLabel =
+            runState === "failed"
+              ? "Error"
+              : runState === "waiting"
+                ? "Warning"
+                : runState === "done"
+                  ? "Completed"
+                  : runState === "running"
+                    ? "Running"
+                    : "Idle";
+          const visibleSkills = skills.slice(0, 2);
+          const extraSkills = skills.length - visibleSkills.length;
+          const timeTitle =
+            "Last activity: " +
+            new Date(e.timestamp).toLocaleString() +
+            (e.start && e.start !== e.timestamp ? "\nStarted: " + new Date(e.start).toLocaleString() : "");
           return (
             <button key={lane(e) + e.taskId} onClick={() => pick({ ...e, runOnly: true })}>
-              <time title={new Date(e.start || e.timestamp).toLocaleString()}>{ago(e.start || e.timestamp)}</time>
-              <b style={{ color: e.color }}>{e.provider}</b>
-              <span>{e.model || <i className="muted">model not reported</i>}</span>
-              <span>{skills.join(", ") || <i className="muted">—</i>}</span>
-              <small>{action(e)}</small>
+              <i className={"dot " + runState} aria-label={runStateLabel} title={runStateLabel} />
+              <time title={timeTitle}>{ago(e.timestamp)}</time>
+              <b style={{ color: e.color }} title={e.agentName || e.provider}>{e.agentName || e.provider}</b>
+              <span className="run-model" title={e.model || ""}>
+                {e.model || <i className="muted">Unreported</i>}
+              </span>
+              <span className="run-skills" title={skills.join(", ")}>
+                {visibleSkills.length ? (
+                  <>
+                    {visibleSkills.map((sk) => (
+                      <code key={sk} className="skill-chip">
+                        {sk}
+                      </code>
+                    ))}
+                    {extraSkills > 0 && <code className="skill-chip more">+{extraSkills}</code>}
+                  </>
+                ) : (
+                  <i className="muted">—</i>
+                )}
+              </span>
+              <small className="run-action" title={action(e)}>
+                {action(e)}
+              </small>
+              <ChevronRight size={14} className="run-chev" aria-hidden="true" />
             </button>
           );
         })}
@@ -274,6 +362,7 @@ const TABS = [
   ["overview", "Overview", LayoutDashboard],
   ["plan", "Plan & decisions", FileText],
   ["agents", "Agents", Bot],
+  ["insights", "Insights", Lightbulb],
   ["activity", "Activity", Activity],
 ];
 function App() {
@@ -303,6 +392,15 @@ function App() {
     const s = new EventSource("/events?session=" + encodeURIComponent(key));
     s.onmessage = (e) => {
       const next = JSON.parse(e.data);
+      const { sessions, roots } = groupSessions(next.catalog);
+      next.catalog = sessions;
+      if (roots.has(key)) {
+        const parent = roots.get(key);
+        history.replaceState(null, "", "#" + parent);
+        choose(parent);
+        pick("");
+        return;
+      }
       if (!key && next.catalog.length) {
         const initial =
           next.catalog.find((c) => c.name === "T3") || next.catalog[0];
@@ -332,10 +430,13 @@ function App() {
   const [copied, setCopied] = useState(false);
   const att = useAttention(sim);
   const searchBox = React.useRef(null);
+  const [focus, setFocus] = useState<{ id: string; n: number } | null>(null);
   const view =
     key === "advisors"
       ? "advisors"
-      : key === "tickets" || key.startsWith("ticket:")
+      : key === "insights"
+        ? "insights"
+        : key === "tickets" || key.startsWith("ticket:")
         ? "tickets"
         : key === "skills" || key.startsWith("skill:")
           ? "skills"
@@ -379,6 +480,7 @@ function App() {
             c.provider,
             c.title,
             aliases[c.key],
+            ...(c.members || []).flatMap(m => [m.key, m.title, aliases[m.key]]),
             new Date(c.t).toLocaleString(),
           ]
             .join(" ")
@@ -397,7 +499,9 @@ function App() {
   const skillId = key.startsWith("skill:") ? key.slice(6) : null;
   const openSkill = (id) => openSession(id ? "skill:" + id : "skills");
   const skill = skillId && skillData?.skills ? skillData.skills.find((s) => s.id === skillId) : null;
-  const lane = (e) => e.provider + ":" + (e.agentId || e.sessionId);
+  const threads = !sim && data.key === key ? data.details?.threads || [] : [];
+  const members = new Map(threads.map(t => [t.id, t]));
+  const lane = (e) => e.laneId || e.provider + ":" + (e.agentId || e.sessionId);
   const names = sim
     ? data.providers.filter((p) => p !== "Unrecorded provider")
     : [
@@ -409,13 +513,15 @@ function App() {
     sim ? demo(names, now) : data.key === key ? data.events : []
   ).map((e) => ({
     ...e,
+    laneId: members.has(e.agentId) ? e.agentId : undefined,
+    agentName: members.get(e.agentId)?.depth ? members.get(e.agentId).name : e.agentName,
     color: colors[data.providers.indexOf(e.provider)],
   }));
   const agents = [...new Set(rows.map(lane))].sort().map((id) => {
     const history = rows.filter((e) => lane(e) === id),
       e = history.find((r) => r.type !== "usage") || history[0],
-      name = e.provider,
-      i = data.providers.indexOf(name),
+      name = e.agentName || e.provider,
+      i = data.providers.indexOf(e.provider),
       session = history.filter((r) => r.sessionId === e.sessionId);
     const state = !e
       ? "unavailable"
@@ -459,7 +565,7 @@ function App() {
     latest = rows[0],
     active = agents.filter((x) => x.active).length;
   const usage = agents
-    .find((x) => x.name === latest?.provider)
+    .find((x) => latest && x.id === lane(latest))
     ?.history.find((e) => e.tokens != null && e.project === latest.project);
   const tasks = new Map();
   for (const r of rows)
@@ -467,14 +573,15 @@ function App() {
       tasks.set(r.sessionId + r.taskId, r);
   const total = [...tasks.values()],
     done = total.filter((r) => r.type === "completion").length;
+  const memberLabel = (id) => members.get(id)?.name || id;
   const links = [
     ...new Set(
       rows.flatMap((e) => [
-        ...(e.parentAgentId
-          ? [e.parentAgentId + " → " + e.agentId + " · child session"]
+        ...(e.parentAgentId && e.parentAgentId !== e.agentId
+          ? [memberLabel(e.parentAgentId) + " → " + memberLabel(e.agentId) + " · subagent"]
           : []),
         ...(e.recipient
-          ? [e.agentId + " → " + e.recipient + " · message"]
+          ? [memberLabel(e.agentId) + " → " + memberLabel(e.recipient) + " · message"]
           : []),
         ...(e.dependencies || []).map(
           (d) => d + " → " + e.taskId + " · prerequisite",
@@ -482,59 +589,84 @@ function App() {
       ]),
     ),
   ];
-  const edges = rows.filter(
-    (e) => e.from && agents.filter((a) => a.name === e.from).length === 1,
-  );
+  const seenEdges = new Set();
+  const edges = rows.flatMap(e => {
+    const parent = e.parentAgentId && agents.find(a => a.id === e.parentAgentId);
+    const from = parent || (e.from && agents.filter(a => a.name === e.from).length === 1 && agents.find(a => a.name === e.from));
+    if (!from || from.id === lane(e)) return [];
+    const edge = JSON.stringify([from.id, lane(e)]);
+    if (seenEdges.has(edge)) return [];
+    seenEdges.add(edge);
+    return [{ ...e, from: from.name, fromId: from.id }];
+  });
   const point = (i) => [
     50 + 37 * Math.sin((i * 2 * Math.PI) / agents.length),
     50 - 37 * Math.cos((i * 2 * Math.PI) / agents.length),
   ];
+  const errorCount = rows.filter((e) => e.type === "error").length;
+  const warningCount =
+    data.warnings.length + rows.filter((e) => e.type === "warning").length;
+  const pendingCount = total.filter(
+    (x) => !["completion", "error", "warning"].includes(x.type),
+  ).length;
   const metrics = [
-    [
-      Users,
-      "Agents",
-      agents.length,
-      active +
+    {
+      Icon: Users,
+      name: "Agents",
+      value: agents.length,
+      note:
+        active +
         " active · " +
         agents.filter((x) => x.state === "idle").length +
         " idle",
-    ],
-    [
-      CheckCheck,
-      "Tasks",
-      done + " / " + tasks.size,
-      "Completed · " +
-        total.filter(
-          (x) => !["completion", "error", "warning"].includes(x.type),
-        ).length +
-        " pending*",
-    ],
-    [
-      Timer,
-      "Run duration",
-      latest?.start
+    },
+    {
+      Icon: CheckCheck,
+      name: "Tasks",
+      value: done + " / " + tasks.size,
+      note: pendingCount + " pending",
+      title: "Pending count is inferred from task IDs",
+      progress: tasks.size ? done / tasks.size : 0,
+    },
+    {
+      Icon: Timer,
+      name: "Run duration",
+      value: latest?.start
         ? duration(
             (["error", "completion"].includes(latest.type)
               ? latest.timestamp
               : now) - latest.start,
           )
         : "—",
-      latest?.provider || "Unavailable",
-    ],
-    [
-      Coins,
-      "Tokens",
-      usage?.tokens ?? "—",
-      usage?.cost != null ? "$" + usage.cost.toFixed(3) : "Cost unavailable",
-    ],
-    [
-      TriangleAlert,
-      "Errors",
-      rows.filter((e) => e.type === "error").length,
-      data.warnings.length +
-        rows.filter((e) => e.type === "warning").length +
-        " warnings",
-    ],
+      note: "Latest run · " + (latest?.provider || "Unavailable"),
+    },
+    {
+      Icon: Coins,
+      name: "Tokens",
+      value: usage?.tokens ?? "—",
+      note:
+        usage?.cost != null
+          ? "$" + usage.cost.toFixed(3)
+          : "Cost unavailable",
+    },
+    {
+      Icon: TriangleAlert,
+      name: "Errors",
+      value: errorCount,
+      note: warningCount + " warnings",
+      danger: errorCount > 0,
+      onClick:
+        errorCount > 0
+          ? () => {
+              select("error");
+              chooseTab("activity");
+            }
+          : undefined,
+      ariaLabel:
+        errorCount > 0
+          ? `${errorCount} error${errorCount === 1 ? "" : "s"}, view in Activity`
+          : undefined,
+    },
   ];
   const known = new Set(catalog.map((c) => c.key));
   const coordinator = (() => {
@@ -545,6 +677,7 @@ function App() {
   const goto = (v) => {
     findSession("");
     if (v === "advisors") location.hash = "advisors";
+    else if (v === "insights") location.hash = "insights";
     else if (v === "tickets") location.hash = (localStorage.getItem("mission.lastTicket") || "tickets");
     else if (v === "skills") location.hash = "skills";
     else location.hash = localStorage.getItem("mission.lastSession") || catalog[0]?.key || "";
@@ -563,7 +696,7 @@ function App() {
             ? "running"
             : "idle";
   const started = rows.length ? Math.min(...rows.map((e) => e.start || e.timestamp)) : null;
-  const shownMetrics = metrics.filter(([, , value]) => value !== "—" && value !== "" && value != null);
+  const shownMetrics = metrics.filter((m) => m.value !== "—" && m.value !== "" && m.value != null);
   const activeTab = TABS.some(([id]) => id === tab) ? tab : "overview";
   const tabKeys = (e) => {
     const i = TABS.findIndex(([id]) => id === activeTab);
@@ -586,7 +719,7 @@ function App() {
     rename(next);
   };
   const title = sim ? "Demo office" : key === "all-t3" ? "All T3 sessions" : current ? sessionName(current, aliases) : "Session";
-  const hasRail = view !== "advisors";
+  const hasRail = view !== "advisors" && view !== "insights";
   const railName = view === "tickets" ? "Tickets" : view === "skills" ? "Skills" : "Sessions";
   const officeShell = (
     <section className="card office-card">
@@ -606,7 +739,7 @@ function App() {
           <div className="map">
             <svg viewBox="0 0 100 100" preserveAspectRatio="none">
               {edges.map((e, i) => {
-                const [x, y] = point(agents.findIndex((a) => a.name === e.from)),
+                const [x, y] = point(agents.findIndex((a) => a.id === e.fromId)),
                   [u, v] = point(agents.findIndex((a) => a.id === lane(e)));
                 return (
                   <line key={i} x1={x} y1={y} x2={u} y2={v} stroke={e.color} strokeWidth=".5" className={now - e.timestamp < 10000 ? "pulse" : ""} />
@@ -626,7 +759,7 @@ function App() {
           </div>
           <p className="map-note">
             {edges.length
-              ? edges.slice(0, 6).map((e) => e.from + " → " + e.provider + " · " + e.type).join("　")
+              ? edges.slice(0, 6).map((e) => e.from + " → " + (e.agentName || e.provider) + " · " + e.type).join("　")
               : "No explicit handoffs in this window."}
             　{active} active lanes* · {done}/{tasks.size} tasks complete
           </p>
@@ -674,6 +807,7 @@ function App() {
             ["sessions", "Sessions", Terminal],
             ["tickets", "Tickets", Ticket],
             ["skills", "Skills", Sparkles],
+            ["insights", "Insights", Lightbulb],
             ["advisors", "Advisors", Users],
           ].map(([id, name, Icon]) => (
             <button key={id} aria-current={view === id ? "page" : undefined} onClick={() => goto(id)} disabled={sim && id !== "sessions"}>
@@ -771,6 +905,7 @@ function App() {
       )}
       <main id="content" tabIndex={-1} className="content">
         <AttentionBanner att={att} openSession={openSession} known={known} />
+        {view === "insights" && <TeamInsights />}
         {view === "advisors" && (
           <>
             <TeamPanel demo={false} coordinator={coordinator} defaultOpen />
@@ -805,14 +940,6 @@ function App() {
                 <h1 title={title}>{title}</h1>
                 {status && <span className={"badge " + status}>{STATE_LABEL[status]}</span>}
                 {!sim && current && <TicketChips text={aliases[key] || current.title} open={openTicket} />}
-              </div>
-              <div className="meta-row">
-                <span>
-                  <Folder size={14} /> {latest?.project || "Project not reported"}
-                </span>
-                {current && !sim && <span>{[current.name, current.provider].filter(Boolean).join(" / ")}</span>}
-                {latest?.model && <span className="mono">{latest.model}</span>}
-                {started && <span title={new Date(started).toLocaleString()}>started {ago(started, now)}</span>}
                 {!sim && current && (
                   <span className="actions">
                     <button className="ghost small" onClick={renameSession}>
@@ -827,10 +954,18 @@ function App() {
                         });
                       }}
                     >
-                      <Copy /> {copied ? "Copied" : "Copy ID"}
+                      <Copy /> <span aria-live="polite">{copied ? "Copied" : "Copy ID"}</span>
                     </button>
                   </span>
                 )}
+              </div>
+              <div className="meta-row">
+                <span>
+                  <Folder size={14} /> {latest?.project || "Project not reported"}
+                </span>
+                {current && !sim && <span>{[current.name, current.provider].filter(Boolean).join(" / ")}</span>}
+                {(threads[0]?.model || latest?.model) && <span className="mono">{threads[0]?.model || latest.model}</span>}
+                {started && <span title={new Date(started).toLocaleString()}>started {ago(started, now)}</span>}
               </div>
             </div>
             {!sim && data.warnings.map((w) => <p className="notice" key={w}>{w}</p>)}
@@ -843,17 +978,44 @@ function App() {
               </div>
             ) : (
               <>
-                <dl className="stats">
-                  {shownMetrics.map(([Icon, name, value, note]) => (
-                    <div key={name}>
-                      <dt>
-                        <Icon size={14} /> {name}
-                      </dt>
-                      <dd>{value}</dd>
-                      <small>{note}</small>
-                    </div>
-                  ))}
-                </dl>
+                <div className="stat-bar" role="region" aria-label="Session summary">
+                  {shownMetrics.map(({ Icon, name, value, note, title: noteTitle, progress, danger, onClick, ariaLabel }) => {
+                    const inner = (
+                      <>
+                        <div className="stat-top">
+                          <span className="stat-label">
+                            <Icon size={14} /> {name}
+                          </span>
+                          <small title={noteTitle}>{note}</small>
+                        </div>
+                        <div className="stat-val">
+                          <b>{value}</b>
+                          {progress !== undefined && (
+                            <span className="stat-progress" aria-hidden="true">
+                              <i style={{ width: Math.round(Math.max(0, Math.min(1, progress)) * 100) + "%" }} />
+                            </span>
+                          )}
+                          {onClick && <ChevronRight size={14} className="stat-chev" aria-hidden="true" />}
+                        </div>
+                      </>
+                    );
+                    return onClick ? (
+                      <button
+                        key={name}
+                        type="button"
+                        className={"stat-cell interactive" + (danger ? " danger" : "")}
+                        onClick={onClick}
+                        aria-label={ariaLabel}
+                      >
+                        {inner}
+                      </button>
+                    ) : (
+                      <div key={name} className={"stat-cell" + (danger ? " danger" : "")}>
+                        {inner}
+                      </div>
+                    );
+                  })}
+                </div>
                 <div className="tabbar" role="tablist" aria-label="Session sections" onKeyDown={tabKeys}>
                   {TABS.map(([id, name, Icon]) => (
                     <button
@@ -866,6 +1028,10 @@ function App() {
                       onClick={() => chooseTab(id)}
                     >
                       <Icon /> {name}
+                      {id === "agents" && agents.length > 0 && <small className="tab-count">{agents.length}</small>}
+                      {id === "activity" && errorCount > 0 && (
+                        <i className="tab-dot" aria-label={`${errorCount} errors`} title={`${errorCount} errors`} />
+                      )}
                     </button>
                   ))}
                 </div>
@@ -873,7 +1039,8 @@ function App() {
                   {activeTab === "overview" && (
                     <>
                       {!sim && <SessionAttention att={att} session={key} known={known} />}
-                      <WorkflowPanel key={"wf-" + key} workflow={data.key === key ? data.details?.workflow || null : null} demo={sim} />
+                      <SessionTeam threads={threads} agents={agents} pick={pick} />
+                      <WorkflowPanel key={"wf-" + key} workflow={data.key === key ? data.details?.workflow || null : null} demo={sim} focus={focus} />
                       <RunHistory total={total} rows={rows} lane={lane} pick={pick} limit={5} more={() => chooseTab("agents")} />
                       {(sim || !data.details?.workflow) && !total.length && (
                         <p className="empty-line">
@@ -882,11 +1049,24 @@ function App() {
                       )}
                     </>
                   )}
+                  {activeTab === "insights" && (
+                    <SessionInsights
+                      key={"ins-" + (sim ? "demo" : key)}
+                      workflow={data.key === key ? data.details?.workflow || null : null}
+                      usage={data.key === key ? data.details?.usage || null : null}
+                      demo={sim}
+                      inspect={(id) => {
+                        setFocus({ id, n: Date.now() });
+                        chooseTab("overview");
+                      }}
+                    />
+                  )}
                   {activeTab === "plan" && (
                     <PlanPanel key={"plan-" + (sim ? "demo" : key)} details={data.key === key ? data.details || null : null} demo={sim} />
                   )}
                   {activeTab === "agents" && (
                     <>
+                      <SessionTeam threads={threads} agents={agents} pick={pick} />
                       {officeShell}
                       <Parallel key={sim ? "demo" : key} rows={rows} now={now} pick={pick} all={!sim && key === "all-t3"} aliases={aliases} demo={sim} />
                       <RunHistory total={total} rows={rows} lane={lane} pick={pick} />
@@ -920,7 +1100,7 @@ function App() {
                           (e) =>
                             (!who || who === e.provider) &&
                             (!kind || kind === e.type) &&
-                            (label(e) + e.provider + e.sessionId + e.model + e.skill).toLowerCase().includes(q.toLowerCase()),
+                            (label(e) + e.provider + e.sessionId + e.model + e.skill + (e.agentName || "")).toLowerCase().includes(q.toLowerCase()),
                         )}
                       />
                     </section>
@@ -946,7 +1126,8 @@ function App() {
             </button>
             <h2 style={{ color: a.color }}>{a.name}</h2>
             {Object.entries({
-              Status: a.e?.runStatus || a.state,
+              Status: a.e?.runStatus || members.get(a.e.agentId)?.status || a.state,
+              Provider: a.e.provider,
               Started: a.e?.interval?.from
                 ? new Date(a.e.interval.from).toLocaleString()
                 : undefined,
@@ -981,7 +1162,7 @@ function App() {
                 .length,
               Files: [
                 ...new Set(
-                  a.session.map((r) => r.payload.file).filter(Boolean),
+                  a.session.map((r) => r.payload?.file).filter(Boolean),
                 ),
               ].join(", "),
             }).map(([k, v]) => (
@@ -989,7 +1170,7 @@ function App() {
                 {k}　{v || v === 0 ? v : "Unavailable"}
               </p>
             ))}
-            <h3>{chosen?.runOnly ? "Run history" : "Session history"}</h3>
+            <h3>{chosen?.runOnly ? "Run history" : members.get(a.e.agentId)?.depth ? "Subagent history" : "Session history"}</h3>
             <small>
               Message bodies and command arguments withheld for privacy.
             </small>
