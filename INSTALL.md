@@ -174,6 +174,7 @@ Each **role** that `advisor.py` accepts maps to one skill. The skill's `SKILL.md
 | `research` | `team-scout` | Trace code, dependencies and unknowns |
 | `architecture` | `team-architect` | Boundaries, contracts, rollout risk (Deep mode) |
 | `design` | `team-designer` | UI/UX spec or critique. Frontend work only |
+| `db-administrator` | `team-db-administrator` | Database advice only. Assign execution to a native DBA worker. |
 | `backend` | `team-backend-developer` | Backend patch and test draft |
 | `frontend` | `team-frontend-developer` | Frontend patch and test draft |
 | `implement` | `team-developer` | Shared or full-stack draft |
@@ -209,7 +210,7 @@ A project can ship its own stricter versions of the skills without touching this
 2. Add `acme-team/scripts/advisor.py`: a thin wrapper that loads `~/.agents/skills/team/scripts/advisor.py` and calls its `main()` with:
    - `default_skills_dir`: the project's `.agents/skills` folder
    - `default_skill_prefix`: `"acme-"`
-   - `allowed_roles`: for example `("qa", "research", "backend", "review", "architecture")` for a backend-only project
+   - `allowed_roles`: for example `("qa", "research", "backend", "db-administrator", "review", "architecture")` for a backend-only project
    - `skill_map`: role → skill-name suffix
    - `ticket_pattern`: the project's ticket key format, for example `r"ACME-[0-9]+|UNTICKETED"`
 
@@ -228,7 +229,7 @@ Each role has an ordered **chain** of subscription providers. The first provider
 |---|---|
 | `qa` | Antigravity `gemini-4-hydrogen-low` → Claude `sonnet` → Codex |
 | `research` | Antigravity `gemini-4-carbon-medium` → Claude `sonnet` → Codex |
-| `implement`, `backend` | Antigravity `gemini-4-neon-medium` → Claude `sonnet` → Codex |
+| `implement`, `backend`, `db-administrator` | Antigravity `gemini-4-neon-medium` → Claude `sonnet` → Codex |
 | `frontend`, `design` | Claude `sonnet` → Antigravity `gemini-4-neon-medium` → Codex |
 | `review` | Claude `sonnet` → Antigravity `claude-opus-5-5-medium` → Codex |
 | `architecture` | Antigravity `claude-opus-5-5-high` → Claude `opus` → Codex |

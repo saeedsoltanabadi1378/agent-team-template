@@ -19,6 +19,7 @@ const ROLE_STAGE = {
   architecture: "architecture",
   design: "design",
   implement: "implement",
+  "db-administrator": "implement",
   backend: "implement",
   frontend: "implement",
   qa: "qa",

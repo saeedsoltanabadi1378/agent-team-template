@@ -190,6 +190,28 @@ class AdvisorRoutingTests(unittest.TestCase):
         self.assertEqual(c3, [("claude", "sonnet")])
         self.assertEqual(c4, [("opencode", self.adv.NVIDIA_DEFAULT_MODEL)])
 
+    def test_cli_writes_one_unicode_reply_to_legacy_windows_pipe(self):
+        from unittest.mock import patch
+
+        reply = "Bid \u2192 \u0639\u0631\u0628\u064a \U0001f600"
+        for role, provider in (("implement", "antigravity"), ("qa", "opencode")):
+            with self.subTest(role=role), io.TextIOWrapper(io.BytesIO(), encoding="cp1252") as out:
+                with patch("sys.stdin", io.StringIO("brief")), contextlib.redirect_stdout(out), \
+                        contextlib.redirect_stderr(io.StringIO()), \
+                        patch.object(self.adv, "consult", return_value=(0, reply, "")) as consult:
+                    rc = self.adv.main([role, "--coordinator", "claude", "--provider", provider])
+                self.assertEqual(rc, 0)
+                consult.assert_called_once()
+                out.flush()
+                self.assertEqual(out.buffer.getvalue().decode("utf-8").splitlines(), [reply])
+
+    def test_database_advisor_is_draft_only_and_uses_standard_routing(self):
+        rc, calls, prompts, _ = self._run_case("db-administrator", "codex", small=True)
+        self.assertEqual(rc, 0)
+        self.assertEqual(calls, [("antigravity", "gemini-4-neon-medium")])
+        self.assertIn("# Team DB Administrator", prompts[0])
+        self.assertIn("No tools, files or actions", prompts[0])
+
     def test_backend_and_frontend_roles_routing_and_prompts(self):
         _, c_be_ag, p_be_ag, _ = self._run_case("backend", "antigravity", small=False)
         _, c_be_cl, _, _ = self._run_case("backend", "claude", small=False)

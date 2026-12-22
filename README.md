@@ -13,7 +13,7 @@ python3 install.py          # Windows: python install.py
 python3 install.py --doctor # verify links, rules, CLIs, and optional key status
 ```
 
-`install.py` wires a single canonical copy of all 12 skills into:
+`install.py` wires a single canonical copy of all 13 skills into:
 - `~/.agents/skills/` (shared root)
 - `~/.codex/skills/` (directory junctions on Windows, symlinks on macOS/Linux)
 - `~/.claude/skills/` (junctions/symlinks; also watched by OpenCode)
@@ -51,17 +51,18 @@ Any of the four hosts can coordinate; `auto` routing always skips the coordinato
 | Light | `frontend --small` | OpenCode (`nvidia/nemotron-3-ultra-550b-a55b`) -> Claude -> Antigravity -> Codex | Opt-in small frontend draft |
 | Standard | `research` | Antigravity -> Claude -> Codex | Subscriptions only |
 | Standard | `implement` | Antigravity -> Claude -> Codex | Shared/full-stack draft; subscriptions only |
+| Standard | `db-administrator` | Antigravity (`gemini-4-neon-medium`) -> Claude (`sonnet`) -> Codex | Sanitized database advice only |
 | Standard | `backend` | Antigravity (`gemini-4-neon-medium`) -> Claude (`sonnet`) -> Codex | Backend draft; subscriptions only |
 | Standard | `frontend` | Claude (`sonnet`) -> Antigravity (`gemini-4-neon-medium`) -> Codex | Frontend draft; subscriptions only |
 | UI / FE | `design` | Claude (`sonnet`) -> Antigravity (`gemini-4-neon-medium`) -> Codex | Frontend/UI tasks only; skipped on backend-only work |
 | Heavy | `review` | Claude (`sonnet`) -> Antigravity (`claude-opus-5-5-medium`) -> Codex | Subscriptions only |
 | Deep | `architecture` | Antigravity (`claude-opus-5-5-high`) -> Claude (`opus`) -> Codex | Subscriptions only |
 
-### Included skills (12)
+### Included skills (13)
 
 - `team` — coordinator rules + `scripts/advisor.py` + `scripts/paid.py`
 - `team-planner` — local plans under `.agents/plans/<KEY>/` + `scripts/plan.py`
-- `team-scout`, `team-architect`, `team-designer`, `team-backend-developer`, `team-frontend-developer`, `team-developer`, `team-qa`, `team-reviewer`, `team-verifier`
+- `team-scout`, `team-architect`, `team-designer`, `team-db-administrator`, `team-backend-developer`, `team-frontend-developer`, `team-developer`, `team-qa`, `team-reviewer`, `team-verifier`
 - `team-feature-research` — market-wide deep research for a brand-new capability (tools, libraries, SaaS, standards, competitors), then fit to the stack and a proof-of-concept plan. Runs in the coordinator (needs web access); not an `advisor.py` role
 
 ### Optional paid API fallback (`paid.py`)
@@ -77,6 +78,10 @@ Ledger defaults to `~/.config/agent-team/budget.sqlite3` ($1 reservation; caps: 
 ### Mandatory completion report
 
 Every completed task (solo or delegated) ends its chat reply — and updates `.agents/plans/<id>/progress.md` when a plan exists — with an **Agents & models** table listing actual host, model, outcome, and work done. Never include agent/model attribution in issue-tracker comments.
+
+## Database work
+
+The installed host rules assign all database work to a native worker using `team-db-administrator`, including standalone reads, writes, ORM changes, migrations and database-backed tests. For mixed tasks, application developers use the DBA's verified results and contracts. If no worker or connection is available, the database step pauses. The optional `db-administrator` advisor only drafts from sanitized input. This routing is enforced through agent instructions, not database permissions.
 
 ## Environment variable overrides
 

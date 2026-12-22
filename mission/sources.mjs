@@ -27,6 +27,7 @@ const roleSkill = {
   research: "scout",
   architecture: "architect",
   implement: "developer",
+  "db-administrator": "db-administrator",
   backend: "backend-developer",
   frontend: "frontend-developer",
   design: "designer",
@@ -157,7 +158,7 @@ export function evidence(name, args) {
   if (skill) return { skill, evidence: "instructions read" };
   const role = command
     .match(
-      /\bpython3?\s+[^;\n|]*?advisor\.py["']?\s+(research|architecture|implement|backend|frontend|design|review|qa)\b/i,
+      /\bpython3?\s+[^;\n|]*?advisor\.py["']?\s+(research|architecture|implement|db-administrator|backend|frontend|design|review|qa)\b/i,
     )?.[1]
     ?.toLowerCase();
   if (role)
@@ -796,7 +797,7 @@ export function inferredDispatches(p, rows, sid, project = null) {
     for (const [id, command] of uses) {
       if (typeof command !== "string" || !command.includes("advisor.py")) continue;
       for (const m of command.matchAll(
-        /advisor\.py["']?\s+(research|architecture|implement|backend|frontend|design|review|qa)\b([^;&|\n]*)/gi,
+        /advisor\.py["']?\s+(research|architecture|implement|db-administrator|backend|frontend|design|review|qa)\b([^;&|\n]*)/gi,
       )) {
         const named = m[2].match(/--provider[=\s]+(\w+)/i)?.[1]?.toLowerCase();
         const res = results.get(id);

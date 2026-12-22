@@ -312,6 +312,7 @@ const ROLE_SKILL = {
   research: "team-scout",
   architecture: "team-architect",
   implement: "team-developer",
+  "db-administrator": "team-db-administrator",
   backend: "team-backend-developer",
   frontend: "team-frontend-developer",
   design: "team-designer",

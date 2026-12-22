@@ -121,6 +121,12 @@ test("invocation, read and request have distinct evidence without raw arguments"
     }).skill,
     "team-backend-developer",
   );
+  assert.equal(
+    evidence("exec_command", {
+      cmd: "python skills/team/scripts/advisor.py db-administrator --coordinator codex",
+    }).skill,
+    "team-db-administrator",
+  );
   assert.deepEqual(evidence("Skill", { skill: "sk-private" }), {});
   assert.deepEqual(evidence("Bash", { command: "echo team-qa" }), {});
 });

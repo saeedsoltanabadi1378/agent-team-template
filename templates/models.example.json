@@ -45,6 +45,20 @@
         "model": null
       }
     ],
+    "db-administrator": [
+      {
+        "provider": "antigravity",
+        "model": "gemini-4-neon-medium"
+      },
+      {
+        "provider": "claude",
+        "model": "sonnet"
+      },
+      {
+        "provider": "codex",
+        "model": null
+      }
+    ],
     "backend": [
       {
         "provider": "antigravity",

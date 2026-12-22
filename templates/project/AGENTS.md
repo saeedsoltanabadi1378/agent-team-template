@@ -26,6 +26,10 @@ Standing engineering guide for all AI coding agents and human contributors in th
 - Run targeted checks before opening a ready-for-review PR; describe rationale, tests run, and any residual risks.
 - Never force-push, merge, deploy, or transition tickets without explicit user direction.
 
+## Database work
+
+Route all database work, even standalone read-only queries, to a native worker using `team-db-administrator` before starting that portion. This includes SQL, ORM and persistence code, schema design, migrations, data changes, access, maintenance and database-backed checks. Other roles use the worker's findings and contracts. Only the assigned worker may perform database work. If delegation or access is unavailable, pause that portion and report the blocker. External `db-administrator` advice is for sanitized drafts only.
+
 ## Multi-model team workflow
 
 - When asked for the **team** or **multi-model** workflow, follow the global `team` skill (`~/.agents/skills/team/SKILL.md`) and `team-planner` skill (`~/.agents/skills/team-planner/SKILL.md`).

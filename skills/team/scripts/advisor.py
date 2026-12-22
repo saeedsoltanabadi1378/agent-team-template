@@ -41,6 +41,8 @@ roles = {
                  "Trace dependencies, evidence and unknowns."),
     "implement": ([("antigravity", "gemini-4-neon-medium"), ("claude", "sonnet"), ("codex", None)],
                   "Draft a minimal code patch and targeted tests."),
+    "db-administrator": ([("antigravity", "gemini-4-neon-medium"), ("claude", "sonnet"), ("codex", None)],
+                         "Draft database guidance with scope, verification and recovery steps. Do not execute."),
     "backend": ([("antigravity", "gemini-4-neon-medium"), ("claude", "sonnet"), ("codex", None)],
                 "Draft a minimal backend patch and targeted regression tests."),
     "frontend": ([("claude", "sonnet"), ("antigravity", "gemini-4-neon-medium"), ("codex", None)],
@@ -53,6 +55,7 @@ roles = {
                "Produce a concise UI/UX spec or critique covering layout, states, design-system reuse, responsiveness, accessibility, and RTL/i18n."),
 }
 SKILLS = {"research": "scout", "architecture": "architect", "implement": "developer",
+          "db-administrator": "db-administrator",
           "backend": "backend-developer", "frontend": "frontend-developer",
           "review": "reviewer", "qa": "qa", "design": "designer"}
 quota = re.compile(r"hit your (?:\w+ )?limit|(?:usage|session|weekly|rate|request|capacity|credit)[ _-]?limit (?:reached|exceeded)|quota (?:has been )?(?:exceeded|exhausted|reached)|out of (?:credits|usage)|resource_exhausted|rate_limit_error|too many requests|(?:http|status)[: ]+429", re.I)
@@ -482,6 +485,9 @@ def main(argv=None, default_skills_dir=None, default_skill_prefix="team-",
          ticket_pattern=r"[A-Z0-9][A-Z0-9_-]{0,31}",
          ticket_error="Expected ticket/bucket key matching [A-Z0-9][A-Z0-9_-]{0,31} (e.g. PROJ-42 or UNTICKETED)",
          allowed_roles=None, skill_map=None):
+    # Windows pipes may default to cp1252. Project wrappers also call main().
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("role", nargs="?", choices=allowed_roles or roles)
     parser.add_argument("--coordinator", type=str.lower, choices=PROVIDERS + tuple(ALIASES),

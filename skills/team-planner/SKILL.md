@@ -5,6 +5,8 @@ description: Plan, clarify, or resume engineering tasks and tickets using persis
 
 # Team Planner
 
+Route all database work, including SQL, ORM, migrations and database-backed checks, through the native `team-db-administrator` worker. Use its findings for your part.
+
 Work from the active workspace/repository root. For team runs follow the team routing policy from the start (any host may coordinate; see `../team/SKILL.md`): an external research advisor analyzes the brief, an external review advisor critiques the proposed plan, and the coordinator maintains local records. For standalone planning use the current chat unless delegation is requested. Read the workspace `AGENTS.md`, `CLAUDE.md`, and relevant docs first. Respect chat-only and no-write requests.
 
 1. Run `python3 ~/.agents/skills/team-planner/scripts/plan.py <KEY>` (Windows PowerShell: `python "$HOME\.agents\skills\team-planner\scripts\plan.py" <KEY>`) with the actual ticket/issue key (e.g. `PROJ-42`, `GH-99`) or a stable slug (`local-<slug>`) for unticketed tasks. Check existing folders under `.agents/plans/` first and reuse the same identifier on resume. The helper creates only missing files under `<project-root>/.agents/plans/<id>/`. Read all three (`plan.md`, `decisions.md`, `progress.md`) before editing. If an unticketed task later gets a key, record the mapping and reuse the existing plan.

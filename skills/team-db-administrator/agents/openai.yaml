@@ -1,0 +1,3 @@
+interface:
+  display_name: "Team DB Administrator"
+  short_description: "Handle database queries, updates, migrations and checks"
