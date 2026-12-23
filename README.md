@@ -100,4 +100,4 @@ python3 -m unittest discover -s tests -v
 
 ## Agent Mission Control
 
-[Launch the optional local dashboard](mission/README.md) for read-only session monitoring and a simulated office.
+[Launch the optional local dashboard](mission/README.md) for read-only session monitoring.

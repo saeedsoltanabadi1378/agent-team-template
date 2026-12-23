@@ -104,10 +104,11 @@ test("skillHints aggregates sessions, merges Claude subagents, respects advisor 
     assert.ok(unused);
     assert.equal(unused.detail, "No recorded use in Claude Code / Codex logs (30 days).");
 
-    // Candidates: git add -> git commit -> git push across 3 sessions
-    assert.equal(res.candidates.length, 1);
-    assert.deepEqual(res.candidates[0].steps, ["git add", "git commit", "git push"]);
-    assert.equal(res.candidates[0].sessions, 3);
+    // git add -> git commit -> git push across 3 sessions is found, but filtered as git-only
+    assert.equal(res.candidates.length, 0);
+    assert.equal(res.filtered.versionControl, 1);
+    assert.deepEqual(res.patterns[0].steps, ["git add", "git commit", "git push"]);
+    assert.equal(res.patterns[0].sessions, 3);
 
     // Privacy: no fixture paths or command arguments in output
     const serialized = JSON.stringify(res);

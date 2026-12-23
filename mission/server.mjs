@@ -6,9 +6,10 @@ import { attention } from "./attention.mjs";
 import { ticketList, ticket } from "./tickets.mjs";
 import { skills, skillText, inventory, userRoots, projectRoots } from "./skills.mjs";
 import { insights } from "./insights-data.mjs";
-import { skillHints } from "./hints-data.mjs";
-import { aiStatus, checkJsonPost, summarize, runAiHints } from "./ai-hints.mjs";
-import { createSkill } from "./skill-create.mjs";
+import { skillHints, installedSkills, modelRightsize } from "./hints-data.mjs";
+import { aiStatus, checkJsonPost, summarize, runAiHints, skillIdeasSummary, runAiSkillIdeas } from "./ai-hints.mjs";
+import { createSkill, validateSkill } from "./skill-create.mjs";
+import { buildFixes, applyFix, undoFix, appliedAt } from "./model-fixes.mjs";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -104,15 +105,17 @@ export function createHandler({ host, home, js = "", css = "", clients = null, u
       path === "/team/models" && (req.method === "PUT" || req.method === "DELETE");
     const isAiHints = path === "/hints/ai" && req.method === "POST";
     const isSkillCreate = path === "/skills/create" && req.method === "POST";
+    const isSkillIdeas = path === "/skills/ai" && req.method === "POST";
+    const isModelFix = (path === "/models/fixes/apply" || path === "/models/fixes/undo") && req.method === "POST";
     if (
-      (!isModelWrite && !isAiHints && !isSkillCreate && req.method !== "GET") ||
+      (!isModelWrite && !isAiHints && !isSkillCreate && !isSkillIdeas && !isModelFix && req.method !== "GET") ||
       req.headers.host !== expectedHost ||
       (req.headers.origin && req.headers.origin !== "http://" + expectedHost) ||
       req.headers["sec-fetch-site"] === "cross-site" ||
       (isModelWrite &&
         req.headers.origin !== "http://" + expectedHost &&
         req.headers["sec-fetch-site"] !== "same-origin") ||
-      ((isAiHints || isSkillCreate) && !checkJsonPost(req, expectedHost))
+      ((isAiHints || isSkillCreate || isSkillIdeas || isModelFix) && !checkJsonPost(req, expectedHost))
     ) {
       res.writeHead(403);
       return res.end();
@@ -141,6 +144,36 @@ export function createHandler({ host, home, js = "", css = "", clients = null, u
           }
           res.writeHead(400);
           res.end(JSON.stringify({ error: e?.message || "Invalid request", code: "invalid" }));
+        },
+      );
+    }
+    if (isSkillIdeas) {
+      res.setHeader("Content-Type", "application/json; charset=utf-8");
+      if (!aiStatus().enabled) {
+        res.writeHead(403);
+        return res.end(JSON.stringify({ error: "AI suggestions are disabled", code: "disabled" }));
+      }
+      return readJsonBody(req, 4096).then(
+        async (payload) => {
+          const provider = payload?.provider;
+          if (provider !== "claude" && provider !== "codex") {
+            res.writeHead(400);
+            return res.end(JSON.stringify({ error: "Invalid provider" }));
+          }
+          try {
+            const [hints, installed] = await Promise.all([skillHints(home), Promise.resolve(installedSkills(home))]);
+            const summary = skillIdeasSummary(hints.patterns, installed);
+            res.end(JSON.stringify(await runAiSkillIdeas({ provider, summary, installed, validate: validateSkill })));
+          } catch (e) {
+            const code = e?.code || "bad-output";
+            const status = code === "busy" ? 409 : code === "timeout" ? 504 : 502;
+            res.writeHead(status);
+            res.end(JSON.stringify({ error: e?.message || "AI suggestions failed", code }));
+          }
+        },
+        () => {
+          res.writeHead(400);
+          res.end(JSON.stringify({ error: "Invalid request" }));
         },
       );
     }
@@ -242,6 +275,60 @@ export function createHandler({ host, home, js = "", css = "", clients = null, u
         () => {
           res.writeHead(500);
           res.end(JSON.stringify({ error: "skill hints unavailable" }));
+        },
+      );
+    }
+    // Fixes for right-sizing findings: listed with GET, written only on an explicit POST for one id.
+    const fixList = async (days) => {
+      const at = appliedAt(home);
+      return buildFixes(await modelRightsize(home, days), home).map(({ file, ...f }) => ({ ...f, appliedAt: at[f.id] || null }));
+    };
+    const daysOf = (v) => ([7, 30, 90].includes(Number(v)) ? Number(v) : 30);
+    if (path === "/models/fixes" && req.method === "GET") {
+      res.setHeader("Content-Type", "application/json; charset=utf-8");
+      return fixList(daysOf(new URLSearchParams(req.url.split("?")[1] || "").get("days"))).then(
+        (fixes) => res.end(JSON.stringify({ fixes })),
+        () => {
+          res.writeHead(500);
+          res.end(JSON.stringify({ error: "fixes unavailable" }));
+        },
+      );
+    }
+    if (isModelFix) {
+      res.setHeader("Content-Type", "application/json; charset=utf-8");
+      return readJsonBody(req, 4096).then(
+        async (payload) => {
+          const days = daysOf(payload?.days);
+          const fixId = typeof payload?.id === "string" ? payload.id : "";
+          try {
+            const fix = buildFixes(await modelRightsize(home, days), home).find((f) => f.id === fixId);
+            if (!fix) {
+              res.writeHead(404);
+              return res.end(JSON.stringify({ error: "That change is no longer suggested. Reload the page." }));
+            }
+            if (path.endsWith("/apply")) applyFix(home, fix);
+            else undoFix(home, fix);
+            res.end(JSON.stringify({ ok: true, fixes: await fixList(days) }));
+          } catch (e) {
+            res.writeHead(e?.code === "exists" ? 409 : e?.code === "invalid" ? 400 : 500);
+            res.end(JSON.stringify({ error: e?.message || "Could not change the file" }));
+          }
+        },
+        () => {
+          res.writeHead(400);
+          res.end(JSON.stringify({ error: "Invalid request" }));
+        },
+      );
+    }
+    if (path === "/models/rightsize") {
+      res.setHeader("Content-Type", "application/json; charset=utf-8");
+      const d = Number(new URLSearchParams(req.url.split("?")[1] || "").get("days"));
+      const days = [7, 30, 90].includes(d) ? d : 30;
+      return modelRightsize(home, days).then(
+        (v) => res.end(JSON.stringify(v)),
+        () => {
+          res.writeHead(500);
+          res.end(JSON.stringify({ error: "model data unavailable" }));
         },
       );
     }

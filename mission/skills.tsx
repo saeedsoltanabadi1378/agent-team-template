@@ -1,354 +1,455 @@
-import React, { useEffect, useMemo, useState } from "react";
-import { Sparkles, Check, Minus, Link2, Copy as CopyIcon, FileText, Clock, Bot, Terminal, BookOpen, Package, FolderGit2, Puzzle, Inbox } from "lucide-react";
-import { Markdown } from "./plan";
-import { SkillSuggestions } from "./hints";
+import React, { useCallback, useEffect, useState } from "react";
+import { SkillTips } from "./tips";
+import { SkillDetail } from "./skill-detail";
+import { Sparkles, Check, X, Search, ArrowRight, Loader2, Pencil, Inbox, ChevronRight, Wand2, EyeOff } from "lucide-react";
 
-const ago = (t?: number | null) => {
-  if (!t) return "";
-  const m = Math.max(0, Math.round((Date.now() - t) / 60000));
-  return m < 60 ? m + "m ago" : m < 1440 ? Math.round(m / 60) + "h ago" : Math.round(m / 1440) + "d ago";
+type Draft = { name: string; description: string; body: string };
+type Errors = Partial<Record<keyof Draft | "form", string>>;
+
+const NAME = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+const RESERVED = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/;
+const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
+const HOSTS: Record<string, string> = { claude: "Claude Code", codex: "Codex" };
+const DISMISSED = "mission.dismissedSkills";
+
+// Same rules as skill-create.mjs; the server stays authoritative.
+function checkDraft({ name, description, body }: Draft): Errors | undefined {
+  const errors: Errors = {};
+  if (name.length < 2 || name.length > 64 || !NAME.test(name)) errors.name = "Use 2–64 lowercase letters, digits and single hyphens.";
+  else if (RESERVED.test(name)) errors.name = "That name is reserved by Windows.";
+  const d = description.trim();
+  if (CONTROL.test(d)) errors.description = "Use a single line.";
+  else if (d.length < 10 || d.length > 600) errors.description = "Use 10–600 characters.";
+  if (!body.trim()) errors.body = "Instructions are required.";
+  else if (new TextEncoder().encode(body).length > 16 * 1024) errors.body = "Keep it under 16 KB.";
+  else if (body.includes("!`") || /```\s*!/.test(body)) errors.body = "Remove load-time command syntax (!` or ```!).";
+  return Object.keys(errors).length ? errors : undefined;
+}
+
+function createError(status: number, body: any): Errors {
+  if (status === 400) return { [["name", "description", "body"].includes(body?.field) ? body.field : "form"]: body?.error || "The skill was rejected." };
+  if (status === 409) return { name: "A skill with this name already exists." };
+  if (status === 403) return { form: "The local server blocked the request." };
+  return { form: body?.error || `Adding the skill failed (${status}).` };
+}
+
+// "skill x" -> "x skill", "mcp server/tool" -> "tool (server)", commands unchanged.
+const showStep = (step: string) => {
+  const [kind, ...rest] = step.split(" ");
+  const arg = rest.join(" ");
+  if (kind === "skill") return arg + " skill";
+  if (kind === "agent") return arg + " subagent";
+  if (kind === "mcp") {
+    const [server, tool] = arg.split("/");
+    return `${tool} (${server})`;
+  }
+  return step;
 };
-const base = (p?: string | null) => (p || "").replace(/[\\/]+$/, "").split(/[\\/]/).pop() || p || "";
-export const uses = (s: any) => (s.usage?.invoked || 0) + (s.usage?.read || 0) + (s.usage?.advisor || 0);
 
-// One load shared by the list and the page: the server scan is cached, so a
-// minute between refreshes is plenty.
-export function useSkills(active: boolean) {
+function useJson(url: string) {
   const [data, setData] = useState<any>(null);
+  const load = useCallback(
+    () =>
+      fetch(url)
+        .then((r) => (r.ok ? r.json() : Promise.reject()))
+        .then(setData)
+        .catch(() => setData((x: any) => x || { error: "Could not reach the local server." })),
+    [url],
+  );
   useEffect(() => {
-    if (!active) return;
-    let live = true;
-    const load = () =>
-      fetch("/skills")
-        .then((r) => r.json())
-        .then((d) => live && setData(d))
-        .catch(() => live && setData((x: any) => x || { error: "Could not load skills from the local server." }));
     load();
-    const id = setInterval(load, 60000);
-    // Reload right after a skill is created.
-    window.addEventListener("mission:skills-refresh", load);
-    return () => {
-      live = false;
-      clearInterval(id);
-      window.removeEventListener("mission:skills-refresh", load);
-    };
-  }, [active]);
-  return data;
+  }, [load]);
+  return [data, load] as const;
 }
 
-export function groupOf(s: any) {
-  if (s.scope === "plugin") return "Plugin & built-in";
-  if (s.scope === "project") return "Project · " + base(s.project);
-  return s.template ? "This template" : "Your other skills";
-}
-const GROUP_ORDER = (g: string) => (g === "This template" ? 0 : g === "Your other skills" ? 1 : g.startsWith("Project") ? 2 : 3);
-
-export const SKILL_FILTERS: [string, string][] = [
-  ["", "All"],
-  ["template", "Template"],
-  ["project", "Project"],
-  ["plugin", "Plugin"],
-  ["unused", "Unused"],
-];
-export function filterSkills(list: any[], term: string, kind: string) {
-  const q = term.trim().toLowerCase();
-  return list.filter(
-    (s) =>
-      (!q || s.name.toLowerCase().includes(q) || (s.description || "").toLowerCase().includes(q)) &&
-      (!kind ||
-        (kind === "template" && s.template) ||
-        (kind === "project" && s.scope === "project") ||
-        (kind === "plugin" && s.scope === "plugin") ||
-        (kind === "unused" && !uses(s))),
-  );
+function useDismissed() {
+  const [ids, setIds] = useState<string[]>(() => {
+    try {
+      return JSON.parse(localStorage.getItem(DISMISSED) || "[]");
+    } catch {
+      return [];
+    }
+  });
+  const dismiss = (id: string) => {
+    const next = [...ids, id];
+    setIds(next);
+    try {
+      localStorage.setItem(DISMISSED, JSON.stringify(next));
+    } catch {}
+  };
+  return [new Set(ids), dismiss] as const;
 }
 
-export function SkillList({ data, term, kind, selected, open }: { data: any; term: string; kind: string; selected: string; open: (id: string) => void }) {
-  if (!data)
-    return (
-      <div className="skeleton-rows" aria-label="Loading skills">
-        <i /><i /><i /><i />
-      </div>
-    );
-  if (data.error) return <p className="empty">{data.error}</p>;
-  const shown = filterSkills(data.skills, term, kind);
-  const groups = new Map<string, any[]>();
-  for (const s of shown) groups.set(groupOf(s), [...(groups.get(groupOf(s)) || []), s]);
-  const ordered = [...groups.entries()].sort((a, b) => GROUP_ORDER(a[0]) - GROUP_ORDER(b[0]) || a[0].localeCompare(b[0]));
-  if (!shown.length) return <p className="empty">No skills{term ? " for this search" : ""}.</p>;
-  return (
-    <div className="session-list skill-list">
-      {ordered.map(([g, items]) => (
-        <React.Fragment key={g}>
-          <h3 className="group">{g}</h3>
-          {items
-            .sort((a, b) => uses(b) - uses(a) || a.name.localeCompare(b.name))
-            .map((s) => {
-              const n = uses(s);
-              return (
-                <button key={s.id} className="skill-row" aria-current={selected === s.id ? "page" : undefined} onClick={() => open(s.id)} title={s.description || s.name}>
-                  <b>{s.name}</b>
-                  <small>{n ? `${n} use${n > 1 ? "s" : ""} · ${ago(s.usage.last)}` : "Not used lately"}</small>
-                  <i className="use-bar" style={{ width: Math.min(100, n * 4) + "%" }} aria-hidden />
-                </button>
-              );
-            })}
-        </React.Fragment>
-      ))}
-    </div>
-  );
-}
-
-const HOST_ICON: Record<string, any> = { claude: Terminal, codex: Terminal, agents: Package, antigravity: Package };
-
-function InstallGrid({ skills, hosts, open }: { skills: any[]; hosts: any[]; open: (id: string) => void }) {
-  return (
-    <div className="install-grid" role="table" aria-label="Where template skills are installed" style={{ ["--cols" as any]: hosts.length }}>
-      <div role="row" className="head">
-        <span role="columnheader">Skill</span>
-        {hosts.map((h) => (
-          <span role="columnheader" key={h.id} title={h.antigravity ? "Antigravity reads this folder through skills.json" : undefined}>
-            {h.host}
-            {h.antigravity ? " + Antigravity" : ""}
-          </span>
-        ))}
-      </div>
-      {skills.map((s) => (
-        <div role="row" key={s.id}>
-          <span role="cell">
-            <button className="link" onClick={() => open(s.id)}>{s.name}</button>
-          </span>
-          {hosts.map((h) => {
-            const i = s.installs.find((x: any) => x.root === h.id);
-            return (
-              <span role="cell" key={h.id} className={i ? "ok" : "missing"} title={i ? i.path + (i.linked ? " (linked to the template)" : " (copy)") : "Not installed here"}>
-                {i ? <Check size={15} aria-label="installed" /> : <Minus size={15} aria-label="missing" />}
-                {i && !i.linked && <small>copy</small>}
-              </span>
-            );
-          })}
-        </div>
-      ))}
-    </div>
-  );
-}
-
-export function SkillsOverview({ data, open, openSession }: { data: any; open: (id: string) => void; openSession: (k: string) => void }) {
-  if (!data)
-    return (
-      <div className="skeleton" aria-label="Loading skills">
-        <i className="s-strip" />
-        <i className="s-card" />
-      </div>
-    );
-  if (data.error) return <p className="notice">{data.error}</p>;
-  const all = data.skills;
-  const installed = all.filter((s: any) => s.scope !== "plugin");
-  const template = installed.filter((s: any) => s.template);
-  const used = all.filter((s: any) => uses(s));
-  const top = [...used].sort((a: any, b: any) => uses(b) - uses(a)).slice(0, 10);
-  const max = Math.max(1, ...top.map(uses));
-  const unused = installed.filter((s: any) => !uses(s));
-  const gaps = template.filter((s: any) => data.hosts.some((h: any) => h.exists && !s.installs.some((i: any) => i.root === h.id)));
-  return (
+function Suggestion({ c, added, dismiss, note }: { c: any; added: (name: string, linked: string[]) => void; dismiss?: () => void; note?: string }) {
+  const [form, setForm] = useState<Draft>({ ...c.draft });
+  const [editing, setEditing] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [errors, setErrors] = useState<Errors>({});
+  const approve = async () => {
+    const draft = { ...form, description: form.description.trim() };
+    const invalid = checkDraft(draft);
+    if (invalid) {
+      setErrors(invalid);
+      setEditing(true);
+      return;
+    }
+    setBusy(true);
+    setErrors({});
+    try {
+      const r = await fetch("/skills/create", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(draft) });
+      const body = await r.json().catch(() => null);
+      if (!r.ok) {
+        const e = createError(r.status, body);
+        setErrors(e);
+        if (!e.form) setEditing(true);
+      } else added(body?.name || draft.name, body?.linked || []);
+    } catch {
+      setErrors({ form: "Could not reach the local server." });
+    }
+    setBusy(false);
+  };
+  const field = (k: keyof Draft, label: string, input: React.ReactNode) => (
     <>
-      <div className="page-head">
-        <h1>Skills</h1>
-        <p className="sub muted">
-          Every skill the hosts can load on this machine, where it is installed and how often sessions used it in the last {data.days} days.
+      <label htmlFor={c.id + k}>{label}</label>
+      {input}
+      {errors[k] && (
+        <p className="idea-error" role="alert">
+          {errors[k]}
         </p>
-      </div>
-      <dl className="stats">
-        {[
-          [Sparkles, "Installed", installed.length, `${template.length} from this template`],
-          [FolderGit2, "Project skills", installed.filter((s: any) => s.scope === "project").length, "in folders sessions ran in"],
-          [Bot, "Used", used.length, `in ${data.days} days`],
-          [Inbox, "Not used", unused.length, "installed, no recent use"],
-        ].map(([Icon, name, value, note]: any) => (
-          <div key={name}>
-            <dt>
-              <Icon size={14} /> {name}
-            </dt>
-            <dd>{value}</dd>
-            <small>{note}</small>
-          </div>
-        ))}
-      </dl>
-      <div className="skills-grid">
-        <section className="card">
-          <h2 className="card-title">
-            <Bot size={16} /> Most used
-          </h2>
-          {top.length ? (
-            <ol className="bars">
-              {top.map((s: any) => (
-                <li key={s.id}>
-                  <button className="link" onClick={() => open(s.id)}>{s.name}</button>
-                  <span className="bar" aria-hidden>
-                    <i className="inv" style={{ width: (s.usage.invoked / max) * 100 + "%" }} />
-                    <i className="read" style={{ width: (s.usage.read / max) * 100 + "%" }} />
-                    <i className="adv" style={{ width: (s.usage.advisor / max) * 100 + "%" }} />
-                  </span>
-                  <small>{uses(s)}</small>
-                </li>
-              ))}
-            </ol>
-          ) : (
-            <p className="empty-line">No skill use found in session logs yet.</p>
-          )}
-          <p className="legend-line">
-            <i className="inv" /> invoked or typed <i className="read" /> instructions read <i className="adv" /> advisor calls
-          </p>
-        </section>
-        <section className="card">
-          <h2 className="card-title">
-            <Package size={16} /> Template install
-            {gaps.length ? <small className="warn-chip">{gaps.length} missing</small> : <small>in sync</small>}
-          </h2>
-          {template.length ? (
-            <InstallGrid skills={template} hosts={data.hosts.filter((h: any) => h.exists)} open={open} />
-          ) : (
-            <p className="empty-line">
-              No skills from this template are installed. Run <code>python install.py</code> in the template folder.
-            </p>
-          )}
-        </section>
-      </div>
-      <SkillSuggestions open={open} openSession={openSession} />
+      )}
     </>
   );
+  const bind = (k: keyof Draft) => ({
+    id: c.id + k,
+    value: form[k],
+    readOnly: busy,
+    "aria-invalid": !!errors[k],
+    onChange: (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+      setForm({ ...form, [k]: e.target.value });
+      setErrors({ ...errors, [k]: undefined, form: undefined });
+    },
+  });
+  return (
+    <li className="suggestion">
+      <div className="suggestion-head">
+        <b>{form.name}</b>
+        <small className="muted">
+          {note || (c.sessions ? `seen ${c.occurrences} times in ${c.sessions} sessions` : c.ai ? "AI idea" : "")}
+          {c.variants ? ` · ${c.variants} similar merged` : ""}
+        </small>
+      </div>
+      <p className="suggestion-desc">{form.description}</p>
+      {c.why && <p className="suggestion-why">{c.why}</p>}
+      {c.steps?.length > 0 && (
+        <ol className="idea-steps">
+          {c.steps.map((step: string, i: number) => (
+            <li key={i}>
+              {i > 0 && <ArrowRight size={12} aria-hidden="true" />}
+              <code className="skill-chip">{showStep(step)}</code>
+            </li>
+          ))}
+        </ol>
+      )}
+      {editing && (
+        <div className="idea-editor">
+          {field("name", "Name", <input type="text" spellCheck={false} autoComplete="off" {...bind("name")} />)}
+          {field("description", "Description", <input type="text" autoComplete="off" {...bind("description")} />)}
+          {field("body", "Instructions (SKILL.md)", <textarea rows={10} spellCheck={false} {...bind("body")} />)}
+        </div>
+      )}
+      {errors.form && (
+        <p className="idea-error" role="alert">
+          {errors.form}
+        </p>
+      )}
+      <div className="suggestion-actions">
+        <button type="button" className="small approve" disabled={busy} onClick={approve}>
+          {busy ? <Loader2 size={14} className="spin" aria-hidden="true" /> : <Check size={14} aria-hidden="true" />}
+          {busy ? "Adding…" : "Approve & add"}
+        </button>
+        <button type="button" className="ghost small" disabled={busy} aria-expanded={editing} onClick={() => setEditing(!editing)}>
+          <Pencil size={14} aria-hidden="true" /> {editing ? "Hide editor" : "Edit first"}
+        </button>
+        {dismiss && (
+          <button type="button" className="ghost small" disabled={busy} onClick={dismiss}>
+            <X size={14} aria-hidden="true" /> Dismiss
+          </button>
+        )}
+      </div>
+    </li>
+  );
 }
 
-export function SkillView({ skill, hosts, openSession }: { skill: any; hosts: any[]; openSession: (k: string) => void }) {
-  const [text, setText] = useState<string | null>(null);
-  const [err, setErr] = useState<string | null>(null);
-  useEffect(() => {
-    setText(null);
-    setErr(null);
-    if (skill.scope === "plugin") return;
-    let live = true;
-    fetch("/skill?id=" + encodeURIComponent(skill.id))
-      .then((r) => r.json())
-      .then((d) => live && (d.text != null ? setText(d.text) : setErr(d.error || "Could not read this skill.")))
-      .catch(() => live && setErr("Could not read this skill."));
-    return () => {
-      live = false;
-    };
-  }, [skill.id]);
-  const body = useMemo(() => (text || "").replace(/^\ufeff?---\r?\n[\s\S]*?\r?\n---\r?\n?/, ""), [text]);
-  const u = skill.usage;
-  const missing = skill.template ? hosts.filter((h) => h.exists && !skill.installs.some((i: any) => i.root === h.id)) : [];
-  const scopeBadge =
-    skill.scope === "plugin" ? "Plugin or built-in" : skill.scope === "project" ? "Project · " + base(skill.project) : skill.template ? "This template" : "User skill";
+function FilteredNote({ hints, added, names }: { hints: any; added: (n: string, l: string[]) => void; names: Set<string> }) {
+  const [open, setOpen] = useState(false);
+  const f = hints?.filtered;
+  const covered = (hints?.covered || []).filter((c: any) => !names.has(c.draft?.name));
+  if (!f) return null;
+  const parts = [
+    f.versionControl && `${f.versionControl} git-only`,
+    f.singleTool && `${f.singleTool} single-tool`,
+    f.merged && `${f.merged} near-duplicates merged`,
+    covered.length && `${covered.length} already covered by your skills`,
+  ].filter(Boolean);
+  if (!parts.length) return null;
   return (
-    <>
+    <div className="filtered-note">
+      <p className="muted">
+        <EyeOff size={13} aria-hidden="true" /> Hidden: {parts.join(" · ")}.
+        {covered.length > 0 && (
+          <>
+            {" "}
+            <button type="button" className="link" aria-expanded={open} onClick={() => setOpen(!open)}>
+              {open ? "Hide covered" : "Show covered"}
+            </button>
+          </>
+        )}
+      </p>
+      {open && (
+        <ul className="suggestion-list">
+          {covered.map((c: any) => (
+            <Suggestion key={c.id} c={c} note={`looks covered by ${c.coveredBy}`} added={added} />
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+const AI_ERRORS: Record<number, string> = {
+  403: "AI suggestions are turned off (MISSION_AI_HINTS=0) or the request was blocked.",
+  409: "Another AI request is still running. Try again in a moment.",
+  504: "The CLI took too long to answer.",
+};
+
+function AiIdeas({ added, names }: { added: (n: string, l: string[]) => void; names: Set<string> }) {
+  const [status, setStatus] = useState<any>(null);
+  const [provider, setProvider] = useState("claude");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [result, setResult] = useState<any>(null);
+  useEffect(() => {
+    fetch("/hints/ai/status")
+      .then((r) => r.json())
+      .then((d) => {
+        setStatus(d);
+        const first = d?.providers?.find((p: any) => p.available);
+        if (first) setProvider(first.id);
+      })
+      .catch(() => setStatus({ enabled: false, providers: [] }));
+  }, []);
+  const available = (status?.providers || []).filter((p: any) => p.available);
+  const ask = async () => {
+    setBusy(true);
+    setError("");
+    try {
+      const r = await fetch("/skills/ai", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ provider }) });
+      const body = await r.json().catch(() => null);
+      if (!r.ok) {
+        setError(
+          body?.code === "auth"
+            ? `The ${provider} CLI isn't signed in. Run \`${provider}\` in a terminal and sign in.`
+            : body?.code === "missing-cli"
+              ? `The ${provider} CLI wasn't found on this computer.`
+              : AI_ERRORS[r.status] || body?.error || `AI suggestions failed (${r.status}).`,
+        );
+      } else setResult(body);
+    } catch {
+      setError("Could not reach the local server.");
+    }
+    setBusy(false);
+  };
+  if (status && !status.enabled) return null;
+  const ideas = (result?.ideas || []).filter((i: any) => !names.has(i.draft?.name));
+  return (
+    <div className="ai-ideas">
+      <div className="ai-ideas-bar">
+        <b>
+          <Wand2 size={15} aria-hidden="true" /> Ask AI for better ideas
+        </b>
+        <select aria-label="AI provider" value={provider} disabled={busy || !available.length} onChange={(e) => setProvider(e.target.value)}>
+          {(status?.providers || []).map((p: any) => (
+            <option key={p.id} value={p.id} disabled={!p.available}>
+              {p.id === "claude" ? "Claude CLI" : "Codex CLI"}
+              {p.available ? "" : " (not found)"}
+            </option>
+          ))}
+        </select>
+        <button type="button" className="small" disabled={busy || !available.length} onClick={ask}>
+          {busy ? <Loader2 size={14} className="spin" aria-hidden="true" /> : <Sparkles size={14} aria-hidden="true" />}
+          {busy ? "Thinking… (up to 3 min)" : result ? "Ask again" : "Suggest with AI"}
+        </button>
+      </div>
+      <p className="muted small-print">
+        Runs your local CLI once. It receives step names and counts (like <code>dotnet test</code>) and your skill names and descriptions — no file paths,
+        command arguments, messages or session titles.
+      </p>
+      {error && (
+        <p className="idea-error" role="alert">
+          {error}
+        </p>
+      )}
+      {result && (
+        <>
+          {ideas.length ? (
+            <ul className="suggestion-list">
+              {ideas.map((c: any) => (
+                <Suggestion key={c.id} c={{ ...c, ai: true }} added={added} />
+              ))}
+            </ul>
+          ) : (
+            <p className="empty-line">The AI found nothing worth a new skill right now.</p>
+          )}
+          {result.model && <p className="muted small-print">Model: {result.model}</p>}
+        </>
+      )}
+    </div>
+  );
+}
+
+function SkillRow({ s, fresh, open }: { s: any; fresh: boolean; open: () => void }) {
+  const used = (s.usage?.invoked || 0) + (s.usage?.advisor || 0);
+  return (
+    <li className={"skill-row" + (fresh ? " fresh" : "")}>
+      <button type="button" onClick={open}>
+        <ChevronRight size={14} className="rtl-flip" aria-hidden="true" />
+        <b>
+          {s.name}
+          {fresh && <span className="badge running">New</span>}
+        </b>
+        <span className="skill-row-desc">{s.description}</span>
+        <small className="muted">{used ? `used ${used}×` : "not used yet"}</small>
+      </button>
+    </li>
+  );
+}
+
+export function SkillsPage({ openSession, selected, openSkill, openAdvisors }: { openSession: (k: string) => void; selected: string; openSkill: (name: string) => void; openAdvisors: () => void }) {
+  const [hints, reloadHints] = useJson("/skills/hints");
+  const [list, reloadList] = useJson("/skills");
+  const [dismissed, dismiss] = useDismissed();
+  const [term, setTerm] = useState("");
+  const [more, setMore] = useState(false);
+  const [created, setCreated] = useState<{ name: string; linked: string[] }[]>([]);
+  // The server reads logs in slices; poll until the scan is complete.
+  useEffect(() => {
+    if (!hints?.scan || hints.scan.complete) return;
+    const t = setTimeout(reloadHints, 4000);
+    return () => clearTimeout(t);
+  }, [hints]);
+  const names = new Set(created.map((c) => c.name));
+  const onAdded = (name: string, linked: string[]) => {
+    setCreated((x) => [{ name, linked }, ...x]);
+    reloadList();
+    reloadHints();
+  };
+  const suggestions = (hints?.candidates || []).filter((c: any) => c.draft && !c.installed && !dismissed.has(c.id) && !names.has(c.draft.name));
+  // The same skill can be installed in several places (user, project, shared); list it once.
+  const byName = new Map<string, any>();
+  for (const s of list?.skills || []) {
+    const seen = byName.get(s.name);
+    if (!seen) byName.set(s.name, s);
+    else
+      byName.set(s.name, {
+        ...((seen.usage?.invoked || 0) >= (s.usage?.invoked || 0) ? seen : s),
+        installs: [...seen.installs, ...s.installs],
+      });
+  }
+  const skills = [...byName.values()]
+    .filter((s: any) => (s.name + " " + (s.description || "")).toLowerCase().includes(term.trim().toLowerCase()))
+    .sort((a: any, b: any) => Number(names.has(b.name)) - Number(names.has(a.name)) || a.name.localeCompare(b.name));
+  if (selected) {
+    const skill = byName.get(selected);
+    if (skill) return <SkillDetail skill={skill} tips={hints?.items || []} back={() => openSkill("")} openSession={openSession} openAdvisors={openAdvisors} />;
+    if (list && !list.error)
+      return (
+        <div className="placeholder">
+          <h1>Skill not found</h1>
+          <p>
+            <button type="button" className="link" onClick={() => openSkill("")}>
+              Back to all skills
+            </button>
+          </p>
+        </div>
+      );
+    return <p className="empty-line">Loading skill…</p>;
+  }
+  return (
+    <div className="skills-page">
       <div className="session-header">
         <div className="title-row">
-          <h1 title={skill.name}>{skill.name}</h1>
-          <span className={"badge" + (skill.template ? " running" : "")}>{scopeBadge}</span>
+          <h1>Skills</h1>
         </div>
-        {skill.description && <p className="skill-desc">{skill.description}</p>}
-        <div className="meta-row">
-          {skill.role && (
-            <span title="advisor.py role that loads this skill">
-              <Bot size={14} /> Advisor role <code>{skill.role}</code>
-            </span>
-          )}
-          {skill.lines ? (
-            <span>
-              <FileText size={14} /> {skill.lines} lines{skill.files?.length ? " · " + skill.files.join(", ") : ""}
-            </span>
-          ) : null}
-          {skill.modified ? (
-            <span>
-              <Clock size={14} /> Changed {ago(skill.modified)}
-            </span>
-          ) : null}
-          {skill.declared && <span className="warn-text">Frontmatter name is “{skill.declared}”</span>}
-        </div>
+        <p className="meta-row">Approve a suggestion to add it as a skill for Claude Code and Codex.</p>
       </div>
-      {missing.length > 0 && (
-        <p className="notice">
-          Not installed for {missing.map((h) => h.host).join(", ")}. Run <code>python install.py</code> in the template folder.
+      {created.map((c) => (
+        <p className="notice ok" role="status" key={c.name}>
+          <Check size={14} aria-hidden="true" />
+          <span>
+            Added <b>{c.name}</b>
+            {c.linked.length ? " · available in " + c.linked.map((h) => HOSTS[h] || h).join(" and ") : ""}
+          </span>
         </p>
-      )}
-      <dl className="stats">
-        {[
-          [Sparkles, "Invoked", u.invoked, "by a skill call or slash command"],
-          [BookOpen, "Read", u.read, "SKILL.md opened by an agent"],
-          [Bot, "Advisor calls", u.advisor, u.advisor ? `${u.advisorSuccess} succeeded` : "through advisor.py"],
-          [Terminal, "Sessions", u.sessionCount, u.sessions[0] ? "last " + ago(u.sessions[0].last) : u.advisor ? "advisor calls only" : "none lately"],
-        ].map(([Icon, name, value, note]: any) => (
-          <div key={name}>
-            <dt>
-              <Icon size={14} /> {name}
-            </dt>
-            <dd>{value}</dd>
-            <small>{note}</small>
-          </div>
-        ))}
-      </dl>
-      <div className="skills-grid">
-        <section className="card">
-          <h2 className="card-title">
-            <Package size={16} /> Installed in
-          </h2>
-          {skill.installs.length ? (
-            <ul className="installs">
-              {skill.installs.map((i: any) => {
-                const Icon = HOST_ICON[i.root] || Puzzle;
-                return (
-                  <li key={i.root + i.path}>
-                    <Icon size={15} />
-                    <div>
-                      <b>
-                        {i.host}
-                        {i.antigravity ? " + Antigravity" : ""}
-                      </b>
-                      <small className="mono">{i.path}</small>
-                    </div>
-                    <span className="tag" title={i.linked ? "A link to the source folder: edits show up everywhere" : "A separate copy: edits elsewhere do not reach it"}>
-                      {i.linked ? <Link2 size={13} /> : <CopyIcon size={13} />} {i.linked ? "linked" : "copy"}
-                    </span>
-                  </li>
-                );
-              })}
-            </ul>
-          ) : (
-            <p className="empty-line">Loaded by a plugin or built into the host, not from a skills folder on this machine.</p>
-          )}
-        </section>
-        <section className="card">
-          <h2 className="card-title">
-            <Terminal size={16} /> Recent sessions
-            {u.sessionCount > u.sessions.length && <small>{u.sessions.length} of {u.sessionCount}</small>}
-          </h2>
-          {u.sessions.length ? (
-            <ul className="skill-sessions">
-              {u.sessions.map((s: any) => (
-                <li key={s.key}>
-                  <button className="link" onClick={() => openSession(s.key)} title={s.title || s.key}>
-                    {s.title || "Session " + s.key.slice(0, 8)}
-                  </button>
-                  <small>
-                    {[s.source, s.n > 1 ? s.n + " uses" : null, ago(s.last)].filter(Boolean).join(" · ")}
-                  </small>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p className="empty-line">{u.advisor ? "Used only through advisor calls." : "No session used this skill lately."}</p>
-          )}
-        </section>
-      </div>
-      {skill.scope !== "plugin" && (
-        <section className="card skill-text">
-          <h2 className="card-title">
-            <FileText size={16} /> Instructions
-          </h2>
-          {err ? <p className="empty-line">{err}</p> : text == null ? <div className="skeleton-rows"><i /><i /><i /></div> : <Markdown text={body} />}
-        </section>
-      )}
-    </>
+      ))}
+      <section className="card" aria-label="Suggested skills">
+        <h2 className="card-title">
+          <Sparkles size={16} aria-hidden="true" /> Suggested for you <small>{suggestions.length}</small>
+        </h2>
+        {!hints ? (
+          <p className="empty-line">Looking for repeated work in your sessions…</p>
+        ) : hints.error ? (
+          <p className="notice" role="alert">
+            {hints.error}
+          </p>
+        ) : suggestions.length ? (
+          <ul className="suggestion-list">
+            {(more ? suggestions : suggestions.slice(0, 5)).map((c: any) => (
+              <Suggestion
+                key={c.id}
+                c={c}
+                dismiss={() => dismiss(c.id)}
+                added={onAdded}
+              />
+            ))}
+          </ul>
+        ) : (
+          <p className="empty-line">
+            <Inbox size={16} /> No suggestions from your history right now. They appear when the same steps repeat across sessions — or ask the AI below.
+          </p>
+        )}
+        <FilteredNote hints={hints} added={onAdded} names={names} />
+        {suggestions.length > 5 && (
+          <button type="button" className="link" onClick={() => setMore(!more)}>
+            {more ? "Show fewer" : `Show ${suggestions.length - 5} more`}
+          </button>
+        )}
+        {hints?.scan && !hints.scan.complete && <p className="muted">Still reading logs · {hints.scan.pending} sessions left.</p>}
+        <AiIdeas added={onAdded} names={names} />
+      </section>
+      <SkillTips items={hints?.items} days={hints?.days} scan={hints?.scan} openSession={openSession} />
+      <section className="card" aria-label="Your skills">
+        <h2 className="card-title">
+          Your skills <small>{byName.size}</small>
+          <span className="filters-inline">
+            <label className="search small">
+              <Search />
+              <input type="search" placeholder="Find skill" aria-label="Find skill" value={term} onChange={(e) => setTerm(e.target.value)} />
+            </label>
+          </span>
+        </h2>
+        {!list ? (
+          <p className="empty-line">Loading…</p>
+        ) : list.error ? (
+          <p className="notice">{list.error}</p>
+        ) : (
+          <ul className="skill-rows">
+            {skills.map((s: any) => (
+              <SkillRow key={s.id} s={s} fresh={names.has(s.name)} open={() => openSkill(s.name)} />
+            ))}
+            {!skills.length && <p className="empty-line">No matching skills.</p>}
+          </ul>
+        )}
+      </section>
+    </div>
   );
 }

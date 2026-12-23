@@ -1166,6 +1166,178 @@ export function commandVerb(cmd) {
   return commandVerbs(cmd)[0] ?? null;
 }
 
+// ---- workflow steps beyond shell commands ----
+// A step is "prog sub" for a shell command, or "skill <name>", "agent <type>",
+// "mcp <server>/<tool>". Only names are kept, never arguments.
+const STEP_NAME = /^[\w.:-]{1,64}$/;
+// Host bookkeeping tools (plans, turn wrap-up, artifact publishing) are not workflow steps.
+const SKIP_MCP = /^(?:t3[-_]code|claude[-_]artifacts|ccd[-_].*)$/i;
+
+export function actionSteps(a) {
+  if (!a || typeof a !== "object") return [];
+  const tool = typeof a.tool === "string" ? a.tool : "";
+  const input = a.input && typeof a.input === "object" ? a.input : {};
+  if (tool === "Skill") {
+    const name = bareSkill(input.skill);
+    return name && STEP_NAME.test(name) ? ["skill " + name] : [];
+  }
+  if (tool === "Agent" || tool === "Task") {
+    const type = typeof input.subagent_type === "string" ? input.subagent_type.trim() : "";
+    return type && STEP_NAME.test(type) ? ["agent " + type] : [];
+  }
+  if (tool.startsWith("mcp__")) {
+    const [, rawServer = "", ...rest] = tool.split("__");
+    let server = rawServer.replace(/^claude_ai_/i, "").replace(/_/g, "-").toLowerCase();
+    // Some connectors are registered under an id; show them by their tool name only.
+    if (/^[0-9a-f]{8}-[0-9a-f]{4}-/.test(server)) server = "connector";
+    const name = rest.join("__");
+    if (!server || !name || SKIP_MCP.test(server) || !STEP_NAME.test(server) || !STEP_NAME.test(name)) return [];
+    return [`mcp ${server}/${name}`];
+  }
+  const out = [];
+  for (const cmd of actionCommands(a)) out.push(...commandVerbs(cmd));
+  return out;
+}
+
+const stepKind = (step) => {
+  const sp = step.indexOf(" ");
+  const head = sp < 0 ? step : step.slice(0, sp);
+  return head === "skill" || head === "agent" || head === "mcp" ? head : "command";
+};
+const stepArg = (step) => step.slice(step.indexOf(" ") + 1);
+
+// Group key used to tell one tool from another: git, dotnet, node, skill:<name>, mcp:<server> ...
+const FAMILY = { npm: "node", npx: "node", pnpm: "node", yarn: "node", node: "node", pip: "python", uv: "python", python: "python", pytest: "python" };
+export function stepProgram(step) {
+  const kind = stepKind(step);
+  if (kind === "command") {
+    const prog = step.split(" ")[0];
+    return FAMILY[prog] || prog;
+  }
+  if (kind === "mcp") return "mcp:" + stepArg(step).split("/")[0];
+  return kind + ":" + stepArg(step);
+}
+
+// Words used for names: drop the kind prefix, split MCP tool names.
+function stepWords(step) {
+  const kind = stepKind(step);
+  if (kind === "command") return step;
+  const arg = stepArg(step);
+  if (kind === "mcp") return arg.split("/").pop().replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/[_-]+/g, " ");
+  return arg;
+}
+
+function plainStep(step) {
+  const kind = stepKind(step);
+  const arg = stepArg(step);
+  if (kind === "skill") return `${arg} skill`;
+  if (kind === "agent") return `${arg} subagent`;
+  if (kind === "mcp") {
+    const [server, tool] = arg.split("/");
+    return `${tool} (${server})`;
+  }
+  return step;
+}
+
+function stepInstruction(step) {
+  const kind = stepKind(step);
+  const arg = stepArg(step);
+  if (kind === "skill") return `Use the \`${arg}\` skill`;
+  if (kind === "agent") return `Delegate to a \`${arg}\` subagent`;
+  if (kind === "mcp") {
+    const [server, tool] = arg.split("/");
+    return `Call \`${tool}\` from the \`${server}\` connector`;
+  }
+  return `Run \`${step} <fill in arguments>\``;
+}
+
+// ---- refineCandidates(cands, installed) ----
+// Removes suggestions that are not worth a skill and explains what was removed:
+//  - versionControl: only git steps (agents already do these)
+//  - singleTool: one build tool, alone or with git (dotnet build -> dotnet test -> git commit)
+//  - merged: near-duplicates of a stronger suggestion (same steps, other order or length)
+//  - covered: an installed skill's name/description already describes the steps
+const GENERIC_WORDS = new Set(["get", "list", "search", "create", "update", "read", "fetch", "find", "with", "from", "info"]);
+const hasWord = (text, w) => {
+  const esc = w.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(^|[^a-z0-9])${esc}([^a-z0-9]|$)`).test(text);
+};
+
+function stepCoveredBy(step, skill, text) {
+  const kind = stepKind(step);
+  const arg = stepArg(step).toLowerCase();
+  if (kind === "skill") return skill.name.toLowerCase() === arg || hasWord(text, arg);
+  if (kind === "agent") return hasWord(text, arg);
+  if (kind === "mcp") {
+    const [server, tool = ""] = arg.split("/");
+    const words = stepWords(step)
+      .toLowerCase()
+      .split(" ")
+      .filter((w) => w.length >= 4 && !GENERIC_WORDS.has(w));
+    return hasWord(text, server) || words.some((w) => hasWord(text, w)) || (tool && hasWord(text, tool));
+  }
+  const [prog, sub] = step.toLowerCase().split(" ");
+  return sub ? hasWord(text, sub) : hasWord(text, prog);
+}
+
+export function coveringSkill(steps, installed = []) {
+  let best = null;
+  const need = Math.max(2, Math.ceil(steps.length * 0.75));
+  for (const s of Array.isArray(installed) ? installed : []) {
+    if (!s || typeof s.name !== "string") continue;
+    const text = (s.name.replace(/[-_:]+/g, " ") + " " + (s.description || "")).toLowerCase();
+    const n = steps.filter((st) => stepCoveredBy(st, s, text)).length;
+    if (n >= need && (!best || n > best.n)) best = { name: s.name, n };
+  }
+  return best?.name || null;
+}
+
+const BROWSER_MCP = /^mcp:(?:claude-browser|claude-in-chrome|playwright|computer-use|chrome.*|browser.*)$/;
+
+const overlap = (a, b) => {
+  const A = new Set(a),
+    B = new Set(b);
+  let n = 0;
+  for (const x of A) if (B.has(x)) n++;
+  return n / Math.min(A.size, B.size);
+};
+
+export function refineCandidates(cands, installed = [], { limit = 12 } = {}) {
+  const hidden = { versionControl: 0, singleTool: 0, merged: 0 };
+  const covered = [];
+  const kept = [];
+  const list = (Array.isArray(cands) ? cands : []).slice().sort((a, b) => b.sessions - a.sessions || b.occurrences - a.occurrences);
+  const installedNames = new Set((installed || []).map((s) => (s?.name || "").toLowerCase()));
+  for (const c of list) {
+    const others = [...new Set(c.steps.map(stepProgram))].filter((p) => p !== "git");
+    if (!others.length) {
+      hidden.versionControl++;
+      continue;
+    }
+    // Skill, subagent and connector steps make a workflow worth naming even with one tool;
+    // browser automation clicks do not.
+    if (others.length === 1 && (!others[0].includes(":") || BROWSER_MCP.test(others[0]))) {
+      hidden.singleTool++;
+      continue;
+    }
+    const twin = kept.find((k) => overlap(k.steps, c.steps) >= 0.65);
+    if (twin) {
+      hidden.merged++;
+      twin.variants = (twin.variants || 0) + 1;
+      continue;
+    }
+    kept.push({ ...c });
+  }
+  const out = [];
+  for (const c of kept) {
+    // An exact-name install is reported as installed, not as covered.
+    const by = installedNames.has((c.draft?.name || c.name || "").toLowerCase()) ? null : coveringSkill(c.steps, installed);
+    if (by) covered.push({ ...c, coveredBy: by });
+    else out.push(c);
+  }
+  return { candidates: out.slice(0, limit), covered, hidden };
+}
+
 // ---- candidates(perSession) (R4) ----
 const READONLY_GIT_VERBS = new Set([
   "git status",
@@ -1179,7 +1351,8 @@ const READONLY_GIT_VERBS = new Set([
 function suggestName(steps) {
   const parts = [];
   let prevProg = "";
-  for (const step of steps) {
+  for (const raw of steps) {
+    const step = stepWords(raw);
     const [prog, ...rest] = step.split(" ");
     const cleanRest = rest.map((r) => r.replace(/^-+/, "")).filter(Boolean);
     if (prog === prevProg && cleanRest.length) {
@@ -1215,7 +1388,7 @@ export function skillDraft(candidate) {
     .slice(0, 48)
     .replace(/-+$/g, "") || "custom-workflow";
 
-  const stepList = steps.join(", ");
+  const stepList = steps.map(plainStep).join(", ");
   const description = (
     stepList
       ? `Run the ${stepList} workflow. Use only when the user asks to run ${stepList}.`
@@ -1226,11 +1399,11 @@ export function skillDraft(candidate) {
     .slice(0, 600);
 
   const numbered = steps.length
-    ? steps.map((s, i) => `${i + 1}. Run \`${s} <fill in arguments>\``).join("\n")
+    ? steps.map((s, i) => `${i + 1}. ${stepInstruction(s)}`).join("\n")
     : "1. Run `<fill in command> <fill in arguments>`";
 
   const purpose = stepList
-    ? `Run the repeated \`${steps.join(" -> ")}\` workflow consistently.`
+    ? `Run the repeated \`${steps.map(plainStep).join(" -> ")}\` workflow consistently.`
     : "Run this repeated workflow consistently.";
 
   const body = [
@@ -1249,7 +1422,7 @@ export function skillDraft(candidate) {
   return { name, description, body };
 }
 
-export function candidates(perSession) {
+export function candidates(perSession, { limit = 12 } = {}) {
   // Group by canonical verb set so equivalent reorderings merge; track each ordering's frequency
   const bySet = new Map();
   for (const sess of Array.isArray(perSession) ? perSession : []) {
@@ -1341,7 +1514,7 @@ export function candidates(perSession) {
         b.occurrences - a.occurrences ||
         b.steps.length - a.steps.length,
     )
-    .slice(0, 12)
+    .slice(0, limit)
     .map((r) => {
       const name = suggestName(r.steps);
       return {

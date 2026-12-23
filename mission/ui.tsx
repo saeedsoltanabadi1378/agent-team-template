@@ -1,92 +1,39 @@
-import { Office } from "./office";
-import { Parallel } from "./parallel";
-import { PlanPanel } from "./plan";
-import { TeamPanel } from "./team";
 import { useAttention, AttentionBell, AttentionBanner, SessionAttention } from "./attention";
 import { TicketList, TicketView, TicketChips, keysIn } from "./tickets";
-import { WorkflowPanel } from "./workflow";
-import { SessionHints } from "./hints";
-import { SessionInsights, TeamInsights } from "./insights";
 import { groupSessions } from "./session-group.mjs";
-import { useSkills, SkillList, SkillsOverview, SkillView, SKILL_FILTERS } from "./skills";
+import { SkillsPage } from "./skills";
+import { AdvisorsPage } from "./advisors";
+import { SessionTips } from "./tips";
+import { ModelsPage, SessionModelTip } from "./models";
 import React, { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
   Radar,
   Activity,
-  Network,
-  Monitor,
   Search,
-  ChevronDown,
   Users,
   CheckCheck,
   Timer,
   Coins,
   TriangleAlert,
   Folder,
-  PanelLeft,
   X,
   Terminal,
   Menu,
-  Copy,
   Pencil,
   Ticket,
   Bot,
   LayoutDashboard,
-  FileText,
   ListTree,
   Inbox,
-  Sparkles,
   ChevronRight,
-  Lightbulb,
+  Sparkles,
+  Gauge,
 } from "lucide-react";
 const colors = ["#ffa071", "#61ebbc", "#83b4ff", "#cb9aff", "#ffd374", "#9aa3ad"];
 const clock = (t) => new Date(t).toLocaleTimeString("en-GB");
 const duration = (t) =>
   Math.floor(t / 60000) + "m " + Math.floor((t / 1000) % 60) + "s";
-function demo(names, now) {
-  return names.map((provider, i) => ({
-    provider,
-    sessionId: "demo-" + i,
-    model: ["Sonnet", "GPT", "Gemini", "Nemotron", "Gemini Pro"][i],
-    skill: [
-      "team-architect",
-      "team-backend-developer",
-      "team-designer",
-      "team-qa",
-      "team-reviewer",
-    ][i],
-    evidence: "demo",
-    taskId: "D-" + i,
-    source: "Demo",
-    project: "Orbit",
-    timestamp: now - 1000 * i,
-    start: now - [125000, 91000, 68000, 103000, 16000][i],
-    interval: {
-      from: now - [125000, 91000, 68000, 103000, 16000][i],
-      to: i === 3 ? now - 32000 : i === 4 ? now - 3000 : null,
-    },
-    toolInterval: {
-      from: now - [58000, 50000, 45000, 61000, 13000][i],
-      to: i === 3 ? now - 36000 : i === 4 ? now - 8000 : null,
-    },
-    type: ["assignment", "message", "tool", "completion", "waiting"][i],
-    status: ["working", "communicating", "thinking", "completed", "waiting"][i],
-    dependencies: i === 4 ? ["D-1", "D-3"] : [],
-    from: [null, names[0], names[0], names[2], names[1]][i],
-    payload: {
-      tool: [
-        "Plan API",
-        "Share schema",
-        "Design layout",
-        "Run tests",
-        "Review merge",
-      ][i],
-    },
-    tokens: 1250 + i * 500,
-    cost: 0.02,
-  }));
-}
 // Sidebar label: local nickname, then the source's own title, then a short id.
 const sessionName = (c, aliases) =>
   aliases[c.key] ||
@@ -271,22 +218,6 @@ function RunHistory({ total, rows, lane, pick, limit = 0, more }) {
           </button>
         )}
       </h2>
-      {!limit && (
-        <div className="sequence" aria-label="Runs from oldest to newest">
-          {ordered
-            .slice()
-            .reverse()
-            .map((e) => (
-              <button
-                key={lane(e) + e.taskId}
-                style={{ background: e.color }}
-                aria-label={e.provider + " " + e.taskId}
-                title={[e.provider, e.model, action(e), clock(e.timestamp)].filter(Boolean).join(" / ")}
-                onClick={() => pick({ ...e, runOnly: true })}
-              />
-            ))}
-        </div>
-      )}
       <div className="runs-head" aria-hidden="true">
         <span />
         <span>Updated</span>
@@ -361,30 +292,20 @@ function RunHistory({ total, rows, lane, pick, limit = 0, more }) {
 }
 const TABS = [
   ["overview", "Overview", LayoutDashboard],
-  ["plan", "Plan & decisions", FileText],
-  ["agents", "Agents", Bot],
-  ["insights", "Insights", Lightbulb],
   ["activity", "Activity", Activity],
 ];
 function App() {
   const [data, set] = useState({ events: [], providers: [], warnings: [] }),
     [online, connect] = useState(false),
     [now, tick] = useState(Date.now()),
-    [sim, toggle] = useState(false),
-    [map, view_] = useState(false),
     [chosen, pick] = useState(""),
-    [q, search] = useState(""),
-    [who, filter] = useState(""),
-    [kind, select] = useState("");
-  const [key, choose] = useState(location.hash.slice(1)),
-    [source, scope] = useState("");
+    [q, search] = useState("");
+  const [key, choose] = useState(location.hash.slice(1));
   useEffect(() => {
     const change = () => {
       choose(location.hash.slice(1));
       pick("");
-      filter("");
       search("");
-      select("");
     };
     window.addEventListener("hashchange", change);
     return () => window.removeEventListener("hashchange", change);
@@ -403,8 +324,7 @@ function App() {
         return;
       }
       if (!key && next.catalog.length) {
-        const initial =
-          next.catalog.find((c) => c.name === "T3") || next.catalog[0];
+        const initial = next.catalog.find((c) => c.name === "T3") || next.catalog[0];
         history.replaceState(null, "", "#" + initial.key);
         choose(initial.key);
       }
@@ -428,26 +348,12 @@ function App() {
   });
   const [sidebar, showSidebar] = useState(false); // drawer, below 1100px only
   const [tab, setTab] = useState(() => localStorage.getItem("mission.tab") || "overview");
-  const [copied, setCopied] = useState(false);
-  const att = useAttention(sim);
+  const att = useAttention(false);
   const searchBox = React.useRef(null);
-  const [focus, setFocus] = useState<{ id: string; n: number } | null>(null);
-  const view =
-    key === "advisors"
-      ? "advisors"
-      : key === "insights"
-        ? "insights"
-        : key === "tickets" || key.startsWith("ticket:")
-        ? "tickets"
-        : key === "skills" || key.startsWith("skill:")
-          ? "skills"
-          : "sessions";
-  const [skillKind, setSkillKind] = useState("");
-  const skillData = useSkills(view === "skills" && !sim);
+  const view = key === "models" ? "models" : key === "advisors" ? "advisors" : key === "skills" || key.startsWith("skill:") ? "skills" : key === "tickets" || key.startsWith("ticket:") ? "tickets" : "sessions";
   useEffect(() => {
-    if (view === "sessions" && key && key !== "all-t3") localStorage.setItem("mission.lastSession", key);
+    if (view === "sessions" && key) localStorage.setItem("mission.lastSession", key);
     if (key.startsWith("ticket:")) localStorage.setItem("mission.lastTicket", key);
-    if (key.startsWith("skill:")) localStorage.setItem("mission.lastSkill", key);
   }, [key]);
   const chooseTab = (t) => {
     setTab(t);
@@ -471,24 +377,22 @@ function App() {
   const current = catalog.find((c) => c.key === key);
   const matches = React.useMemo(
     () =>
-      catalog.filter(
-        (c) =>
-          (!source || c.name === source) &&
-          [
-            c.ref,
-            c.key,
-            c.name,
-            c.provider,
-            c.title,
-            aliases[c.key],
-            ...(c.members || []).flatMap(m => [m.key, m.title, aliases[m.key]]),
-            new Date(c.t).toLocaleString(),
-          ]
-            .join(" ")
-            .toLowerCase()
-            .includes(term.trim().toLowerCase()),
+      catalog.filter((c) =>
+        [
+          c.ref,
+          c.key,
+          c.name,
+          c.provider,
+          c.title,
+          aliases[c.key],
+          ...(c.members || []).flatMap((m) => [m.key, m.title, aliases[m.key]]),
+          new Date(c.t).toLocaleString(),
+        ]
+          .join(" ")
+          .toLowerCase()
+          .includes(term.trim().toLowerCase()),
       ),
-    [catalog, source, aliases, term],
+    [catalog, aliases, term],
   );
   const openSession = React.useCallback((id) => {
     location.hash = id;
@@ -497,22 +401,10 @@ function App() {
   }, []);
   const ticketId = key.startsWith("ticket:") ? key.slice(7) : null;
   const openTicket = (k) => openSession("ticket:" + k);
-  const skillId = key.startsWith("skill:") ? key.slice(6) : null;
-  const openSkill = (id) => openSession(id ? "skill:" + id : "skills");
-  const skill = skillId && skillData?.skills ? skillData.skills.find((s) => s.id === skillId) || skillData.skills.find((s) => s.name === skillId) : null;
-  const threads = !sim && data.key === key ? data.details?.threads || [] : [];
-  const members = new Map(threads.map(t => [t.id, t]));
+  const threads = data.key === key ? data.details?.threads || [] : [];
+  const members = new Map(threads.map((t) => [t.id, t]));
   const lane = (e) => e.laneId || e.provider + ":" + (e.agentId || e.sessionId);
-  const names = sim
-    ? data.providers.filter((p) => p !== "Unrecorded provider")
-    : [
-        ...new Set(
-          (data.key === key ? data.events : []).map((e) => e.provider),
-        ),
-      ];
-  const rows = (
-    sim ? demo(names, now) : data.key === key ? data.events : []
-  ).map((e) => ({
+  const rows = (data.key === key ? data.events : []).map((e) => ({
     ...e,
     laneId: members.has(e.agentId) ? e.agentId : undefined,
     agentName: members.get(e.agentId)?.depth ? members.get(e.agentId).name : e.agentName,
@@ -521,35 +413,19 @@ function App() {
   const agents = [...new Set(rows.map(lane))].sort().map((id) => {
     const history = rows.filter((e) => lane(e) === id),
       e = history.find((r) => r.type !== "usage") || history[0],
-      name = e.agentName || e.provider,
-      i = data.providers.indexOf(e.provider),
       session = history.filter((r) => r.sessionId === e.sessionId);
-    const state = !e
-      ? "unavailable"
-      : now - e.timestamp > 90000
-        ? "idle"
-        : e.status;
     return {
-      name,
+      name: e.agentName || e.provider,
       id,
       model: e.model || session.find((r) => r.model)?.model,
-      skill: session.find(
-        (r) => r.skill && (e.taskId ? r.taskId === e.taskId : r === e),
-      ),
-      i,
       e,
       history,
       session,
-      state,
-      color: colors[i],
-      active: ["working", "thinking", "communicating", "waiting"].includes(
-        state,
-      ),
+      state: now - e.timestamp > 90000 ? "idle" : e.status,
+      color: colors[data.providers.indexOf(e.provider)],
     };
   });
-  const selected = agents.find(
-    (x) => x.id === (chosen?.provider ? lane(chosen) : chosen),
-  );
+  const selected = agents.find((x) => x.id === (chosen?.provider ? lane(chosen) : chosen));
   const a =
       chosen?.provider && selected
         ? {
@@ -557,145 +433,74 @@ function App() {
             e: chosen,
             state: chosen.status,
             session: selected.history.filter(
-              (x) =>
-                x.sessionId === chosen.sessionId &&
-                (!chosen.runOnly || x.taskId === chosen.taskId),
+              (x) => x.sessionId === chosen.sessionId && (!chosen.runOnly || x.taskId === chosen.taskId),
             ),
           }
         : selected,
-    latest = rows[0],
-    active = agents.filter((x) => x.active).length;
+    latest = rows[0];
   const usage = agents
     .find((x) => latest && x.id === lane(latest))
     ?.history.find((e) => e.tokens != null && e.project === latest.project);
   const tasks = new Map();
   for (const r of rows)
-    if (r.type !== "usage" && r.taskId && !tasks.has(r.sessionId + r.taskId))
-      tasks.set(r.sessionId + r.taskId, r);
+    if (r.type !== "usage" && r.taskId && !tasks.has(r.sessionId + r.taskId)) tasks.set(r.sessionId + r.taskId, r);
   const total = [...tasks.values()],
     done = total.filter((r) => r.type === "completion").length;
-  const memberLabel = (id) => members.get(id)?.name || id;
-  const links = [
-    ...new Set(
-      rows.flatMap((e) => [
-        ...(e.parentAgentId && e.parentAgentId !== e.agentId
-          ? [memberLabel(e.parentAgentId) + " → " + memberLabel(e.agentId) + " · subagent"]
-          : []),
-        ...(e.recipient
-          ? [memberLabel(e.agentId) + " → " + memberLabel(e.recipient) + " · message"]
-          : []),
-        ...(e.dependencies || []).map(
-          (d) => d + " → " + e.taskId + " · prerequisite",
-        ),
-      ]),
-    ),
-  ];
-  const seenEdges = new Set();
-  const edges = rows.flatMap(e => {
-    const parent = e.parentAgentId && agents.find(a => a.id === e.parentAgentId);
-    const from = parent || (e.from && agents.filter(a => a.name === e.from).length === 1 && agents.find(a => a.name === e.from));
-    if (!from || from.id === lane(e)) return [];
-    const edge = JSON.stringify([from.id, lane(e)]);
-    if (seenEdges.has(edge)) return [];
-    seenEdges.add(edge);
-    return [{ ...e, from: from.name, fromId: from.id }];
-  });
-  const point = (i) => [
-    50 + 37 * Math.sin((i * 2 * Math.PI) / agents.length),
-    50 - 37 * Math.cos((i * 2 * Math.PI) / agents.length),
-  ];
   const errorCount = rows.filter((e) => e.type === "error").length;
-  const warningCount =
-    data.warnings.length + rows.filter((e) => e.type === "warning").length;
-  const pendingCount = total.filter(
-    (x) => !["completion", "error", "warning"].includes(x.type),
-  ).length;
   const metrics = [
-    {
-      Icon: Users,
-      name: "Agents",
-      value: agents.length,
-      note:
-        active +
-        " active · " +
-        agents.filter((x) => x.state === "idle").length +
-        " idle",
-    },
     {
       Icon: CheckCheck,
       name: "Tasks",
       value: done + " / " + tasks.size,
-      note: pendingCount + " pending",
-      title: "Pending count is inferred from task IDs",
       progress: tasks.size ? done / tasks.size : 0,
     },
     {
       Icon: Timer,
-      name: "Run duration",
+      name: "Run time",
       value: latest?.start
-        ? duration(
-            (["error", "completion"].includes(latest.type)
-              ? latest.timestamp
-              : now) - latest.start,
-          )
+        ? duration((["error", "completion"].includes(latest.type) ? latest.timestamp : now) - latest.start)
         : "—",
-      note: "Latest run · " + (latest?.provider || "Unavailable"),
     },
     {
       Icon: Coins,
       name: "Tokens",
       value: usage?.tokens ?? "—",
-      note:
-        usage?.cost != null
-          ? "$" + usage.cost.toFixed(3)
-          : "Cost unavailable",
     },
     {
       Icon: TriangleAlert,
       name: "Errors",
       value: errorCount,
-      note: warningCount + " warnings",
       danger: errorCount > 0,
       onClick:
         errorCount > 0
           ? () => {
-              select("error");
+              search("error");
               chooseTab("activity");
             }
           : undefined,
-      ariaLabel:
-        errorCount > 0
-          ? `${errorCount} error${errorCount === 1 ? "" : "s"}, view in Activity`
-          : undefined,
+      ariaLabel: errorCount > 0 ? `${errorCount} error${errorCount === 1 ? "" : "s"}, view in Activity` : undefined,
     },
   ];
   const known = new Set(catalog.map((c) => c.key));
-  const coordinator = (() => {
-    const t = ((current?.name || "") + " " + (current?.provider || "")).toLowerCase();
-    return /claude/.test(t) ? "claude" : /codex/.test(t) ? "codex" : /gemini|antigravity/.test(t) ? "antigravity" : /opencode/.test(t) ? "opencode" : "claude";
-  })();
-  const loading = !sim && view === "sessions" && data.key !== key;
+  const loading = view === "sessions" && data.key !== key;
   const goto = (v) => {
     findSession("");
-    if (v === "advisors") location.hash = "advisors";
-    else if (v === "insights") location.hash = "insights";
-    else if (v === "tickets") location.hash = (localStorage.getItem("mission.lastTicket") || "tickets");
-    else if (v === "skills") location.hash = "skills";
+    if (v === "skills") location.hash = "skills";
+    else if (v === "advisors") location.hash = "advisors";
+    else if (v === "models") location.hash = "models";
+    else if (v === "tickets") location.hash = localStorage.getItem("mission.lastTicket") || "tickets";
     else location.hash = localStorage.getItem("mission.lastSession") || catalog[0]?.key || "";
     showSidebar(false);
   };
   const flags = att.bySession;
-  const status = sim
-    ? "running"
-    : key === "all-t3"
-      ? null
-      : flags[key] === "action"
-        ? "waiting"
-        : flags[key] === "warn"
-          ? "failed"
-          : latest && now - latest.timestamp < 90000
-            ? "running"
-            : "idle";
+  const status =
+    flags[key] === "action"
+      ? "waiting"
+      : flags[key] === "warn"
+        ? "failed"
+        : latest && now - latest.timestamp < 90000
+          ? "running"
+          : "idle";
   const started = rows.length ? Math.min(...rows.map((e) => e.start || e.timestamp)) : null;
   const shownMetrics = metrics.filter((m) => m.value !== "—" && m.value !== "" && m.value != null);
   const activeTab = TABS.some(([id]) => id === tab) ? tab : "overview";
@@ -719,71 +524,12 @@ function App() {
     }
     rename(next);
   };
-  const title = sim ? "Demo office" : key === "all-t3" ? "All T3 sessions" : current ? sessionName(current, aliases) : "Session";
-  const hasRail = view !== "advisors" && view !== "insights";
-  const railName = view === "tickets" ? "Tickets" : view === "skills" ? "Skills" : "Sessions";
-  const officeShell = (
-    <section className="card office-card">
-      <h2 className="card-title">
-        <Monitor size={16} /> Office floor
-        <span className="seg" role="group" aria-label="Office view">
-          <button aria-pressed={!map} onClick={() => view_(false)}>
-            <Monitor /> Office
-          </button>
-          <button aria-pressed={map} onClick={() => view_(true)}>
-            <Network /> Flow map
-          </button>
-        </span>
-      </h2>
-      {map ? (
-        <>
-          <div className="map">
-            <svg viewBox="0 0 100 100" preserveAspectRatio="none">
-              {edges.map((e, i) => {
-                const [x, y] = point(agents.findIndex((a) => a.id === e.fromId)),
-                  [u, v] = point(agents.findIndex((a) => a.id === lane(e)));
-                return (
-                  <line key={i} x1={x} y1={y} x2={u} y2={v} stroke={e.color} strokeWidth=".5" className={now - e.timestamp < 10000 ? "pulse" : ""} />
-                );
-              })}
-            </svg>
-            {agents.map((x) => {
-              const [left, top] = point(agents.indexOf(x));
-              return (
-                <button key={x.id} style={{ left: left + "%", top: top + "%", color: x.color }} onClick={() => pick(x.id)}>
-                  {x.name}
-                  <br />
-                  {x.state}
-                </button>
-              );
-            })}
-          </div>
-          <p className="map-note">
-            {edges.length
-              ? edges.slice(0, 6).map((e) => e.from + " → " + (e.agentName || e.provider) + " · " + e.type).join("　")
-              : "No explicit handoffs in this window."}
-            　{active} active lanes* · {done}/{tasks.size} tasks complete
-          </p>
-          {!links.length && <p className="map-note">Parent sessions, message recipients and dependencies unavailable.</p>}
-          {links.map((x) => (
-            <p className="map-note" key={x}>{x}</p>
-          ))}
-        </>
-      ) : agents.length ? (
-        <Office agents={agents} pick={pick} action={action} />
-      ) : (
-        <p className="empty-line">
-          <Inbox size={16} /> No agents in this session's recent window.
-        </p>
-      )}
-      <footer>
-        * Recent window · One desk per agent thread · Tokens from latest session report · Activity inferred for 90s · Pending
-        inferred from task IDs
-      </footer>
-    </section>
-  );
+  const title = current ? sessionName(current, aliases) : "Session";
+  const railName = view === "tickets" ? "Tickets" : "Sessions";
+  const hasRail = view === "sessions" || view === "tickets";
+  const model = threads[0]?.model || latest?.model;
   return (
-    <div className={"app" + (sidebar ? " rail-open" : "") + (hasRail && !(sim && view === "sessions") ? " has-rail" : "")}>
+    <div className={"app" + (hasRail ? " has-rail" : "") + (sidebar ? " rail-open" : "")}>
       <a
         className="skip"
         href="#content"
@@ -795,7 +541,7 @@ function App() {
         Skip to content
       </a>
       <header className="topbar">
-        {hasRail && !sim && (
+        {hasRail && (
           <button className="icon menu" aria-label="Show list" aria-expanded={sidebar} onClick={() => showSidebar(!sidebar)}>
             <Menu />
           </button>
@@ -808,122 +554,70 @@ function App() {
             ["sessions", "Sessions", Terminal],
             ["tickets", "Tickets", Ticket],
             ["skills", "Skills", Sparkles],
-            ["insights", "Insights", Lightbulb],
+            ["models", "Models", Gauge],
             ["advisors", "Advisors", Users],
           ].map(([id, name, Icon]) => (
-            <button key={id} aria-current={view === id ? "page" : undefined} onClick={() => goto(id)} disabled={sim && id !== "sessions"}>
+            <button key={id} aria-current={view === id ? "page" : undefined} onClick={() => goto(id)}>
               <Icon /> <span>{name}</span>
             </button>
           ))}
         </nav>
         <div className="top-right">
-          <span className={"live " + (sim ? "sim" : online ? "on" : "off")} title={online ? "Updating every 2 seconds" : "Lost connection to the local server"}>
+          <span className={"live " + (online ? "on" : "off")} title={online ? "Updating every 2 seconds" : "Lost connection to the local server"}>
             <i />
-            <span className="live-label">{sim ? "Demo" : online ? "Live" : "Reconnecting…"}</span>
+            <span className="live-label">{online ? "Live" : "Reconnecting…"}</span>
           </span>
           <AttentionBell att={att} openSession={openSession} known={known} />
-          <button
-            className="ghost"
-            onClick={() => {
-              toggle(!sim);
-              pick("");
-              filter("");
-              select("");
-              search("");
-              if (!sim) chooseTab("agents");
-            }}
-          >
-            {sim ? "Exit demo" : "Demo"}
-          </button>
         </div>
       </header>
-      {hasRail && !sim && (
-        <>
-          {sidebar && <div className="scrim rail-scrim" onClick={() => showSidebar(false)} />}
-          <nav className="siderail" aria-label={railName}>
-            <div className="rail-head">
-              <b>{railName}</b>
-              {view === "sessions" && <small>{matches.length}</small>}
-              {view === "skills" && skillData?.skills && <small>{skillData.skills.length}</small>}
-              <button className="icon close" aria-label="Hide list" onClick={() => showSidebar(false)}>
-                <X />
-              </button>
-            </div>
-            <label className="search">
-              <Search />
-              <input
-                ref={searchBox}
-                type="search"
-                aria-label={view === "tickets" ? "Find ticket" : view === "skills" ? "Find skill" : "Find session"}
-                placeholder={view === "tickets" ? "Find ticket key" : view === "skills" ? "Find name or description" : "Find name, ID or date"}
-                value={term}
-                onChange={(e) => findSession(e.target.value)}
-              />
-              <kbd>Ctrl K</kbd>
-            </label>
-            {view === "sessions" && (
-              <div className="chips" role="group" aria-label="Session source">
-                {["", ...new Set(catalog.map((c) => c.name))].map((n) => (
-                  <button key={n || "all"} aria-pressed={source === n} onClick={() => scope(n)}>
-                    {n || "All"}
-                  </button>
-                ))}
-                {catalog.some((c) => c.name === "T3") && (
-                  <button className="all-t3" aria-current={key === "all-t3" ? "page" : undefined} onClick={() => openSession("all-t3")}>
-                    <Network /> All T3
-                  </button>
-                )}
-              </div>
-            )}
-            {view === "skills" && (
-              <div className="chips" role="group" aria-label="Skill filter">
-                {SKILL_FILTERS.map(([id, name]) => (
-                  <button key={id || "all"} aria-pressed={skillKind === id} onClick={() => setSkillKind(id)}>
-                    {name}
-                  </button>
-                ))}
-                <button className="all-t3" aria-current={key === "skills" ? "page" : undefined} onClick={() => openSkill("")}>
-                  <LayoutDashboard /> Summary
-                </button>
-              </div>
-            )}
-            {view === "skills" ? (
-              <SkillList data={skillData} term={term} kind={skillKind} selected={skill?.id || skillId || ""} open={openSkill} />
-            ) : view === "tickets" ? (
-              <TicketList open={openTicket} selected={ticketId || ""} term={term} />
-            ) : (
-              <SessionList
-                entries={matches}
-                selected={key}
-                aliases={aliases}
-                openSession={openSession}
-                flags={flags}
-                minute={Math.floor(now / 60000)}
-              />
-            )}
-          </nav>
-        </>
+      {hasRail && sidebar && <div className="scrim rail-scrim" onClick={() => showSidebar(false)} />}
+      {hasRail && (
+      <nav className="siderail" aria-label={railName}>
+        <div className="rail-head">
+          <b>{railName}</b>
+          {view === "sessions" && <small>{matches.length}</small>}
+          <button className="icon close" aria-label="Hide list" onClick={() => showSidebar(false)}>
+            <X />
+          </button>
+        </div>
+        <label className="search">
+          <Search />
+          <input
+            ref={searchBox}
+            type="search"
+            aria-label={view === "tickets" ? "Find ticket" : "Find session"}
+            placeholder={view === "tickets" ? "Find ticket key" : "Find name, ID or date"}
+            value={term}
+            onChange={(e) => findSession(e.target.value)}
+          />
+          <kbd>Ctrl K</kbd>
+        </label>
+        {view === "tickets" ? (
+          <TicketList open={openTicket} selected={ticketId || ""} term={term} />
+        ) : (
+          <SessionList
+            entries={matches}
+            selected={key}
+            aliases={aliases}
+            openSession={openSession}
+            flags={flags}
+            minute={Math.floor(now / 60000)}
+          />
+        )}
+      </nav>
       )}
       <main id="content" tabIndex={-1} className="content">
         <AttentionBanner att={att} openSession={openSession} known={known} />
-        {view === "insights" && <TeamInsights />}
-        {view === "advisors" && (
-          <>
-            <TeamPanel demo={false} coordinator={coordinator} defaultOpen />
-          </>
+        {view === "skills" && (
+          <SkillsPage
+            openSession={openSession}
+            selected={key.startsWith("skill:") ? decodeURIComponent(key.slice(6)) : ""}
+            openSkill={(n) => openSession(n ? "skill:" + encodeURIComponent(n) : "skills")}
+            openAdvisors={() => openSession("advisors")}
+          />
         )}
-        {view === "skills" &&
-          (skill ? (
-            <SkillView skill={skill} hosts={skillData.hosts} openSession={openSession} />
-          ) : skillId && skillData && !skillData.error ? (
-            <div className="placeholder">
-              <Sparkles size={28} />
-              <h1>Skill not found</h1>
-              <p>It may have been removed or renamed. Pick another skill from the list.</p>
-            </div>
-          ) : (
-            <SkillsOverview data={skillData} open={openSkill} openSession={openSession} />
-          ))}
+        {view === "advisors" && <AdvisorsPage />}
+        {view === "models" && <ModelsPage openSession={openSession} />}
         {view === "tickets" &&
           (ticketId ? (
             <TicketView id={ticketId} openSession={openSession} />
@@ -931,7 +625,7 @@ function App() {
             <div className="placeholder">
               <Ticket size={28} />
               <h1>Pick a ticket</h1>
-              <p>Each ticket gathers its sessions, pull requests, advisor calls and plan folder.</p>
+              <p>Each ticket gathers its sessions, pull requests and plan folder.</p>
             </div>
           ))}
         {view === "sessions" && (
@@ -940,22 +634,11 @@ function App() {
               <div className="title-row">
                 <h1 title={title}>{title}</h1>
                 {status && <span className={"badge " + status}>{STATE_LABEL[status]}</span>}
-                {!sim && current && <TicketChips text={aliases[key] || current.title} open={openTicket} />}
-                {!sim && current && (
+                {current && <TicketChips text={aliases[key] || current.title} open={openTicket} />}
+                {current && (
                   <span className="actions">
                     <button className="ghost small" onClick={renameSession}>
                       <Pencil /> Rename
-                    </button>
-                    <button
-                      className="ghost small"
-                      onClick={() => {
-                        navigator.clipboard?.writeText(current.ref || key).then(() => {
-                          setCopied(true);
-                          setTimeout(() => setCopied(false), 1500);
-                        });
-                      }}
-                    >
-                      <Copy /> <span aria-live="polite">{copied ? "Copied" : "Copy ID"}</span>
                     </button>
                   </span>
                 )}
@@ -964,30 +647,31 @@ function App() {
                 <span>
                   <Folder size={14} /> {latest?.project || "Project not reported"}
                 </span>
-                {current && !sim && <span>{[current.name, current.provider].filter(Boolean).join(" / ")}</span>}
-                {(threads[0]?.model || latest?.model) && <span className="mono">{threads[0]?.model || latest.model}</span>}
+                {model && <span className="mono">{model}</span>}
                 {started && <span title={new Date(started).toLocaleString()}>started {ago(started, now)}</span>}
               </div>
             </div>
-            {!sim && data.warnings.map((w) => <p className="notice" key={w}>{w}</p>)}
+            {data.warnings.map((w) => (
+              <p className="notice" key={w}>
+                {w}
+              </p>
+            ))}
             {loading ? (
               <div className="skeleton" aria-label="Loading session">
                 <i className="s-strip" />
                 <i className="s-tabs" />
                 <i className="s-card" />
-                <i className="s-card short" />
               </div>
             ) : (
               <>
                 <div className="stat-bar" role="region" aria-label="Session summary">
-                  {shownMetrics.map(({ Icon, name, value, note, title: noteTitle, progress, danger, onClick, ariaLabel }) => {
+                  {shownMetrics.map(({ Icon, name, value, progress, danger, onClick, ariaLabel }) => {
                     const inner = (
                       <>
                         <div className="stat-top">
                           <span className="stat-label">
                             <Icon size={14} /> {name}
                           </span>
-                          <small title={noteTitle}>{note}</small>
                         </div>
                         <div className="stat-val">
                           <b>{value}</b>
@@ -1001,13 +685,7 @@ function App() {
                       </>
                     );
                     return onClick ? (
-                      <button
-                        key={name}
-                        type="button"
-                        className={"stat-cell interactive" + (danger ? " danger" : "")}
-                        onClick={onClick}
-                        aria-label={ariaLabel}
-                      >
+                      <button key={name} type="button" className={"stat-cell interactive" + (danger ? " danger" : "")} onClick={onClick} aria-label={ariaLabel}>
                         {inner}
                       </button>
                     ) : (
@@ -1029,7 +707,6 @@ function App() {
                       onClick={() => chooseTab(id)}
                     >
                       <Icon /> {name}
-                      {id === "agents" && agents.length > 0 && <small className="tab-count">{agents.length}</small>}
                       {id === "activity" && errorCount > 0 && (
                         <i className="tab-dot" aria-label={`${errorCount} errors`} title={`${errorCount} errors`} />
                       )}
@@ -1039,39 +716,16 @@ function App() {
                 <div className="tabpanel" id={"panel-" + activeTab} role="tabpanel" aria-labelledby={"tab-" + activeTab}>
                   {activeTab === "overview" && (
                     <>
-                      {!sim && <SessionAttention att={att} session={key} known={known} />}
+                      <SessionAttention att={att} session={key} known={known} />
                       <SessionTeam threads={threads} agents={agents} pick={pick} />
-                      <WorkflowPanel key={"wf-" + key} workflow={data.key === key ? data.details?.workflow || null : null} demo={sim} focus={focus} />
-                      <SessionHints key={"h-" + (sim ? "demo" : key)} hints={data.key === key ? data.details?.hints : null} session={key} demo={sim} openSkill={openSkill} />
-                      <RunHistory total={total} rows={rows} lane={lane} pick={pick} limit={5} more={() => chooseTab("agents")} />
-                      {(sim || !data.details?.workflow) && !total.length && (
+                      <SessionTips items={data.key === key ? data.details?.hints?.items : undefined} />
+                      <SessionModelTip session={key} />
+                      <RunHistory total={total} rows={rows} lane={lane} pick={pick} limit={10} more={() => chooseTab("activity")} />
+                      {!total.length && (
                         <p className="empty-line">
                           <Inbox size={16} /> Nothing recorded for this session yet.
                         </p>
                       )}
-                    </>
-                  )}
-                  {activeTab === "insights" && (
-                    <SessionInsights
-                      key={"ins-" + (sim ? "demo" : key)}
-                      workflow={data.key === key ? data.details?.workflow || null : null}
-                      usage={data.key === key ? data.details?.usage || null : null}
-                      demo={sim}
-                      inspect={(id) => {
-                        setFocus({ id, n: Date.now() });
-                        chooseTab("overview");
-                      }}
-                    />
-                  )}
-                  {activeTab === "plan" && (
-                    <PlanPanel key={"plan-" + (sim ? "demo" : key)} details={data.key === key ? data.details || null : null} demo={sim} />
-                  )}
-                  {activeTab === "agents" && (
-                    <>
-                      <SessionTeam threads={threads} agents={agents} pick={pick} />
-                      {officeShell}
-                      <Parallel key={sim ? "demo" : key} rows={rows} now={now} pick={pick} all={!sim && key === "all-t3"} aliases={aliases} demo={sim} />
-                      <RunHistory total={total} rows={rows} lane={lane} pick={pick} />
                     </>
                   )}
                   {activeTab === "activity" && (
@@ -1083,26 +737,12 @@ function App() {
                             <Search />
                             <input placeholder="Search activity" aria-label="Search activity" value={q} onChange={(e) => search(e.target.value)} />
                           </label>
-                          {[
-                            [who, filter, names, "All providers"],
-                            [kind, select, [...new Set(rows.map((e) => e.type))], "All events"],
-                          ].map(([v, f, l, t]) => (
-                            <select key={t} aria-label={t} value={v} onChange={(e) => f(e.target.value)}>
-                              <option value="">{t}</option>
-                              {l.map((x) => (
-                                <option key={x}>{x}</option>
-                              ))}
-                            </select>
-                          ))}
                         </span>
                       </h2>
                       <Feed
                         pick={pick}
-                        rows={rows.filter(
-                          (e) =>
-                            (!who || who === e.provider) &&
-                            (!kind || kind === e.type) &&
-                            (label(e) + e.provider + e.sessionId + e.model + e.skill + (e.agentName || "")).toLowerCase().includes(q.toLowerCase()),
+                        rows={rows.filter((e) =>
+                          (label(e) + e.provider + e.sessionId + e.model + e.skill + (e.agentName || "")).toLowerCase().includes(q.toLowerCase()),
                         )}
                       />
                     </section>
@@ -1119,63 +759,26 @@ function App() {
             }}
             onCancel={() => pick("")}
           >
-            <button
-              style={{ float: "right" }}
-              aria-label="Close"
-              onClick={() => pick("")}
-            >
+            <button style={{ float: "right" }} aria-label="Close" onClick={() => pick("")}>
               <X />
             </button>
             <h2 style={{ color: a.color }}>{a.name}</h2>
             {Object.entries({
               Status: a.e?.runStatus || members.get(a.e.agentId)?.status || a.state,
-              Provider: a.e.provider,
-              Started: a.e?.interval?.from
-                ? new Date(a.e.interval.from).toLocaleString()
-                : undefined,
-              Finished: a.e?.interval?.to
-                ? new Date(a.e.interval.to).toLocaleString()
-                : undefined,
               Model: a.e?.model || a.model,
-              Agent: a.e?.agentId,
               Activity: action(a.e),
-              Skill:
-                a.e?.skill ||
-                a.session.find(
-                  (r) =>
-                    r.taskId === a.e?.taskId &&
-                    r.skill &&
-                    r.timestamp <= a.e.timestamp,
-                )?.skill,
-              Session: a.e?.sessionId,
-              Source: a.e?.source || (a.e ? "CLI" : null),
-              Task: a.e?.taskId,
-              Latest: label(a.e),
+              Skill: a.e?.skill,
+              Started: a.e?.interval?.from ? new Date(a.e.interval.from).toLocaleString() : undefined,
+              Finished: a.e?.interval?.to ? new Date(a.e.interval.to).toLocaleString() : undefined,
               Tokens: a.session.find((r) => r.tokens != null)?.tokens,
-              Cost: a.e?.cost,
-              "Events / last minute": a.session.filter(
-                (r) => now - r.timestamp < 60000,
-              ).length,
-              Events: a.session.length,
-              Tools: a.session.filter((r) =>
-                ["terminal", "tool"].includes(r.type),
-              ).length,
-              Completions: a.session.filter((r) => r.type === "completion")
-                .length,
-              Files: [
-                ...new Set(
-                  a.session.map((r) => r.payload?.file).filter(Boolean),
-                ),
-              ].join(", "),
-            }).map(([k, v]) => (
-              <p key={k}>
-                {k}　{v || v === 0 ? v : "Unavailable"}
-              </p>
-            ))}
+            })
+              .filter(([, v]) => v || v === 0)
+              .map(([k, v]) => (
+                <p key={k}>
+                  {k}　{v}
+                </p>
+              ))}
             <h3>{chosen?.runOnly ? "Run history" : members.get(a.e.agentId)?.depth ? "Subagent history" : "Session history"}</h3>
-            <small>
-              Message bodies and command arguments withheld for privacy.
-            </small>
             <Feed rows={a.session} pick={pick} />
           </dialog>
         )}

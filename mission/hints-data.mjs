@@ -10,7 +10,10 @@ import { inventory, userRoots, projectRoots, usesInLine, skillForRole } from "./
 import { WORKFLOW_MARKERS, actionsFromRows, buildWorkflow } from "./workflow.mjs";
 import { claudeTitle, title } from "./sources.mjs";
 import { dispatchLogPath, scoreRows } from "./team.mjs";
-import { facets, sessionHints, aggregateHints, commandVerbs, actionCommands, candidates } from "./hints.mjs";
+import { facets, sessionHints, aggregateHints, actionSteps, candidates, refineCandidates } from "./hints.mjs";
+import { scanFile, prices as priceTable } from "./usage-data.mjs";
+import { runMetrics, aggregate } from "./rightsize.mjs";
+import { normalizeModel, tokens, add, emptyUsage } from "./usage.mjs";
 
 const TTL_MS = 60 * 1000;
 const MAX_SESSIONS = 300;
@@ -450,12 +453,9 @@ export async function skillHints(home = homedir(), days = Number(process.env.MIS
       const wf = buildWorkflow(actions, { coordinator: s.source });
       const hints = sessionHints({ facets: f, workflow: wf, source: s.source, installed });
 
+      // Shell commands plus skill, subagent and connector (MCP) calls, in order.
       const verbs = [];
-      for (const a of actions) {
-        for (const cmd of actionCommands(a)) {
-          verbs.push(...commandVerbs(cmd));
-        }
-      }
+      for (const a of actions) verbs.push(...actionSteps(a));
 
       perSession.push({
         key: s.key,
@@ -479,15 +479,23 @@ export async function skillHints(home = homedir(), days = Number(process.env.MIS
 
     const items = aggregateHints(perSession, installed, { days, advisorUsed, scanComplete: pending === 0 });
     const installedSet = new Set(installed.map((s) => s.name.toLowerCase()));
-    const cands = candidates(perSession).map((c) => {
+    const mined = candidates(perSession, { limit: 80 });
+    const refined = refineCandidates(mined, installed);
+    const mark = (c) => {
       const draftName = (c.draft?.name || c.name || "").toLowerCase();
       return installedSet.has(draftName) ? { ...c, installed: true } : c;
-    });
+    };
+    const cands = refined.candidates.map(mark);
     const result = {
       days,
       sessions: perSession.length,
       items,
       candidates: cands,
+      // Suggestions an installed skill already seems to cover, and counts of what was filtered out.
+      covered: refined.covered,
+      filtered: refined.hidden,
+      // Step patterns only (no session titles), used for AI skill ideas.
+      patterns: mined.slice(0, 30).map((c) => ({ steps: c.steps, sessions: c.sessions, occurrences: c.occurrences })),
       scan: { complete: pending === 0, pending },
     };
     if (gen === cacheGen) {
@@ -507,4 +515,103 @@ export async function skillHints(home = homedir(), days = Number(process.env.MIS
   } finally {
     if (inFlight.get(key) === entry) inFlight.delete(key);
   }
+}
+
+// ---- modelRightsize(home, days) cached 60 s ----
+// Per run (main session log or subagent log): work done (edits, files, tool
+// calls) and tokens by model, then rightsize.mjs flags light work on top-tier models.
+const DAY_MS = 864e5;
+const rightsizeCache = new Map(); // key -> { at, promise }
+
+function usageInWindow(path, host, since) {
+  const f = scanFile(path, host);
+  if (!f) return null;
+  const byModel = new Map();
+  for (const b of f.buckets.values()) {
+    if (b.day * DAY_MS < since - DAY_MS) continue;
+    const m = normalizeModel(b.model);
+    if (!m) continue;
+    add(byModel.get(m) || byModel.set(m, emptyUsage()).get(m), b);
+  }
+  let best = null;
+  for (const [model, usage] of byModel) if (!best || tokens(usage) > tokens(best.usage)) best = { model, usage };
+  return best;
+}
+
+function agentTypeOf(subPath) {
+  try {
+    const meta = JSON.parse(fs.readFileSync(subPath.replace(/\.jsonl$/i, ".meta.json"), "utf8"));
+    const t = typeof meta?.agentType === "string" ? meta.agentType.trim() : "";
+    return /^[\w.:-]{1,64}$/.test(t) ? t : null;
+  } catch {
+    return null;
+  }
+}
+
+export function modelRightsize(home = homedir(), days = 30) {
+  const key = envKey(home) + "\0" + days;
+  const hit = rightsizeCache.get(key);
+  if (hit && Date.now() - hit.at < TTL_MS) return hit.promise;
+  const promise = (async () => {
+    const since = Date.now() - days * DAY_MS;
+    const sessions = discoverSessions(home, since);
+    const codexNames = readCodexTitles(home);
+    const budget = { remaining: BYTE_CAP };
+    const { prices: table } = priceTable(home);
+    const runs = [];
+    let pending = 0;
+    for (const s of sessions) {
+      const host = s.source === "Claude Code" ? "claude" : "codex";
+      let main;
+      try {
+        main = await scanLogFile(s.path, s.size, budget);
+      } catch {
+        continue;
+      }
+      if (main.truncated) {
+        pending++;
+        continue;
+      }
+      let label = null;
+      try {
+        if (s.source === "Claude Code") label = claudeTitle(s.path, s.size, s.mtimeMs);
+        else {
+          const ref = basename(s.path).match(/[a-f0-9-]{32,36}(?=\.jsonl$)/i)?.[0];
+          label = (ref && codexNames.get(ref)) || null;
+        }
+      } catch {}
+      const u = usageInWindow(s.path, host, since);
+      if (u) runs.push({ kind: "main", key: s.key, title: label, source: s.source, model: u.model, usage: u.usage, metrics: runMetrics(main.actions) });
+      for (const sub of s.subagents) {
+        try {
+          const r = await scanLogFile(sub.path, sub.size, budget);
+          if (r.truncated) continue;
+          const su = usageInWindow(sub.path, "claude", since);
+          if (su)
+            runs.push({
+              kind: "subagent",
+              key: hash(sub.path),
+              parentKey: s.key,
+              title: label,
+              source: s.source,
+              agentType: agentTypeOf(sub.path),
+              model: su.model,
+              usage: su.usage,
+              metrics: runMetrics(r.actions),
+            });
+        } catch {}
+      }
+      await new Promise((r) => setImmediate(r));
+    }
+    return { days, sessions: sessions.length, scan: { complete: pending === 0, pending }, ...aggregate(runs, table) };
+  })();
+  rightsizeCache.set(key, { at: Date.now(), promise });
+  // While logs are still being read, let the next request start a fresh pass soon.
+  promise.then(
+    (r) => {
+      if (!r.scan.complete) rightsizeCache.set(key, { at: Date.now() - TTL_MS + 4000, promise });
+    },
+    () => rightsizeCache.delete(key),
+  );
+  return promise;
 }

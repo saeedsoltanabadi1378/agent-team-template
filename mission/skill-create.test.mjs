@@ -284,11 +284,11 @@ test(
     const now = new Date().toISOString();
     const mkSession = (idx) => {
       const lines = [
-        { timestamp: now, type: "assistant", message: { content: [{ type: "tool_use", id: "1", name: "Bash", input: { command: "git add ." } }] } },
+        { timestamp: now, type: "assistant", message: { content: [{ type: "tool_use", id: "1", name: "Bash", input: { command: "docker build ." } }] } },
         { timestamp: now, type: "user", message: { content: [{ type: "tool_result", tool_use_id: "1", content: "ok" }] } },
-        { timestamp: now, type: "assistant", message: { content: [{ type: "tool_use", id: "2", name: "Bash", input: { command: "git commit -m ok" } }] } },
+        { timestamp: now, type: "assistant", message: { content: [{ type: "tool_use", id: "2", name: "Bash", input: { command: "npm test" } }] } },
         { timestamp: now, type: "user", message: { content: [{ type: "tool_result", tool_use_id: "2", content: "ok" }] } },
-        { timestamp: now, type: "assistant", message: { content: [{ type: "tool_use", id: "3", name: "Bash", input: { command: "git push" } }] } },
+        { timestamp: now, type: "assistant", message: { content: [{ type: "tool_use", id: "3", name: "Bash", input: { command: "git commit -m ok" } }] } },
         { timestamp: now, type: "user", message: { content: [{ type: "tool_result", tool_use_id: "3", content: "ok" }] } },
       ];
       fs.writeFileSync(join(projDir, `s${idx}.jsonl`), lines.map((l) => JSON.stringify(l)).join("\n") + "\n");
@@ -298,14 +298,14 @@ test(
     mkSession(3);
 
     const before = await skillHints(home, 30);
-    const candBefore = before.candidates.find((c) => c.name === "git-add-commit-push");
+    const candBefore = before.candidates.find((c) => c.name === "docker-build-npm-test-git-commit");
     assert.ok(candBefore);
     assert.equal(candBefore.installed, undefined);
 
-    await createSkill(home, VALID_INPUT);
+    await createSkill(home, { ...VALID_INPUT, name: "docker-build-npm-test-git-commit" });
 
     const after = await skillHints(home, 30);
-    const candAfter = after.candidates.find((c) => c.name === "git-add-commit-push");
+    const candAfter = after.candidates.find((c) => c.name === "docker-build-npm-test-git-commit");
     assert.ok(candAfter);
     assert.equal(candAfter.installed, true);
   }),
