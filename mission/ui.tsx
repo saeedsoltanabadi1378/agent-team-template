@@ -8,10 +8,10 @@ import { ModelsPage, SessionModelTip } from "./models";
 import { ReportPage } from "./report";
 import { SettingsDialog } from "./settings";
 import { SetupPage } from "./setup";
+import { Sidebar, PageHeader, ShellLead, Modal, useMedia, useOverlay } from "./shell";
 import React, { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
-  Radar,
   Activity,
   Search,
   Users,
@@ -21,8 +21,6 @@ import {
   TriangleAlert,
   Folder,
   X,
-  Terminal,
-  Menu,
   Pencil,
   Ticket,
   Bot,
@@ -30,13 +28,11 @@ import {
   ListTree,
   Inbox,
   ChevronRight,
-  Sparkles,
-  Gauge,
-  ClipboardList,
-  Settings,
-  Wrench,
+  PanelLeftOpen,
 } from "lucide-react";
-const colors = ["#ffa071", "#61ebbc", "#83b4ff", "#cb9aff", "#ffd374", "#9aa3ad"];
+const COLLAPSED = "mission.sidebarCollapsed";
+// One colour per provider, from the theme tokens.
+const colors = ["var(--orange)", "var(--accent)", "var(--info)", "var(--purple)", "var(--warn)", "var(--text-muted)"];
 const clock = (t) => new Date(t).toLocaleTimeString("en-GB");
 const duration = (t) =>
   Math.floor(t / 60000) + "m " + Math.floor((t / 1000) % 60) + "s";
@@ -366,6 +362,8 @@ function App() {
     };
   }, [key]);
   const [term, findSession] = useState("");
+  // T3 keeps its own copy of the CLI sessions it drives, so the list can show one side.
+  const [source, setSource] = useState("All");
   const [aliases, rename] = useState(() => {
     try {
       return JSON.parse(localStorage.getItem("mission.names") || "{}");
@@ -373,7 +371,20 @@ function App() {
       return {};
     }
   });
-  const [sidebar, showSidebar] = useState(false); // drawer, below 1100px only
+  const [listOpen, showList] = useState(false); // list drawer, below 900px only
+  // Desktop preference only; on tablets the sidebar is a rail with a passing flyout.
+  const [collapsed, setCollapsed] = useState(() => {
+    try {
+      return localStorage.getItem(COLLAPSED) === "1";
+    } catch {
+      return false;
+    }
+  });
+  const [flyout, setFlyout] = useState(false);
+  const [searchFocus, setSearchFocus] = useState(0);
+  const narrow = useMedia("(max-width: 1099.98px)"),
+    drawerList = useMedia("(max-width: 899.98px)"),
+    phone = useMedia("(max-width: 759.98px)");
   const [tab, setTab] = useState(() => localStorage.getItem("mission.tab") || "overview");
   const att = useAttention(false);
   const searchBox = React.useRef(null);
@@ -388,23 +399,12 @@ function App() {
       localStorage.setItem("mission.tab", t);
     } catch {}
   };
-  // Ctrl/Cmd+K: jump to the search box.
-  useEffect(() => {
-    const k = (e) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
-        e.preventDefault();
-        showSidebar(true);
-        setTimeout(() => searchBox.current?.focus(), 0);
-      }
-    };
-    window.addEventListener("keydown", k);
-    return () => window.removeEventListener("keydown", k);
-  }, []);
   const catalog = data.catalog || [];
   const current = catalog.find((c) => c.key === key);
   const matches = React.useMemo(
     () =>
       catalog.filter((c) =>
+        (source === "All" || (c.name === "T3") === (source === "T3")) &&
         [
           c.ref,
           c.key,
@@ -419,11 +419,12 @@ function App() {
           .toLowerCase()
           .includes(term.trim().toLowerCase()),
       ),
-    [catalog, aliases, term],
+    [catalog, aliases, term, source],
   );
   const openSession = React.useCallback((id) => {
     location.hash = id;
-    showSidebar(false);
+    showList(false);
+    setFlyout(false);
     window.scrollTo(0, 0);
   }, []);
   const ticketId = key.startsWith("ticket:") ? key.slice(7) : null;
@@ -519,7 +520,8 @@ function App() {
     else if (v === "models") location.hash = "models";
     else if (v === "tickets") location.hash = localStorage.getItem("mission.lastTicket") || "tickets";
     else location.hash = localStorage.getItem("mission.lastSession") || catalog[0]?.key || "";
-    showSidebar(false);
+    showList(false);
+    setFlyout(false);
   };
   const flags = att.bySession;
   const status =
@@ -555,92 +557,144 @@ function App() {
   };
   const title = current ? sessionName(current, aliases) : "Session";
   const railName = view === "tickets" ? "Tickets" : "Sessions";
-  const hasRail = view === "sessions" || view === "tickets";
+  const hasList = view === "sessions" || view === "tickets";
+  // Below 900px the ticket list sits in the page until a ticket is picked.
+  const ticketsHome = view === "tickets" && !ticketId;
+  const rail = phone || (narrow ? !flyout : collapsed);
+  const flyoutOpen = narrow && !phone && flyout;
+  const listOverlay = hasList && drawerList && listOpen && !ticketsHome;
   const model = threads[0]?.model || latest?.model;
+  const sidebarRef = React.useRef(null);
+  const listRef = React.useRef(null);
+  useOverlay(flyoutOpen, sidebarRef, () => setFlyout(false));
+  useOverlay(listOverlay, listRef, () => showList(false), ".list-trigger");
+  const toggleSidebar = () => {
+    if (narrow) return setFlyout(!flyout);
+    setCollapsed(!collapsed);
+    try {
+      localStorage.setItem(COLLAPSED, collapsed ? "0" : "1");
+    } catch {}
+  };
+  const openSettings = () => {
+    setFlyout(false);
+    showSettings(true);
+  };
+  // Ctrl/Cmd+K: jump to the search box of the current list (Sessions from anywhere else).
+  const shell = React.useRef({ hasList, drawerList, goto });
+  shell.current = { hasList, drawerList, goto };
+  useEffect(() => {
+    const k = (e) => {
+      if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== "k" || document.querySelector("dialog[open]")) return;
+      e.preventDefault();
+      const s = shell.current;
+      // Leaving a page from inside one of its fields would drop what was typed.
+      if (!s.hasList && e.target instanceof Element && e.target.matches("input, select, textarea")) return;
+      if (!s.hasList) s.goto("sessions");
+      setFlyout(false);
+      if (s.drawerList) showList(true);
+      setSearchFocus((n) => n + 1);
+    };
+    window.addEventListener("keydown", k);
+    return () => window.removeEventListener("keydown", k);
+  }, []);
+  // Declared after the overlay hooks so the search box wins over their first focus.
+  useEffect(() => {
+    if (!searchFocus || !searchBox.current) return;
+    searchBox.current.focus();
+    setSearchFocus(0);
+  }, [searchFocus, hasList, listOpen]);
+  useEffect(() => setFlyout(false), [narrow, phone, key]);
+  // The drawer closes on navigation and resizing, unless Ctrl+K is on its way to the search box.
+  useEffect(() => {
+    if (!searchFocus) showList(false);
+  }, [key, drawerList]);
+  const listTrigger = hasList && !ticketsHome && (
+    <button type="button" className="list-trigger small" aria-expanded={listOpen} onClick={() => showList(!listOpen)}>
+      <PanelLeftOpen size={14} aria-hidden="true" /> {railName}
+    </button>
+  );
   return (
-    <div className={"app" + (hasRail ? " has-rail" : "") + (sidebar ? " rail-open" : "")}>
+    <div className={"app" + (rail ? " sidebar-collapsed" : "") + (flyoutOpen ? " sidebar-flyout" : "") + (hasList ? " has-list" : "") + (listOpen ? " list-open" : "") + (ticketsHome ? " tickets-home" : "")}>
       <a
         className="skip"
         href="#content"
         onClick={(e) => {
           e.preventDefault();
-          document.getElementById("content")?.focus();
+          // On a phone's Tickets home the list is the page, and it sits before #content.
+          (ticketsHome && drawerList ? searchBox.current : document.getElementById("content"))?.focus();
         }}
       >
         Skip to content
       </a>
-      <header className="topbar">
-        {hasRail && (
-          <button className="icon menu" aria-label="Show list" aria-expanded={sidebar} onClick={() => showSidebar(!sidebar)}>
-            <Menu />
-          </button>
-        )}
-        <strong className="brand">
-          <Radar /> <span>Mission Control</span>
-        </strong>
-        <nav className="views" aria-label="Views">
-          {[
-            ["report", "Report", ClipboardList],
-            ["sessions", "Sessions", Terminal],
-            ["tickets", "Tickets", Ticket],
-            ["skills", "Skills", Sparkles],
-            ["models", "Models", Gauge],
-            ["advisors", "Advisors", Users],
-            ["setup", "Set up", Wrench],
-          ].filter(([id]) => (id !== "advisors" || hasAdvisors || view === "advisors") && (id !== "setup" || needsSetup || view === "setup")).map(([id, name, Icon]) => (
-            <button key={id} aria-current={view === id ? "page" : undefined} onClick={() => goto(id)}>
-              <Icon /> <span>{name}</span>
+      <Sidebar
+        ref={sidebarRef}
+        view={view}
+        rail={rail}
+        canToggle={!phone}
+        toggle={toggleSidebar}
+        goto={goto}
+        advisors={hasAdvisors || view === "advisors"}
+        setup={needsSetup || view === "setup"}
+        setupPending={needsSetup}
+        online={online}
+        bell={<AttentionBell att={att} openSession={openSession} known={known} rail={rail} />}
+        openSettings={openSettings}
+      />
+      {flyoutOpen && <div className="scrim" onClick={() => setFlyout(false)} />}
+      {listOverlay && <div className="scrim list-scrim" onClick={() => showList(false)} />}
+      {hasList && (
+        <nav ref={listRef} className="list-pane" aria-label={railName} inert={flyoutOpen}>
+          <div className="list-head">
+            <b>{railName}</b>
+            {view === "sessions" && <small>{matches.length}</small>}
+            <button type="button" className="icon close" aria-label="Hide list" onClick={() => showList(false)}>
+              <X />
             </button>
-          ))}
+          </div>
+          {view === "sessions" && (
+            <div className="seg source-filter" role="group" aria-label="Source">
+              {["All", "CLI", "T3"].map((s) => (
+                <button key={s} type="button" aria-pressed={source === s} onClick={() => setSource(s)}>
+                  {s}
+                </button>
+              ))}
+            </div>
+          )}
+          <label className="search">
+            <Search />
+            <input
+              ref={searchBox}
+              type="search"
+              aria-label={view === "tickets" ? "Find ticket" : "Find session"}
+              placeholder={view === "tickets" ? "Find ticket key" : "Find name, ID or date"}
+              value={term}
+              onChange={(e) => findSession(e.target.value)}
+              onKeyDown={(e) => {
+                // Escape clears the text first; only an empty box lets it close the drawer.
+                if (e.key !== "Escape" || !term) return;
+                e.preventDefault();
+                findSession("");
+              }}
+            />
+            <kbd>Ctrl K</kbd>
+          </label>
+          {view === "tickets" ? (
+            <TicketList open={openTicket} selected={ticketId || ""} term={term} />
+          ) : (
+            <SessionList
+              key={source}
+              entries={matches}
+              selected={key}
+              aliases={aliases}
+              openSession={openSession}
+              flags={flags}
+              minute={Math.floor(now / 60000)}
+            />
+          )}
         </nav>
-        <div className="top-right">
-          <span className={"live " + (online ? "on" : "off")} title={online ? "Updating every 2 seconds" : "Lost connection to the local server"}>
-            <i />
-            <span className="live-label">{online ? "Live" : "Reconnecting…"}</span>
-          </span>
-          <AttentionBell att={att} openSession={openSession} known={known} />
-          <button className="icon" aria-label="Settings" title="Settings" onClick={() => showSettings(true)}>
-            <Settings />
-          </button>
-        </div>
-      </header>
-      {hasRail && sidebar && <div className="scrim rail-scrim" onClick={() => showSidebar(false)} />}
-      {hasRail && (
-      <nav className="siderail" aria-label={railName}>
-        <div className="rail-head">
-          <b>{railName}</b>
-          {view === "sessions" && <small>{matches.length}</small>}
-          <button className="icon close" aria-label="Hide list" onClick={() => showSidebar(false)}>
-            <X />
-          </button>
-        </div>
-        <label className="search">
-          <Search />
-          <input
-            ref={searchBox}
-            type="search"
-            aria-label={view === "tickets" ? "Find ticket" : "Find session"}
-            placeholder={view === "tickets" ? "Find ticket key" : "Find name, ID or date"}
-            value={term}
-            onChange={(e) => findSession(e.target.value)}
-          />
-          <kbd>Ctrl K</kbd>
-        </label>
-        {view === "tickets" ? (
-          <TicketList open={openTicket} selected={ticketId || ""} term={term} />
-        ) : (
-          <SessionList
-            entries={matches}
-            selected={key}
-            aliases={aliases}
-            openSession={openSession}
-            flags={flags}
-            minute={Math.floor(now / 60000)}
-          />
-        )}
-      </nav>
       )}
-      <main id="content" tabIndex={-1} className="content">
+      <main id="content" tabIndex={-1} className="content" inert={flyoutOpen || listOverlay}>
+        <ShellLead.Provider value={listTrigger}>
         <AttentionBanner att={att} openSession={openSession} known={known} />
         {view === "skills" && (
           <SkillsPage
@@ -659,41 +713,47 @@ function App() {
             }}
           />
         )}
-        {view === "report" && <ReportPage openSession={openSession} goto={goto} openSettings={() => showSettings(true)} />}
+        {view === "report" && <ReportPage openSession={openSession} goto={goto} openSettings={openSettings} />}
         {view === "models" && <ModelsPage openSession={openSession} />}
         {view === "tickets" &&
           (ticketId ? (
             <TicketView id={ticketId} openSession={openSession} />
           ) : (
-            <div className="placeholder">
-              <Ticket size={28} />
-              <h1>Pick a ticket</h1>
-              <p>Each ticket gathers its sessions, pull requests and plan folder.</p>
-            </div>
+            <>
+              <PageHeader title="Tickets" subtitle="Each ticket gathers its sessions, pull requests and plan folder." />
+              <div className="placeholder tickets-pick">
+                <Ticket size={28} />
+                <h2>Pick a ticket</h2>
+              </div>
+            </>
           ))}
         {view === "sessions" && (
           <>
-            <div className="session-header">
-              <div className="title-row">
-                <h1 title={title}>{title}</h1>
-                {status && <span className={"badge " + status}>{STATE_LABEL[status]}</span>}
-                {current && <TicketChips text={aliases[key] || current.title} open={openTicket} />}
-                {current && (
-                  <span className="actions">
-                    <button className="ghost small" onClick={renameSession}>
-                      <Pencil /> Rename
-                    </button>
+            <PageHeader
+              title={title}
+              badge={
+                <>
+                  {status && <span className={"badge " + status}>{STATE_LABEL[status]}</span>}
+                  {current && <TicketChips text={aliases[key] || current.title} open={openTicket} />}
+                </>
+              }
+              actions={
+                current && (
+                  <button type="button" className="ghost small" onClick={renameSession}>
+                    <Pencil size={14} aria-hidden="true" /> Rename
+                  </button>
+                )
+              }
+              meta={
+                <>
+                  <span>
+                    <Folder size={14} /> {latest?.project || "Project not reported"}
                   </span>
-                )}
-              </div>
-              <div className="meta-row">
-                <span>
-                  <Folder size={14} /> {latest?.project || "Project not reported"}
-                </span>
-                {model && <span className="mono">{model}</span>}
-                {started && <span title={new Date(started).toLocaleString()}>started {ago(started, now)}</span>}
-              </div>
-            </div>
+                  {model && <span className="mono">{model}</span>}
+                  {started && <span title={new Date(started).toLocaleString()}>started {ago(started, now)}</span>}
+                </>
+              }
+            />
             {data.warnings.map((w) => (
               <p className="notice" key={w}>
                 {w}
@@ -761,8 +821,10 @@ function App() {
                     <>
                       <SessionAttention att={att} session={key} known={known} />
                       <SessionTeam threads={threads} agents={agents} pick={pick} />
-                      <SessionTips items={data.key === key ? data.details?.hints?.items : undefined} />
-                      <SessionModelTip session={key} />
+                      <div className="tip-pair">
+                        <SessionTips items={data.key === key ? data.details?.hints?.items : undefined} />
+                        <SessionModelTip session={key} />
+                      </div>
                       <RunHistory total={total} rows={rows} lane={lane} pick={pick} limit={10} more={() => chooseTab("activity")} />
                       {!total.length && (
                         <p className="empty-line">
@@ -795,46 +857,42 @@ function App() {
             )}
           </>
         )}
-        {settingsOpen && (
-          <SettingsDialog
-            onClose={() => showSettings(false)}
-            openSetup={() => {
-              showSettings(false);
-              goto("setup");
-            }}
-          />
-        )}
-        {a && (
-          <dialog
-            ref={(el) => {
-              if (el && !el.open) el.showModal();
-            }}
-            onCancel={() => pick("")}
-          >
-            <button style={{ float: "right" }} aria-label="Close" onClick={() => pick("")}>
-              <X />
-            </button>
-            <h2 style={{ color: a.color }}>{a.name}</h2>
-            {Object.entries({
-              Status: a.e?.runStatus || members.get(a.e.agentId)?.status || a.state,
-              Model: a.e?.model || a.model,
-              Activity: action(a.e),
-              Skill: a.e?.skill,
-              Started: a.e?.interval?.from ? new Date(a.e.interval.from).toLocaleString() : undefined,
-              Finished: a.e?.interval?.to ? new Date(a.e.interval.to).toLocaleString() : undefined,
-              Tokens: a.session.find((r) => r.tokens != null)?.tokens,
-            })
-              .filter(([, v]) => v || v === 0)
-              .map(([k, v]) => (
-                <p key={k}>
-                  {k}　{v}
-                </p>
-              ))}
-            <h3>{chosen?.runOnly ? "Run history" : members.get(a.e.agentId)?.depth ? "Subagent history" : "Session history"}</h3>
-            <Feed rows={a.session} pick={pick} />
-          </dialog>
-        )}
+        </ShellLead.Provider>
       </main>
+      {settingsOpen && (
+        <SettingsDialog
+          onClose={() => showSettings(false)}
+          openSetup={() => {
+            showSettings(false);
+            goto("setup");
+          }}
+        />
+      )}
+      {a && (
+        <Modal className="run-dialog" aria-label={a.name} onClose={() => pick("")}>
+          <button type="button" className="icon close-x" aria-label="Close" onClick={() => pick("")}>
+            <X />
+          </button>
+          <h2 style={{ color: a.color }}>{a.name}</h2>
+          {Object.entries({
+            Status: a.e?.runStatus || members.get(a.e.agentId)?.status || a.state,
+            Model: a.e?.model || a.model,
+            Activity: action(a.e),
+            Skill: a.e?.skill,
+            Started: a.e?.interval?.from ? new Date(a.e.interval.from).toLocaleString() : undefined,
+            Finished: a.e?.interval?.to ? new Date(a.e.interval.to).toLocaleString() : undefined,
+            Tokens: a.session.find((r) => r.tokens != null)?.tokens,
+          })
+            .filter(([, v]) => v || v === 0)
+            .map(([k, v]) => (
+              <p key={k}>
+                {k}　{v}
+              </p>
+            ))}
+          <h3>{chosen?.runOnly ? "Run history" : members.get(a.e.agentId)?.depth ? "Subagent history" : "Session history"}</h3>
+          <Feed rows={a.session} pick={pick} />
+        </Modal>
+      )}
     </div>
   );
 }

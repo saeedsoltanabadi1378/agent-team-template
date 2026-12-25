@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Check, Loader2, Terminal, Copy, ExternalLink, RefreshCw, TriangleAlert, KeyRound, FolderGit2, Route, Users, PackageCheck, Cpu, LogIn, CircleDashed, Sparkles } from "lucide-react";
+import { PageHeader } from "./shell";
 
 // First-run setup (GET /setup, POST /setup/*): find the agent CLIs, sign in, install the team
 // skills and rules, write advisor routes, check the coordinator, and a few optional extras.
@@ -502,12 +503,10 @@ export function SetupPage({ goto }: { goto: (v: string) => void }) {
   const installed = state.install.skills;
   return (
     <div className="setup-page">
-      <div className="session-header">
-        <div className="title-row">
-          <h1>Set up</h1>
-        </div>
-        <p className="meta-row">Connect the agent CLIs on this computer and install the team workflow. Each step says what it changes before it changes it, and you can come back here any time from Settings.</p>
-      </div>
+      <PageHeader
+        title="Set up"
+        subtitle="Connect the agent CLIs on this computer and install the team workflow. Each step says what it changes before it changes it, and you can come back here any time from Settings."
+      />
       <ol className="setup-steps">
         <Step n={1} title="This computer" icon={Cpu} done={prereqOk}>
           <ul className="setup-list">

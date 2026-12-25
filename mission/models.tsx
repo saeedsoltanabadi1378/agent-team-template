@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { Gauge, ChevronDown, Copy, Check, Bot, Terminal, Info, Wrench, Undo2, Loader2, FileCode } from "lucide-react";
+import { PageHeader } from "./shell";
 
 // Model right-sizing (GET /models/rightsize): light work done on a top-tier
 // model, and what one tier down would have cost.
@@ -167,8 +168,27 @@ function FixItem({ f, days, update }: { f: any; days: number; update: (fixes: an
       : f.kind === "agent-model"
         ? "Changes the model in"
         : "Adds this profile to the end of";
+  const failed = error && (
+    <p className="idea-error" role="alert">
+      {error}
+    </p>
+  );
+  if (f.applied)
+    return (
+      <li className="fix applied">
+        <b>{f.title}</b>
+        <code>{f.path}</code>
+        <span className="fix-done">
+          <Check size={14} aria-hidden="true" /> Applied{f.appliedAt ? " " + new Date(f.appliedAt).toLocaleDateString() : ""}
+        </span>
+        <button type="button" className="ghost small" disabled={busy} aria-label={"Undo: " + f.title} onClick={() => send("undo")}>
+          {busy ? <Loader2 size={14} className="spin" aria-hidden="true" /> : <Undo2 size={14} aria-hidden="true" />} Undo
+        </button>
+        {failed}
+      </li>
+    );
   return (
-    <li className={"fix" + (f.applied ? " applied" : "")}>
+    <li className="fix">
       <div className="fix-head">
         <b>{f.title}</b>
         <small className="muted">{f.why}</small>
@@ -178,22 +198,9 @@ function FixItem({ f, days, update }: { f: any; days: number; update: (fixes: an
       </p>
       <ChangePreview f={f} />
       {f.note && <p className="muted small-print">{f.note}</p>}
-      {error && (
-        <p className="idea-error" role="alert">
-          {error}
-        </p>
-      )}
+      {failed}
       <div className="fix-actions">
-        {f.applied ? (
-          <>
-            <span className="fix-done">
-              <Check size={14} aria-hidden="true" /> Applied{f.appliedAt ? " " + new Date(f.appliedAt).toLocaleDateString() : ""} · new sessions use it
-            </span>
-            <button type="button" className="ghost small" disabled={busy} onClick={() => send("undo")}>
-              {busy ? <Loader2 size={14} className="spin" aria-hidden="true" /> : <Undo2 size={14} aria-hidden="true" />} Undo
-            </button>
-          </>
-        ) : f.blocked ? (
+        {f.blocked ? (
           <p className="notice">{f.blocked}</p>
         ) : confirm ? (
           <>
@@ -221,24 +228,29 @@ function Fixes({ days }: { days: number }) {
   const { fixes, setFixes, error } = useFixes(days);
   if (error) return <p className="notice">{error}</p>;
   if (!fixes) return <p className="empty-line">Working out recommended changes…</p>;
-  const todo = fixes.filter((f) => !f.applied).length;
+  // Changes that can be made come first; blocked ones after them.
+  const todo = fixes.filter((f) => !f.applied).sort((a, b) => Number(!!a.blocked) - Number(!!b.blocked));
+  const applied = fixes.filter((f) => f.applied);
+  const item = (f: any) => <FixItem key={f.id} f={f} days={days} update={setFixes} />;
   return (
     <section className="card fixes" aria-label="Recommended changes">
       <h2 className="card-title">
-        <Wrench size={16} aria-hidden="true" /> Recommended changes <small>{todo}</small>
+        <Wrench size={16} aria-hidden="true" /> Recommended changes <small>{todo.length}</small>
       </h2>
       <p className="muted small-print">
         Each change is one small edit to one file, shown exactly below. Nothing is written until you confirm, and Undo removes only what was added. Changes apply to new
         sessions.
       </p>
-      {fixes.length ? (
-        <ul className="fix-list">
-          {fixes.map((f) => (
-            <FixItem key={f.id} f={f} days={days} update={setFixes} />
-          ))}
-        </ul>
+      {todo.length ? (
+        <ul className="fix-list">{todo.map(item)}</ul>
       ) : (
-        <p className="empty-line">Nothing to change — your models already fit the work.</p>
+        <p className="empty-line">{applied.length ? "All recommended changes are applied." : "Nothing to change — your models already fit the work."}</p>
+      )}
+      {applied.length > 0 && (
+        <div className="fix-applied">
+          <h3 className="side-h">Applied ({applied.length})</h3>
+          <ul className="fix-list">{applied.map(item)}</ul>
+        </div>
       )}
     </section>
   );
@@ -250,9 +262,9 @@ export function ModelsPage({ openSession }: { openSession: (k: string) => void }
   const t = data?.totals;
   return (
     <div className="models-page">
-      <div className="session-header">
-        <div className="title-row">
-          <h1>Models</h1>
+      <PageHeader
+        title="Models"
+        actions={
           <span className="seg" role="group" aria-label="Time window">
             {[7, 30, 90].map((d) => (
               <button key={d} type="button" aria-pressed={days === d} onClick={() => setDays(d)}>
@@ -260,9 +272,9 @@ export function ModelsPage({ openSession }: { openSession: (k: string) => void }
               </button>
             ))}
           </span>
-        </div>
-        <p className="meta-row">Work that a smaller model could have done: quick questions, reading, searching and one-file fixes that ran on a top-tier model.</p>
-      </div>
+        }
+        subtitle="Work that a smaller model could have done: quick questions, reading, searching and one-file fixes that ran on a top-tier model."
+      />
       {!data ? (
         <p className="empty-line">Reading your session logs… the first pass can take a minute.</p>
       ) : data.error ? (
@@ -309,41 +321,43 @@ export function ModelsPage({ openSession }: { openSession: (k: string) => void }
           </div>
           <Fixes days={days} />
           <h2 className="section-h">Details</h2>
-          <section className="card" aria-label="Subagents">
-            <h2 className="card-title">
-              <Bot size={16} aria-hidden="true" /> Subagents <small>{data.subagents.length}</small>
-            </h2>
-            <p className="muted small-print">
-              Subagents follow your instructions, so a rule in <code>CLAUDE.md</code> (see Recommended changes above) is the easiest win.
-            </p>
-            {data.subagents.length ? (
-              <ul className="rs-list">
-                {data.subagents.map((g: any) => (
-                  <Group key={g.agentType + g.model} g={g} kind="subagent" openSession={openSession} />
-                ))}
-              </ul>
-            ) : (
-              <p className="empty-line">Subagents already run on fitting models.</p>
-            )}
-          </section>
-          <section className="card" aria-label="Main sessions">
-            <h2 className="card-title">
-              <Terminal size={16} aria-hidden="true" /> Main sessions <small>{data.main.length}</small>
-            </h2>
-            <p className="muted small-print">
-              For a quick question or a one-file fix, start the session on a smaller model — <code>/model sonnet</code> in Claude Code or <code>codex -m gpt-6.2-sol</code> — and
-              switch back for bigger work.
-            </p>
-            {data.main.length ? (
-              <ul className="rs-list">
-                {data.main.map((g: any) => (
-                  <Group key={g.model} g={g} kind="main" openSession={openSession} />
-                ))}
-              </ul>
-            ) : (
-              <p className="empty-line">Your sessions already use fitting models.</p>
-            )}
-          </section>
+          <div className="rs-pair">
+            <section className="card" aria-label="Subagents">
+              <h2 className="card-title">
+                <Bot size={16} aria-hidden="true" /> Subagents <small>{data.subagents.length}</small>
+              </h2>
+              <p className="muted small-print">
+                Subagents follow your instructions, so a rule in <code>CLAUDE.md</code> (see Recommended changes above) is the easiest win.
+              </p>
+              {data.subagents.length ? (
+                <ul className="rs-list">
+                  {data.subagents.map((g: any) => (
+                    <Group key={g.agentType + g.model} g={g} kind="subagent" openSession={openSession} />
+                  ))}
+                </ul>
+              ) : (
+                <p className="empty-line">Subagents already run on fitting models.</p>
+              )}
+            </section>
+            <section className="card" aria-label="Main sessions">
+              <h2 className="card-title">
+                <Terminal size={16} aria-hidden="true" /> Main sessions <small>{data.main.length}</small>
+              </h2>
+              <p className="muted small-print">
+                For a quick question or a one-file fix, start the session on a smaller model — <code>/model sonnet</code> in Claude Code or <code>codex -m gpt-6.2-sol</code> — and
+                switch back for bigger work.
+              </p>
+              {data.main.length ? (
+                <ul className="rs-list">
+                  {data.main.map((g: any) => (
+                    <Group key={g.model} g={g} kind="main" openSession={openSession} />
+                  ))}
+                </ul>
+              ) : (
+                <p className="empty-line">Your sessions already use fitting models.</p>
+              )}
+            </section>
+          </div>
           <details className="card rs-how">
             <summary>
               <Info size={14} aria-hidden="true" /> How this is worked out

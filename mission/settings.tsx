@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { X, Bell, ShieldCheck, Route, Send, Loader2, Check, Wrench } from "lucide-react";
+import { Modal } from "./shell";
 
 // Settings (GET/POST /settings): notifications, reading your messages for learned
 // rules, and auto-routing advisors around usage limits.
@@ -88,14 +89,7 @@ export function SettingsDialog({ onClose, openSetup }: { onClose: () => void; op
       .then((d) => setTest(d.sent || {}), () => setTest({ error: true }));
   };
   return (
-    <dialog
-      className="settings"
-      ref={(el) => {
-        if (el && !el.open) el.showModal();
-      }}
-      onCancel={onClose}
-      aria-labelledby="settings-title"
-    >
+    <Modal className="settings" onClose={onClose} aria-labelledby="settings-title">
       <button className="icon close-x" aria-label="Close" onClick={onClose}>
         <X />
       </button>
@@ -182,6 +176,6 @@ export function SettingsDialog({ onClose, openSetup }: { onClose: () => void; op
           {error && <p className="notice">{error}</p>}
         </>
       )}
-    </dialog>
+    </Modal>
   );
 }

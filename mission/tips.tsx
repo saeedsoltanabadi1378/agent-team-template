@@ -121,7 +121,7 @@ function TipItem({ t, openSession, dismiss }: { t: Tip; openSession?: (k: string
 }
 
 // Skills page: tips across every session in the window.
-export function SkillTips({ items, days, scan, openSession }: { items: Tip[] | undefined; days?: number; scan?: { complete: boolean; pending: number }; openSession: (k: string) => void }) {
+export function SkillTips({ items, error, days, scan, openSession }: { items: Tip[] | undefined; error?: string; days?: number; scan?: { complete: boolean; pending: number }; openSession: (k: string) => void }) {
   const store = useDismissed();
   const all = Array.isArray(items) ? items : [];
   const unused = all.filter((t) => t.rule === "unused" && t.skill);
@@ -129,6 +129,7 @@ export function SkillTips({ items, days, scan, openSession }: { items: Tip[] | u
   const shown = tips.filter((t) => !store.hidden(t)).sort((a, b) => (a.level === b.level ? 0 : a.level === "warn" ? -1 : 1));
   const hiddenIds = [...tips, ...unused].filter((t) => store.hidden(t)).map((t) => t.id);
   const unusedShown = unused.filter((t) => !store.hidden(t));
+  const [expanded, setExpanded] = useState(false);
   return (
     <section className="card" aria-label="Tips for your skills">
       <h2 className="card-title">
@@ -143,14 +144,23 @@ export function SkillTips({ items, days, scan, openSession }: { items: Tip[] | u
         Where your sessions{days ? ` in the last ${days} days` : ""} skipped a skill that fits the work. Copy an instruction into your prompt or CLAUDE.md / AGENTS.md.
         {scan && !scan.complete && ` Still reading logs (${scan.pending} sessions left), so counts will grow.`}
       </p>
-      {shown.length ? (
+      {error ? (
+        <p className="empty-line">Tips could not be loaded.</p>
+      ) : !items ? (
+        <p className="empty-line">Looking for tips in your sessions…</p>
+      ) : shown.length ? (
         <ul className="tip-list">
-          {shown.map((t) => (
+          {(expanded ? shown : shown.slice(0, 3)).map((t) => (
             <TipItem key={t.id} t={t} openSession={openSession} dismiss={() => store.dismiss(t)} />
           ))}
         </ul>
       ) : (
         <p className="empty-line">No tips right now — your sessions use the skills that fit their work.</p>
+      )}
+      {shown.length > 3 && (
+        <button type="button" className="link tip-more" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+          {expanded ? "Show fewer tips" : `Show all ${shown.length} tips`}
+        </button>
       )}
       {unusedShown.length > 0 && (
         <div className="tip-unused">

@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { ArrowLeft, FolderOpen, Activity, Route, FileText, Lightbulb, Link2, Copy as CopyIcon, Check, ExternalLink } from "lucide-react";
 import { Markdown } from "./plan";
+import { PageHeader } from "./shell";
 
 // Full view of one skill: rendered instructions, where it is installed,
 // how it was used, related tips, and its advisor models when it is an advisor role.
@@ -27,12 +28,16 @@ export function splitFrontmatter(text: string) {
   return { fields, body: text.slice(m[0].length) };
 }
 
-function useSkillText(id: string) {
+// Used in sessions but not on disk here: a CLI's own skills and plugin skills.
+export const builtIn = (s: any) => s.scope === "plugin" || !s.installs?.length;
+
+function useSkillText(id: string | null) {
   const [text, setText] = useState<string | null>(null);
   const [error, setError] = useState("");
   useEffect(() => {
     setText(null);
     setError("");
+    if (!id) return;
     fetch("/skill?id=" + encodeURIComponent(id))
       .then((r) => r.json())
       .then((d) => (d.text != null ? setText(d.text) : setError(d.error || "SKILL.md unavailable")))
@@ -88,7 +93,8 @@ export function SkillDetail({
   openSession: (k: string) => void;
   openAdvisors: () => void;
 }) {
-  const { text, error } = useSkillText(s.id);
+  const shipped = builtIn(s);
+  const { text, error } = useSkillText(shipped ? null : s.id);
   const chain = useAdvisorChain(s.name);
   const [raw, setRaw] = useState(false);
   const { fields, body } = splitFrontmatter(text || "");
@@ -96,46 +102,56 @@ export function SkillDetail({
   const u = s.usage || {};
   const sessions: any[] = Array.isArray(u.sessions) ? u.sessions : [];
   const related = (tips || []).filter((t) => t.skill === s.name || (t.rule === "read-not-invoked" && (t.evidence || []).some((e: any) => e.label === s.name)));
-  const hosts = [...new Set((s.installs || []).map((i: any) => i.host))];
+  // The home folder can be scanned as a project too, which lists the same install twice.
+  const installs: any[] = [...new Map<string, any>((s.installs || []).map((i: any) => [i.host + "\n" + i.path, i])).values()];
+  const hosts = [...new Set(installs.map((i) => i.host))];
   return (
     <div className="skill-detail">
       <button type="button" className="link back" onClick={back}>
         <ArrowLeft size={14} aria-hidden="true" /> All skills
       </button>
-      <div className="session-header">
-        <div className="title-row">
-          <h1>{s.name}</h1>
-          <span className="badge idle">{s.scope === "project" ? "Project" + (s.project ? " · " + s.project : "") : "User"}</span>
-          {s.template && <span className="badge running">Team template</span>}
-        </div>
-        {s.description && <p className="skill-detail-desc">{s.description}</p>}
-        <div className="meta-row">
-          <span>
-            {(u.invoked || 0) + (u.advisor || 0)
-              ? `Used ${(u.invoked || 0) + (u.advisor || 0)}× in 90 days` + (u.advisor ? ` (${u.advisor} as advisor)` : "")
-              : u.read
-                ? `Only opened as a file (${u.read}×) in 90 days`
-                : "Not used in 90 days"}
-          </span>
-          {u.last ? <span>last used {ago(u.last)}</span> : null}
-          {s.lines ? <span>{s.lines} lines</span> : null}
-          {s.modified ? <span title={new Date(s.modified).toLocaleString()}>edited {ago(s.modified)}</span> : null}
-        </div>
-      </div>
+      <PageHeader
+        title={s.name}
+        badge={
+          <>
+            <span className="badge idle">{shipped ? "Built-in" : s.scope === "project" ? "Project" + (s.project ? " · " + s.project : "") : "User"}</span>
+            {s.template && <span className="badge running">Team template</span>}
+          </>
+        }
+        subtitle={s.description}
+        meta={
+          <>
+            <span>
+              {(u.invoked || 0) + (u.advisor || 0)
+                ? `Used ${(u.invoked || 0) + (u.advisor || 0)}× in 90 days` + (u.advisor ? ` (${u.advisor} as advisor)` : "")
+                : u.read
+                  ? `Only opened as a file (${u.read}×) in 90 days`
+                  : "Not used in 90 days"}
+            </span>
+            {u.last ? <span>last used {ago(u.last)}</span> : null}
+            {s.lines ? <span>{s.lines} lines</span> : null}
+            {s.modified ? <span title={new Date(s.modified).toLocaleString()}>edited {ago(s.modified)}</span> : null}
+          </>
+        }
+      />
       <div className="skill-detail-grid">
         <section className="card skill-instructions" aria-label="Instructions">
           <h2 className="card-title">
             <FileText size={16} aria-hidden="true" /> Instructions
-            <span className="seg" role="group" aria-label="View">
-              <button type="button" aria-pressed={!raw} onClick={() => setRaw(false)}>
-                Formatted
-              </button>
-              <button type="button" aria-pressed={raw} onClick={() => setRaw(true)}>
-                SKILL.md
-              </button>
-            </span>
+            {!shipped && (
+              <span className="seg" role="group" aria-label="View">
+                <button type="button" aria-pressed={!raw} onClick={() => setRaw(false)}>
+                  Formatted
+                </button>
+                <button type="button" aria-pressed={raw} onClick={() => setRaw(true)}>
+                  SKILL.md
+                </button>
+              </span>
+            )}
           </h2>
-          {error ? (
+          {shipped ? (
+            <p className="notice info">This skill ships with a CLI or plugin, so there is no SKILL.md on this computer to show. Its usage is still counted here.</p>
+          ) : error ? (
             <p className="notice">{error}</p>
           ) : text == null ? (
             <p className="empty-line">Loading…</p>
@@ -228,12 +244,12 @@ export function SkillDetail({
               </button>
             </section>
           )}
-          <section className="card" aria-label="Installed">
+          {!shipped && <section className="card" aria-label="Installed">
             <h2 className="card-title">
               <FolderOpen size={16} aria-hidden="true" /> Installed for <small>{hosts.join(" · ")}</small>
             </h2>
             <ul className="side-list">
-              {(s.installs || []).map((i: any) => (
+              {installs.map((i: any) => (
                 <li key={i.path + i.host} className="install-row">
                   <span>
                     <b>{i.host}</b> {i.linked && <Link2 size={12} aria-label="linked" />}
@@ -257,7 +273,7 @@ export function SkillDetail({
                 </ul>
               </>
             )}
-          </section>
+          </section>}
         </aside>
       </div>
     </div>

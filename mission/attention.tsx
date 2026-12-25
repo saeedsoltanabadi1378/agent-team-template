@@ -1,5 +1,7 @@
 import React, { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { Bell, BellRing, CheckCircle2, X, RotateCcw, ExternalLink } from "lucide-react";
+import { Modal } from "./shell";
 
 const STORE = "mission.dismissed";
 const ago = (t: number, now: number) => {
@@ -126,54 +128,50 @@ function AttentionList({
   );
 }
 
-// Top-bar bell with a count; opens a drawer with every item across sessions.
+// Sidebar bell with a count; opens a drawer with every item across sessions.
 export function AttentionBell({
   att,
   openSession,
   known,
+  rail,
 }: {
   att: Attention;
   openSession: (key: string) => void;
   known: Set<string>;
+  rail?: boolean;
 }) {
   const [shown, setShown] = useState(false);
   const [showAll, setShowAll] = useState(false);
   const { open, urgent, items, data, failed } = att;
-  useEffect(() => {
-    if (!shown) return;
-    const esc = (e: KeyboardEvent) => e.key === "Escape" && setShown(false);
-    window.addEventListener("keydown", esc);
-    return () => window.removeEventListener("keydown", esc);
-  }, [shown]);
   if (att.demo) return null;
   const hidden = items.length - open.length;
   const Icon = open.length ? BellRing : Bell;
   return (
     <>
       <button
-        className={"bell" + (urgent ? " urgent" : open.length ? " some" : "")}
+        type="button"
+        className={"sidebar-item bell" + (urgent ? " urgent" : open.length ? " some" : "")}
         aria-expanded={shown}
         aria-haspopup="dialog"
         onClick={() => setShown(!shown)}
-        title="Needs attention"
+        title={rail ? "Needs attention" : undefined}
       >
-        <Icon size={16} />
-        <span className="sr-only">Needs attention</span>
+        <Icon size={16} aria-hidden="true" />
+        <span className="sidebar-text">Needs attention</span>
         <span className="bell-count" aria-live="polite">
           {open.length ? (urgent ? `${urgent}!` : open.length) : ""}
         </span>
       </button>
-      {shown && (
-        <>
-          <div className="scrim" onClick={() => setShown(false)} />
-          <aside className="drawer attention-drawer" role="dialog" aria-label="Needs attention">
-            <header>
+      {shown &&
+        createPortal(
+          <Modal className="attention-drawer" aria-label="Needs attention" onClose={() => setShown(false)}>
+            <header className="drawer-head">
               <b>Needs attention</b>
               <small>
                 {open.length} open{urgent ? ` · ${urgent} waiting on you` : ""}
                 {data ? ` · checked ${new Date(data.checked).toLocaleTimeString("en-GB")}` : ""}
               </small>
-              <button aria-label="Close" onClick={() => setShown(false)}>
+              <button type="button" className="icon" aria-label="Close" onClick={() => setShown(false)}>
                 <X size={16} />
               </button>
             </header>
@@ -207,9 +205,9 @@ export function AttentionBell({
                 {w}
               </p>
             ))}
-          </aside>
-        </>
-      )}
+          </Modal>,
+          document.body,
+        )}
     </>
   );
 }

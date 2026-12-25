@@ -17,6 +17,7 @@ import {
   Inbox,
   ShieldCheck,
 } from "lucide-react";
+import { PageHeader } from "./shell";
 
 // The Report (GET /report?days=N): what came of your agent sessions, what went
 // sideways, corrections you keep repeating, and usage limits ahead.
@@ -147,10 +148,10 @@ function Breakdown({ summary }: { summary: any }) {
             <thead>
               <tr>
                 <th scope="col">{GROUPS.find(([id]) => id === by)?.[1]}</th>
-                <th scope="col">Sessions</th>
+                <th scope="col" className="num">Sessions</th>
                 <th scope="col">Shipped</th>
-                <th scope="col">Reverted</th>
-                <th scope="col">Cost per shipped</th>
+                <th scope="col" className="num">Reverted</th>
+                <th scope="col" className="num">Cost per shipped</th>
               </tr>
             </thead>
             <tbody>
@@ -159,15 +160,15 @@ function Breakdown({ summary }: { summary: any }) {
                   <th scope="row" className="mono">
                     {r.key}
                   </th>
-                  <td>{r.sessions}</td>
+                  <td className="num">{r.sessions}</td>
                   <td>
                     <span className="rate">
                       <i style={{ width: pct(r.shipRate) }} className={best !== null && r.shipRate === best ? "best" : ""} />
                     </span>
                     {pct(r.shipRate)}
                   </td>
-                  <td>{r.reverted || "–"}</td>
-                  <td>{usd(r.costPerShipped)}</td>
+                  <td className="num">{r.reverted || "–"}</td>
+                  <td className="num">{usd(r.costPerShipped)}</td>
                 </tr>
               ))}
             </tbody>
@@ -474,9 +475,9 @@ export function ReportPage({ openSession, goto, openSettings }: { openSession: (
   const enableCorrections = () => post("/settings", { readMessages: true }).then(reload, () => {});
   return (
     <div className="models-page report-page">
-      <div className="session-header">
-        <div className="title-row">
-          <h1>Report</h1>
+      <PageHeader
+        title="Report"
+        actions={
           <span className="seg" role="group" aria-label="Time window">
             {[7, 30, 90].map((d) => (
               <button key={d} type="button" aria-pressed={days === d} onClick={() => pickDays(d)}>
@@ -484,9 +485,9 @@ export function ReportPage({ openSession, goto, openSettings }: { openSession: (
               </button>
             ))}
           </span>
-        </div>
-        <p className="meta-row">What your coding agents got done, where they went in circles, and what to change.</p>
-      </div>
+        }
+        subtitle="What your coding agents got done, where they went in circles, and what to change."
+      />
       {!data ? (
         <p className="empty-line">
           <Loader2 size={16} className="spin" /> Reading your session logs… the first pass can take a minute.
@@ -518,41 +519,50 @@ export function ReportPage({ openSession, goto, openSettings }: { openSession: (
               {s.interrupts ? ` You stopped an agent mid-task ${s.interrupts} times.` : ""}
             </p>
           </section>
-          <Limits data={data} setData={setData} />
-          <Sideways items={data.sideways} total={s.sideways} openSession={openSession} />
+          {/* Pairs: side by side when there is room; a card on its own takes the row. */}
+          <div className="report-pair">
+            <Limits data={data} setData={setData} />
+            <Sideways items={data.sideways} total={s.sideways} openSession={openSession} />
+          </div>
           <Breakdown summary={s} />
-          <Corrections
-            c={data.corrections}
-            days={days}
-            enable={enableCorrections}
-            setThemes={(fn) => setData((x: any) => ({ ...x, corrections: { ...x.corrections, themes: fn(x.corrections.themes) } }))}
-          />
-          {data.tips?.length > 0 && (
-            <section className="card">
-              <h2 className="card-title">
-                <Lightbulb size={16} /> Skill tips
-                <button type="button" className="link" onClick={() => goto("skills")}>
-                  All tips <ArrowRight size={13} />
-                </button>
-              </h2>
-              <ul className="report-tips">
-                {data.tips.map((t: any) => (
-                  <li key={t.id}>
-                    <b>{t.title}</b>
-                    {t.sessions ? <span className="muted"> · {t.sessions} sessions</span> : null}
-                    <p className="muted">{t.detail}</p>
-                  </li>
-                ))}
-              </ul>
-            </section>
-          )}
-          <p className="muted small-print report-foot">
-            Want a ping when an agent is waiting on you?{" "}
-            <button type="button" className="link" onClick={openSettings}>
-              Set up notifications
-            </button>
-            . Same report in a terminal: <code>npx agent-mission-control report</code>
-          </p>
+          <div className="report-pair">
+            <Corrections
+              c={data.corrections}
+              days={days}
+              enable={enableCorrections}
+              setThemes={(fn) => setData((x: any) => ({ ...x, corrections: { ...x.corrections, themes: fn(x.corrections.themes) } }))}
+            />
+            {data.tips?.length > 0 && (
+              <section className="card">
+                <h2 className="card-title">
+                  <Lightbulb size={16} /> Skill tips
+                  <button type="button" className="link" onClick={() => goto("skills")}>
+                    All tips <ArrowRight size={13} />
+                  </button>
+                </h2>
+                <ul className="report-tips">
+                  {data.tips.slice(0, 3).map((t: any) => (
+                    <li key={t.id}>
+                      <b>{t.title}</b>
+                      {t.sessions ? <span className="muted"> · {t.sessions} sessions</span> : null}
+                      <p className="muted">{t.detail}</p>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
+          </div>
+          <div className="muted small-print report-foot">
+            <span>
+              Want a ping when an agent is waiting on you?{" "}
+              <button type="button" className="link" onClick={openSettings}>
+                Set up notifications
+              </button>
+            </span>
+            <span>
+              Same report in a terminal: <code>npx agent-mission-control report</code>
+            </span>
+          </div>
         </>
       )}
     </div>

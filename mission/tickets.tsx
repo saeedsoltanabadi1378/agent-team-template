@@ -1,12 +1,14 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { Ticket, ChevronDown, GitPullRequest, GitBranch, FolderOpen, Clock, Bot, MessagesSquare, ExternalLink } from "lucide-react";
 import { Markdown } from "./plan";
+import { PageHeader } from "./shell";
 import { aggregate, providerNames, outcomes } from "./team-stats.mjs";
 
 const KEY = /\b[A-Z][A-Z0-9]{1,9}-\d{1,6}\b/g;
 const NOT = new Set("UTF,SHA,ISO,GPT,HTTP,TLS,SSL,RFC,AES,RSA,MD,ES,H,X,COVID,IPV,WCAG,PEP,ECMA,CP,WIN,MP,V,R".split(","));
 export const keysIn = (s?: string | null) =>
   [...new Set((s || "").match(KEY) || [])].filter((k) => !NOT.has(k.split("-")[0]));
+const count = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 const when = (t: number) =>
   new Date(t).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
 const ago = (t: number) => {
@@ -44,13 +46,14 @@ export function TicketList({ open, selected, term }: { open: (k: string) => void
       )}
       {list && !shown.length && <p className="empty">No tickets found{q ? " for this search" : ""}.</p>}
       {shown.map((t) => (
-        <button key={t.key} role="listitem" aria-current={selected === t.key ? "page" : undefined} onClick={() => open(t.key)}>
+        <div key={t.key} role="listitem">
+        <button type="button" aria-current={selected === t.key ? "page" : undefined} onClick={() => open(t.key)}>
           <b><Ticket size={13} /> {t.key}</b>
           <small>
             {[
-              t.sessions && `${t.sessions} session${t.sessions > 1 ? "s" : ""}`,
-              t.prs && `${t.prs} PR${t.prs > 1 ? "s" : ""}`,
-              t.advisor && `${t.advisor} advisor`,
+              t.sessions && count(t.sessions, "session"),
+              t.prs && count(t.prs, "PR"),
+              t.advisor && count(t.advisor, "advisor attempt"),
               t.plan && "plan",
             ]
               .filter(Boolean)
@@ -58,6 +61,7 @@ export function TicketList({ open, selected, term }: { open: (k: string) => void
             {t.last ? " · " + ago(t.last) : ""}
           </small>
         </button>
+        </div>
       ))}
     </div>
   );
@@ -113,22 +117,30 @@ export function TicketView({ id, openSession }: { id: string; openSession: (k: s
     };
   }, [id]);
   const groups = useMemo(() => (data?.advisor ? aggregate(data.advisor, { by: "role-model" }) : []), [data]);
-  if (!data) return <section className="ticket-view"><p className="empty">Loading {id}…</p></section>;
-  if (data.error) return <section className="ticket-view"><p className="empty">{data.error}</p></section>;
+  if (!data || data.error)
+    return (
+      <section className="ticket-view">
+        <PageHeader title={id} />
+        <p className="empty">{data ? data.error : `Loading ${id}…`}</p>
+      </section>
+    );
   const plan = data.plans[0];
   const primary = data.prs.filter((p: any) => p.primary);
   const related = data.prs.filter((p: any) => !p.primary);
   const empty = !data.sessions.length && !data.prs.length && !data.advisor.length && !data.plans.length;
   return (
     <section className="ticket-view" aria-label={"Ticket " + id}>
-      <header>
-        <Ticket />
-        <h1>{id}</h1>
-        <small>
-          {data.sessions.length} sessions · {primary.length} PRs · {data.advisor.length} advisor attempts ·{" "}
-          {data.plans.length ? "plan folder found" : "no plan folder"}
-        </small>
-      </header>
+      <PageHeader
+        title={id}
+        meta={
+          <>
+            <span>{count(data.sessions.length, "session")}</span>
+            <span>{count(primary.length, "PR")}</span>
+            <span>{count(data.advisor.length, "advisor attempt")}</span>
+            <span>{data.plans.length ? "plan folder found" : "no plan folder"}</span>
+          </>
+        }
+      />
       {empty && <p className="empty">Nothing recorded for {id} yet.</p>}
       {data.branches.length > 0 && (
         <p className="ticket-branches">
@@ -173,6 +185,7 @@ export function TicketView({ id, openSession }: { id: string; openSession: (k: s
         <section className="ticket-card">
           <h2><Bot size={16} /> Advisors</h2>
           {groups.length ? (
+            <div className="table-scroll">
             <table className="score">
               <thead>
                 <tr><th>Role</th><th>Provider · model</th><th>Attempts</th><th>Outcomes</th></tr>
@@ -188,6 +201,7 @@ export function TicketView({ id, openSession }: { id: string; openSession: (k: s
                 ))}
               </tbody>
             </table>
+            </div>
           ) : (
             <p className="empty">No advisor calls filed under {id} (calls need <code>--ticket {id}</code>).</p>
           )}

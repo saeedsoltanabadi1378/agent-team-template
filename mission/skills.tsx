@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { SkillTips } from "./tips";
-import { SkillDetail } from "./skill-detail";
+import { SkillDetail, builtIn } from "./skill-detail";
+import { PageHeader } from "./shell";
 import { Sparkles, Check, X, Search, ArrowRight, Loader2, Pencil, Inbox, ChevronRight, Wand2, EyeOff } from "lucide-react";
 
 type Draft = { name: string; description: string; body: string };
@@ -309,16 +310,18 @@ function AiIdeas({ added, names }: { added: (n: string, l: string[]) => void; na
 
 function SkillRow({ s, fresh, open }: { s: any; fresh: boolean; open: () => void }) {
   const used = (s.usage?.invoked || 0) + (s.usage?.advisor || 0);
+  const shipped = builtIn(s);
   return (
     <li className={"skill-row" + (fresh ? " fresh" : "")}>
       <button type="button" onClick={open}>
-        <ChevronRight size={14} className="rtl-flip" aria-hidden="true" />
         <b>
           {s.name}
           {fresh && <span className="badge running">New</span>}
+          {shipped && <span className="badge">Built-in</span>}
         </b>
-        <span className="skill-row-desc">{s.description}</span>
         <small className="muted">{used ? `used ${used}×` : "not used yet"}</small>
+        <ChevronRight size={14} className="rtl-flip" aria-hidden="true" />
+        <span className="skill-row-desc">{s.description || (shipped ? "Ships with a CLI or plugin." : "")}</span>
       </button>
     </li>
   );
@@ -376,12 +379,7 @@ export function SkillsPage({ openSession, selected, openSkill, openAdvisors }: {
   }
   return (
     <div className="skills-page">
-      <div className="session-header">
-        <div className="title-row">
-          <h1>Skills</h1>
-        </div>
-        <p className="meta-row">Approve a suggestion to add it as a skill for Claude Code and Codex.</p>
-      </div>
+      <PageHeader title="Skills" subtitle="Approve a suggestion to add it as a skill for Claude Code and Codex." />
       {created.map((c) => (
         <p className="notice ok" role="status" key={c.name}>
           <Check size={14} aria-hidden="true" />
@@ -391,42 +389,44 @@ export function SkillsPage({ openSession, selected, openSkill, openAdvisors }: {
           </span>
         </p>
       ))}
-      <section className="card" aria-label="Suggested skills">
-        <h2 className="card-title">
-          <Sparkles size={16} aria-hidden="true" /> Suggested for you <small>{suggestions.length}</small>
-        </h2>
-        {!hints ? (
-          <p className="empty-line">Looking for repeated work in your sessions…</p>
-        ) : hints.error ? (
-          <p className="notice" role="alert">
-            {hints.error}
-          </p>
-        ) : suggestions.length ? (
-          <ul className="suggestion-list">
-            {(more ? suggestions : suggestions.slice(0, 5)).map((c: any) => (
-              <Suggestion
-                key={c.id}
-                c={c}
-                dismiss={() => dismiss(c.id)}
-                added={onAdded}
-              />
-            ))}
-          </ul>
-        ) : (
-          <p className="empty-line">
-            <Inbox size={16} /> No suggestions from your history right now. They appear when the same steps repeat across sessions — or ask the AI below.
-          </p>
-        )}
-        <FilteredNote hints={hints} added={onAdded} names={names} />
-        {suggestions.length > 5 && (
-          <button type="button" className="link" onClick={() => setMore(!more)}>
-            {more ? "Show fewer" : `Show ${suggestions.length - 5} more`}
-          </button>
-        )}
-        {hints?.scan && !hints.scan.complete && <p className="muted">Still reading logs · {hints.scan.pending} sessions left.</p>}
-        <AiIdeas added={onAdded} names={names} />
-      </section>
-      <SkillTips items={hints?.items} days={hints?.days} scan={hints?.scan} openSession={openSession} />
+      <div className="skills-top">
+        <section className="card" aria-label="Suggested skills">
+          <h2 className="card-title">
+            <Sparkles size={16} aria-hidden="true" /> Suggested for you <small>{suggestions.length}</small>
+          </h2>
+          {!hints ? (
+            <p className="empty-line">Looking for repeated work in your sessions…</p>
+          ) : hints.error ? (
+            <p className="notice" role="alert">
+              {hints.error}
+            </p>
+          ) : suggestions.length ? (
+            <ul className="suggestion-list">
+              {(more ? suggestions : suggestions.slice(0, 5)).map((c: any) => (
+                <Suggestion
+                  key={c.id}
+                  c={c}
+                  dismiss={() => dismiss(c.id)}
+                  added={onAdded}
+                />
+              ))}
+            </ul>
+          ) : (
+            <p className="empty-line">
+              <Inbox size={16} /> No suggestions from your history right now. They appear when the same steps repeat across sessions — or ask the AI below.
+            </p>
+          )}
+          <FilteredNote hints={hints} added={onAdded} names={names} />
+          {suggestions.length > 5 && (
+            <button type="button" className="link" onClick={() => setMore(!more)}>
+              {more ? "Show fewer" : `Show ${suggestions.length - 5} more`}
+            </button>
+          )}
+          {hints?.scan && !hints.scan.complete && <p className="muted">Still reading logs · {hints.scan.pending} sessions left.</p>}
+          <AiIdeas added={onAdded} names={names} />
+        </section>
+        <SkillTips items={hints?.items} error={hints?.error} days={hints?.days} scan={hints?.scan} openSession={openSession} />
+      </div>
       <section className="card" aria-label="Your skills">
         <h2 className="card-title">
           Your skills <small>{byName.size}</small>
@@ -442,12 +442,14 @@ export function SkillsPage({ openSession, selected, openSkill, openAdvisors }: {
         ) : list.error ? (
           <p className="notice">{list.error}</p>
         ) : (
-          <ul className="skill-rows">
-            {skills.map((s: any) => (
-              <SkillRow key={s.id} s={s} fresh={names.has(s.name)} open={() => openSkill(s.name)} />
-            ))}
+          <>
+            <ul className="skill-rows">
+              {skills.map((s: any) => (
+                <SkillRow key={s.id} s={s} fresh={names.has(s.name)} open={() => openSkill(s.name)} />
+              ))}
+            </ul>
             {!skills.length && <p className="empty-line">No matching skills.</p>}
-          </ul>
+          </>
         )}
       </section>
     </div>

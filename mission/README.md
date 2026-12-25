@@ -19,15 +19,15 @@ From a checkout of this repository: `npm --prefix mission ci`, then `npm --prefi
 
 The dashboard is kept deliberately simple: six pages, and two tabs per session.
 
-- **Top bar:** **Report · Sessions · Tickets · Skills · Models · Advisors**, the Live indicator (amber "Reconnecting…" if the local server stops answering), the **Needs attention** bell and **Settings** (gear). **Advisors** only shows when the team workflow's `advisor.py` is installed. The bell shows how many items are open (`2!` when something is waiting on you) and opens a drawer with all of them. A banner also appears above the page while an item is waiting on you.
-- **Session list (left):** search (Ctrl+K jumps to it) and sessions grouped Today / Yesterday / This week / Older. The dot shows the state: green pulse = activity in the last 2 minutes, orange = waiting on you, red = a problem from Needs attention, grey = idle. ↑/↓ move between sessions. Below 1100px the list becomes a drawer opened with ☰.
+- **Sidebar:** **Monitor** (**Report · Sessions · Tickets**) and **Optimize** (**Skills · Models · Advisors**), then the Live indicator (amber "Reconnecting…" if the local server stops answering), the **Needs attention** bell and **Settings** (gear). **Advisors** only shows when the team workflow's `advisor.py` is installed. The bell shows how many items are open (`2!` when something is waiting on you) and opens a drawer with all of them. A banner also appears above the page while an item is waiting on you. The sidebar collapses to icons (your choice is remembered); below 1100px it is always icons, and between 760px and 1100px its button opens the full one over the page.
+- **Session list (beside the sidebar):** an **All / CLI / T3** source filter, search (Ctrl+K jumps to it) and sessions grouped Today / Yesterday / This week / Older. The dot shows the state: green pulse = activity in the last 2 minutes, orange = waiting on you, red = a problem from Needs attention, grey = idle. ↑/↓ move between sessions. Below 900px the list becomes a drawer opened with the button next to the page title.
 - **Session page:** title, state, ticket chips, project, model and start time, with Rename. A summary strip (tasks, run time, tokens, errors; unknown values are left out) sits above two tabs. ←/→ switch tabs, and the last tab you chose is remembered.
   - **Overview:** this session's attention items, its subagents, **Skill tips** (see [Skill tips](#skill-tips)), a **Model tip** when the session did light work on a big model (see [Model right-sizing](#model-right-sizing)) and the latest 10 runs. Select a run for its details.
   - **Activity:** the event stream with search. Selecting the Errors count opens it filtered to errors.
 - **Skills page:** see [Skill suggestions](#skill-suggestions) and [Skill tips](#skill-tips). **Your skills** lists installed skills once each, with search and usage counts (skill calls plus advisor calls). Select one for its page (`#skill:<name>`): the instructions rendered (or the raw `SKILL.md`), extra frontmatter fields, related tips, usage over 90 days with links to recent sessions, its advisor models when it is an advisor skill, and where it is installed for each host with copyable paths. A newly added skill is pinned to the top and marked New.
 - **Models page:** see [Model right-sizing](#model-right-sizing).
 - **Advisors page:** for each advisor skill (`team-qa`, `team-scout`, …) the ordered list of provider + model that `advisor.py` tries. Number 1 is tried first; the rest are fallbacks when it fails or hits a usage limit. Change a provider or model (empty = the provider's default), reorder with ↑/↓, add or remove fallbacks, then **Save**. This writes `~/.config/agent-team/models.json` (or `TEAM_MODELS_FILE`), which new advisor calls use straight away; **Reset to defaults** deletes it. **Default models** sets the Codex model used when a step leaves it empty and the OpenCode model for small tasks.
-- **Set up page** (`#setup`; `npm --prefix mission run setup` opens it). This is the first-run page. It is opened automatically on a machine where the team skills aren't installed yet, and is listed in the top bar until setup is finished; after that, Settings → **Open setup** brings it back. Its steps:
+- **Set up page** (`#setup`; `npm --prefix mission run setup` opens it). This is the first-run page. It is opened automatically on a machine where the team skills aren't installed yet, and is listed in the sidebar until setup is finished; after that, Settings → **Open setup** brings it back. Its steps:
   1. **This computer** checks for Python, Git and Node.
   2. **Agent CLIs** finds Claude Code, Codex, Antigravity (`agy`) and OpenCode, with their version and sign-in state: `claude auth status`, `codex login status`, `agy usage`, `opencode auth list`. Only yes/no and the sign-in method are kept, never the account. A missing CLI gets its install command. **Sign in** asks first, then opens a terminal window running that CLI's own login and re-checks every 3 seconds until it's signed in.
   3. **Install skills and rules** runs `install.py --hosts …` for the hosts you tick. The CLIs that were found are ticked by default. **Preview changes** runs `--dry-run` first, and if a skill folder already exists you're offered `--replace`, which backs it up.
@@ -36,7 +36,7 @@ The dashboard is kept deliberately simple: six pages, and two tabs per session.
   6. **Extras** covers Learn from my corrections, `init_project.py` for a repository (preview, then apply) and the paid fallback key. The key is passed to `setup_paid_key.py --stdin` and never shown again.
 
   All commands are fixed programs with fixed arguments.
-- Colours, type sizes and spacing come from CSS variables at the end of `style.css`.
+- Colours, type sizes and spacing come from CSS variables at the top of `style.css`.
 
 The initial view is the **Report** (`#report`). **Sessions** opens the last session you looked at, else the most recently started T3 conversation, falling back to the newest local record. The URL fragment keeps the selection across reloads and can be bookmarked (`#report`, `#skills`, `#skill:<name>`, `#models`, `#advisors`, `#ticket:KEY` or a session key). Rename saves a browser-local nickname, leaving the provider record untouched. CLI files and T3 conversations may represent the same work and are kept separate. The server keeps polling while the page is connected.
 
@@ -162,7 +162,7 @@ Costs are API-equivalent estimates at the list prices in `usage.mjs` (plus `~/.c
 
 ## Ticket view
 
-Open **Tickets** in the top bar, use a ticket button in a session header, or go to `#ticket:KEY` to see everything recorded for one ticket:
+Open **Tickets** in the sidebar, use a ticket button in a session header, or go to `#ticket:KEY` to see everything recorded for one ticket:
 
 - **Sessions:** a session matches when its title names the key, its T3 branch names it, an advisor call filed under it came from that session, or one of its linked PRs names it.
 - **Pull requests:** PRs T3 linked, PRs named in the plan folder, and PRs mentioned in matching Claude Code sessions, with state, title and branch when T3 has them. PRs that were only mentioned and whose title and branch don't name the ticket go under "Also mentioned".
@@ -174,7 +174,7 @@ Keys look like `ABC-123`. Look-alikes such as `UTF-8` or `SHA-256` are ignored; 
 
 ## Needs attention
 
-The bell in the top bar lists things, across all sessions, that are waiting on you or look broken. It checks every 10 seconds, and the tab title shows the count (with `!` when something is waiting on you).
+**Needs attention** in the sidebar lists things, across all sessions, that are waiting on you or look broken. It checks every 10 seconds, and the tab title shows the count (with `!` when something is waiting on you).
 
 | Severity | What triggers it | Source |
 |---|---|---|

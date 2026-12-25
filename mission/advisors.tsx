@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { ArrowUp, ArrowDown, X, Plus, Check, RotateCcw, Loader2, Route } from "lucide-react";
+import { ArrowUp, ArrowDown, X, Plus, Check, RotateCcw, Loader2, Route, ChevronDown } from "lucide-react";
+import { PageHeader, useMedia } from "./shell";
 
 // Advisor routing: for each advisor skill (role), the ordered list of
 // provider + model to try. Saved to models.json through PUT /team/models.
@@ -55,7 +56,10 @@ function ModelInput({ id, provider, value, onChange, label }: { id: string; prov
   );
 }
 
-function RoleCard({ role, info, chain, set }: { role: string; info: any; chain: Step[]; set: (c: Step[]) => void }) {
+// `folds` cards (phone, all but the first) start as a one-line summary of the chain.
+function RoleCard({ role, info, chain, set, folds }: { role: string; info: any; chain: Step[]; set: (c: Step[]) => void; folds: boolean }) {
+  const [open, setOpen] = useState(false);
+  const shut = folds && !open;
   const move = (i: number, d: number) => {
     const next = chain.slice();
     [next[i], next[i + d]] = [next[i + d], next[i]];
@@ -66,46 +70,62 @@ function RoleCard({ role, info, chain, set }: { role: string; info: any; chain: 
   return (
     <section className="card route-card" aria-label={info.skill || role}>
       <h2 className="card-title">
-        {info.skill || role}
-        <small>{role}</small>
+        {folds ? (
+          <button type="button" className="route-toggle" aria-expanded={open} onClick={() => setOpen(!open)}>
+            <span>{info.skill || role}</span>
+            <small>{role}</small>
+            <ChevronDown size={16} className={open ? "turn" : ""} aria-hidden="true" />
+          </button>
+        ) : (
+          <>
+            {info.skill || role}
+            <small>{role}</small>
+          </>
+        )}
       </h2>
-      {info.task && <p className="muted route-task">{info.task}</p>}
-      <ol className="route-chain">
-        {chain.map((s, i) => (
-          <li key={i}>
-            <span className="route-n" title={i ? "Fallback" : "Tried first"}>
-              {i + 1}
-            </span>
-            <select
-              aria-label={`${role} step ${i + 1} provider`}
-              value={s.provider}
-              onChange={(e) => update(i, { provider: e.target.value, model: "" })}
-            >
-              {PROVIDERS.map((p) => (
-                <option key={p} value={p}>
-                  {PROVIDER_NAME[p]}
-                </option>
-              ))}
-            </select>
-            <ModelInput id={`${role}-${i}`} provider={s.provider} value={s.model} label={`${role} step ${i + 1} model`} onChange={(v) => update(i, { model: v })} />
-            <span className="route-tools">
-              <button type="button" className="icon" aria-label="Move up" disabled={i === 0} onClick={() => move(i, -1)}>
-                <ArrowUp size={14} />
-              </button>
-              <button type="button" className="icon" aria-label="Move down" disabled={i === chain.length - 1} onClick={() => move(i, 1)}>
-                <ArrowDown size={14} />
-              </button>
-              <button type="button" className="icon" aria-label="Remove" disabled={chain.length === 1} onClick={() => set(chain.filter((_, j) => j !== i))}>
-                <X size={14} />
-              </button>
-            </span>
-          </li>
-        ))}
-      </ol>
-      {chain.length < 12 && (
-        <button type="button" className="ghost small" onClick={() => set([...chain, { provider: unused, model: "" }])}>
-          <Plus size={14} /> Add fallback
-        </button>
+      {shut ? (
+        <p className="muted route-summary">{chain.map((s, i) => `${i + 1}. ${PROVIDER_NAME[s.provider] || s.provider}`).join(" → ")}</p>
+      ) : (
+        <>
+          {info.task && <p className="muted route-task">{info.task}</p>}
+          <ol className="route-chain">
+            {chain.map((s, i) => (
+              <li key={i}>
+                <span className="route-n" title={i ? "Fallback" : "Tried first"}>
+                  {i + 1}
+                </span>
+                <select
+                  aria-label={`${role} step ${i + 1} provider`}
+                  value={s.provider}
+                  onChange={(e) => update(i, { provider: e.target.value, model: "" })}
+                >
+                  {PROVIDERS.map((p) => (
+                    <option key={p} value={p}>
+                      {PROVIDER_NAME[p]}
+                    </option>
+                  ))}
+                </select>
+                <ModelInput id={`${role}-${i}`} provider={s.provider} value={s.model} label={`${role} step ${i + 1} model`} onChange={(v) => update(i, { model: v })} />
+                <span className="route-tools">
+                  <button type="button" className="icon" aria-label="Move up" disabled={i === 0} onClick={() => move(i, -1)}>
+                    <ArrowUp size={14} />
+                  </button>
+                  <button type="button" className="icon" aria-label="Move down" disabled={i === chain.length - 1} onClick={() => move(i, 1)}>
+                    <ArrowDown size={14} />
+                  </button>
+                  <button type="button" className="icon" aria-label="Remove" disabled={chain.length === 1} onClick={() => set(chain.filter((_, j) => j !== i))}>
+                    <X size={14} />
+                  </button>
+                </span>
+              </li>
+            ))}
+          </ol>
+          {chain.length < 12 && (
+            <button type="button" className="ghost small" onClick={() => set([...chain, { provider: unused, model: "" }])}>
+              <Plus size={14} /> Add fallback
+            </button>
+          )}
+        </>
       )}
     </section>
   );
@@ -117,6 +137,7 @@ export function AdvisorsPage() {
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
+  const phone = useMedia("(max-width: 759.98px)");
   const load = (r: any) => {
     setRouting(r);
     setDraft(fromRouting(r));
@@ -161,14 +182,10 @@ export function AdvisorsPage() {
           ))}
         </datalist>
       ))}
-      <div className="session-header">
-        <div className="title-row">
-          <h1>Advisors</h1>
-        </div>
-        <p className="meta-row">
-          Choose the models each advisor skill uses. Number 1 is tried first; the rest are fallbacks when it fails or hits a usage limit. Leave a model empty for the provider's default.
-        </p>
-      </div>
+      <PageHeader
+        title="Advisors"
+        subtitle="Choose the models each advisor skill uses. Number 1 is tried first; the rest are fallbacks when it fails or hits a usage limit. Leave a model empty for the provider's default."
+      />
       {routing.error && <p className="notice">{routing.error}</p>}
       {(routing.warnings || []).map((w: string) => (
         <p className="notice" key={w}>
@@ -184,9 +201,10 @@ export function AdvisorsPage() {
       {draft && roles.length > 0 && (
         <>
           <div className="route-grid">
-            {roles.map((role) => (
+            {roles.map((role, i) => (
               <RoleCard
                 key={role}
+                folds={phone && i > 0}
                 role={role}
                 info={routing.roles[role]}
                 chain={draft.roles[role] || []}
@@ -210,7 +228,7 @@ export function AdvisorsPage() {
         </>
       )}
       <div className={"save-bar" + (dirty ? " dirty" : "")}>
-        <span className="muted">
+        <span className="muted save-path" title={routing.models_file || undefined}>
           {dirty ? "Unsaved changes" : routing.models_file ? `Using ${routing.models_file}` : "Using built-in defaults"}
         </span>
         {confirmReset ? (
