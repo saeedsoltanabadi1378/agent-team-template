@@ -46,6 +46,40 @@ export function prices(home = homedir()) {
   return priceCache;
 }
 
+// ---- usage-limit signals ----
+// Codex token_count events carry rate_limits (used_percent per window, reset time).
+// Claude Code writes a synthetic assistant message "You've hit your <kind> limit · resets …".
+const HOUR = 36e5;
+const window = (w) =>
+  w && Number.isFinite(w.used_percent)
+    ? { used: w.used_percent, minutes: Number.isFinite(w.window_minutes) ? w.window_minutes : null, resetsAt: Number.isFinite(w.resets_at) ? w.resets_at * 1000 : null }
+    : null;
+export function limitSignal(f, line) {
+  const r = parse(line);
+  if (!r) return;
+  const t = Date.parse(r.timestamp);
+  if (!Number.isFinite(t)) return;
+  const rl = r.payload?.rate_limits || r.payload?.info?.rate_limits;
+  if (rl && typeof rl === "object") {
+    const sample = { t, id: typeof rl.limit_id === "string" ? rl.limit_id : "codex", primary: window(rl.primary), secondary: window(rl.secondary) };
+    if (sample.primary || sample.secondary) {
+      f.rateLimits.push(sample);
+      if (f.rateLimits.length > 400) f.rateLimits.splice(0, f.rateLimits.length - 400);
+    }
+    return;
+  }
+  if (r.type === "assistant" && r.message?.model === "<synthetic>" && Array.isArray(r.message.content)) {
+    for (const b of r.message.content) {
+      const m = typeof b?.text === "string" ? /^You['’]ve hit your ([\w -]{1,30}?) limit\b(?:\s*·\s*resets\s+(.{1,60}))?/.exec(b.text) : null;
+      if (m) {
+        f.limitHits.push({ t, kind: m[1].trim().toLowerCase(), resets: m[2] ? m[2].trim() : null });
+        if (f.limitHits.length > 200) f.limitHits.shift();
+        return;
+      }
+    }
+  }
+}
+
 // ---- incremental per-file scan ----
 const files = new Map(); // path -> { size, offset, state, buckets: Map("day|model|side" -> usage) }
 const seen = new Set(); // Claude message ids already counted (resumed sessions copy history)
@@ -60,7 +94,7 @@ export function scanFile(path, host) {
   let f = files.get(path);
   if (f && f.size === st.size) return f;
   if (!f || st.size < f.size)
-    f = { size: 0, offset: 0, state: {}, buckets: new Map(), host, sub: /[\\/]subagents[\\/]/.test(path) };
+    f = { size: 0, offset: 0, state: {}, buckets: new Map(), hours: new Map(), limitHits: [], rateLimits: [], host, sub: /[\\/]subagents[\\/]/.test(path) };
   const fd = fs.openSync(path, "r");
   try {
     const chunk = Buffer.alloc(8 * 1024 * 1024);
@@ -79,12 +113,18 @@ export function scanFile(path, host) {
       carry = text.slice(end + 1);
       for (const line of text.slice(0, end).split("\n")) {
         if (!MARKERS.some((m) => line.includes(m))) continue;
+        if (line.includes('"rate_limits"') || line.includes("hit your")) limitSignal(f, line);
         const u = usageFromRow(parse(line), f.state, seen);
         if (!u) continue;
         const day = Number.isFinite(u.t) ? Math.floor(u.t / DAY) : 0;
         const side = f.sub || u.sidechain ? "subagent" : "main";
         const k = day + "|" + (u.model || "") + "|" + side;
         add(f.buckets.get(k) || f.buckets.set(k, { ...emptyUsage(), day, model: u.model, side }).get(k), u);
+        if (Number.isFinite(u.t)) {
+          const hour = Math.floor(u.t / HOUR);
+          const hk = hour + "|" + (u.model || "");
+          add(f.hours.get(hk) || f.hours.set(hk, { ...emptyUsage(), hour, model: u.model }).get(hk), u);
+        }
       }
     }
     f.offset = pos - Buffer.byteLength(carry);
@@ -104,8 +144,11 @@ function roots(home) {
 }
 
 let listing = { at: 0, list: [], byKey: new Map() };
+export function logFiles(home, since, force = false) {
+  return list(home, since, force);
+}
 function list(home, since, force = false) {
-  if (!force && Date.now() - listing.at < 30000) return listing.list;
+  if (!force && listing.home === home && Date.now() - listing.at < 30000) return listing.list.filter((f) => f.mtime >= since);
   const out = [];
   for (const [host, root] of roots(home)) {
     const walk = (d, depth) => {
@@ -128,7 +171,7 @@ function list(home, since, force = false) {
     walk(root, 0);
   }
   out.sort((a, b) => a.mtime - b.mtime);
-  listing = { at: Date.now(), list: out, byKey: new Map(out.map((f) => [hash(f.path), f])) };
+  listing = { at: Date.now(), home, list: out, byKey: new Map(out.map((f) => [hash(f.path), f])) };
   return out.filter((f) => f.mtime >= since);
 }
 

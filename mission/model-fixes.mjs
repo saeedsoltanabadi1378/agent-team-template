@@ -35,14 +35,14 @@ function write(p, text) {
   fs.writeFileSync(tmp, text, "utf8");
   fs.renameSync(tmp, p);
 }
-function loadState(home) {
+export function loadState(home) {
   try {
     return JSON.parse(fs.readFileSync(statePath(home), "utf8")) || {};
   } catch {
     return {};
   }
 }
-function saveState(home, state) {
+export function saveState(home, state) {
   write(statePath(home), JSON.stringify(state, null, 2) + "\n");
 }
 
@@ -182,7 +182,8 @@ export function buildFixes(result, home = homedir()) {
 }
 
 // ---- apply / undo ----
-function addRule(file, line) {
+const MODEL_BLOCK = { start: BLOCK_START, end: BLOCK_END, title: BLOCK_TITLE };
+export function addRule(file, line, { start: BLOCK_START, end: BLOCK_END, title: BLOCK_TITLE } = MODEL_BLOCK) {
   const text = read(file) || "";
   if (text.includes(line)) return;
   const nl = eol(text);
@@ -197,7 +198,7 @@ function addRule(file, line) {
   write(file, next);
 }
 
-function removeRule(file, line) {
+export function removeRule(file, line, { start: BLOCK_START, end: BLOCK_END, title: BLOCK_TITLE } = MODEL_BLOCK) {
   const text = read(file);
   if (text == null || !text.includes(line)) return;
   const nl = eol(text);

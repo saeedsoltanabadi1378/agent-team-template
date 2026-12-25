@@ -1,23 +1,49 @@
 {
-  "name": "mission",
+  "name": "agent-mission-control",
   "version": "1.0.0",
-  "description": "",
-  "main": "index.js",
+  "description": "See how your coding agents are really doing: what shipped, what went in circles, corrections worth turning into rules, usage limits ahead and notifications when an agent waits on you. Reads Claude Code, Codex, Gemini CLI, OpenCode and T3 Code logs locally.",
+  "type": "module",
+  "bin": {
+    "agent-mission": "cli.mjs",
+    "agent-mission-control": "cli.mjs"
+  },
+  "main": "server.mjs",
+  "files": [
+    "*.mjs",
+    "!*.test.mjs",
+    "!verify.mjs",
+    "!build.mjs",
+    "dist/ui.js",
+    "style.css",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=24"
+  },
   "scripts": {
     "test": "node --test",
-    "start": "node server.mjs"
+    "start": "node cli.mjs --no-open",
+    "report": "node cli.mjs report",
+    "setup": "node cli.mjs setup",
+    "prepack": "node build.mjs"
   },
-  "keywords": [],
+  "keywords": [
+    "claude-code",
+    "codex",
+    "coding-agents",
+    "ai-agents",
+    "dashboard",
+    "observability",
+    "gemini-cli",
+    "opencode"
+  ],
   "author": "",
   "license": "ISC",
-  "type": "module",
-  "dependencies": {
+  "devDependencies": {
     "esbuild": "^0.28.2",
     "lucide-react": "^1.94.0",
     "react": "^19.3.1",
-    "react-dom": "^19.3.1"
-  },
-  "devDependencies": {
+    "react-dom": "^19.3.1",
     "playwright": "^1.66.1",
     "prettier": "^3.10.3"
   }

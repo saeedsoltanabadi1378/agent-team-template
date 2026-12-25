@@ -1,0 +1,187 @@
+import React, { useEffect, useState } from "react";
+import { X, Bell, ShieldCheck, Route, Send, Loader2, Check, Wrench } from "lucide-react";
+
+// Settings (GET/POST /settings): notifications, reading your messages for learned
+// rules, and auto-routing advisors around usage limits.
+
+async function save(patch: any) {
+  const r = await fetch("/settings", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(patch) });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(d.error || "Could not save");
+  return d;
+}
+
+function Toggle({ label, help, checked, onChange, disabled }: any) {
+  return (
+    <label className="toggle">
+      <input type="checkbox" checked={!!checked} disabled={disabled} onChange={(e) => onChange(e.target.checked)} />
+      <span>
+        <b>{label}</b>
+        {help && <small className="muted">{help}</small>}
+      </span>
+    </label>
+  );
+}
+
+function UrlField({ label, help, current, onSave }: { label: string; help: string; current: string; onSave: (v: string) => Promise<any> }) {
+  const [v, setV] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const go = (value: string) => {
+    setBusy(true);
+    setError("");
+    onSave(value)
+      .then(() => setV(""))
+      .catch((e) => setError(e.message))
+      .finally(() => setBusy(false));
+  };
+  return (
+    <div className="url-field">
+      <b>{label}</b>
+      <small className="muted">{help}</small>
+      {current ? (
+        <p className="notice ok">
+          <Check size={14} /> Set: <code>{current}</code>
+          <button type="button" className="ghost small" disabled={busy} onClick={() => go("")}>
+            Remove
+          </button>
+        </p>
+      ) : (
+        <div className="rule-edit">
+          <input type="url" placeholder="https://…" value={v} onChange={(e) => setV(e.target.value)} aria-label={label} />
+          <button type="button" className="small" disabled={busy || !v.trim()} onClick={() => go(v.trim())}>
+            Save
+          </button>
+        </div>
+      )}
+      {error && <p className="notice">{error}</p>}
+    </div>
+  );
+}
+
+export function SettingsDialog({ onClose, openSetup }: { onClose: () => void; openSetup?: () => void }) {
+  const [s, setS] = useState<any>(null);
+  const [error, setError] = useState("");
+  const [test, setTest] = useState<any>(null);
+  useEffect(() => {
+    fetch("/settings")
+      .then((r) => r.json())
+      .then(setS, () => setError("Could not load settings."));
+  }, []);
+  const set = (patch: any) =>
+    save(patch).then(
+      (d) => {
+        setS(d);
+        setError("");
+        return d;
+      },
+      (e) => {
+        setError(e.message);
+        throw e;
+      },
+    );
+  const n = s?.notify || {};
+  const sendTest = () => {
+    setTest("busy");
+    fetch("/settings/test-notify", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })
+      .then((r) => r.json())
+      .then((d) => setTest(d.sent || {}), () => setTest({ error: true }));
+  };
+  return (
+    <dialog
+      className="settings"
+      ref={(el) => {
+        if (el && !el.open) el.showModal();
+      }}
+      onCancel={onClose}
+      aria-labelledby="settings-title"
+    >
+      <button className="icon close-x" aria-label="Close" onClick={onClose}>
+        <X />
+      </button>
+      <h2 id="settings-title">Settings</h2>
+      {!s ? (
+        <p className="empty-line">{error || "Loading…"}</p>
+      ) : (
+        <>
+          <section>
+            <h3>
+              <Bell size={15} /> Notifications
+            </h3>
+            <p className="muted small-print">Sent while Mission Control is running, for items that appear in Needs attention.</p>
+            <Toggle label="Desktop notifications" help="A system notification on this computer." checked={n.desktop} onChange={(v: boolean) => set({ notify: { desktop: v } })} />
+            <div className="toggle-group">
+              <Toggle label="An agent is waiting on you" help="A question or a plan to approve." checked={n.needsYou} onChange={(v: boolean) => set({ notify: { needsYou: v } })} />
+              <Toggle label="Usage limit ahead" help="A provider is expected to hit its limit before it resets." checked={n.forecasts} onChange={(v: boolean) => set({ notify: { forecasts: v } })} />
+              <Toggle label="Problems" help="Failed runs, advisors with no answer." checked={n.problems} onChange={(v: boolean) => set({ notify: { problems: v } })} />
+            </div>
+            <UrlField
+              label="Phone (ntfy)"
+              help="Install the ntfy app, subscribe to a topic with a hard-to-guess name, and paste its URL, e.g. https://ntfy.sh/your-topic. Only the alert title is sent, like 'Waiting for your answer'."
+              current={n.ntfyUrl}
+              onSave={(v) => set({ notify: { ntfyUrl: v } })}
+            />
+            <UrlField
+              label="Slack or Discord webhook"
+              help="An incoming-webhook URL. Only the alert title is sent."
+              current={n.webhookUrl}
+              onSave={(v) => set({ notify: { webhookUrl: v } })}
+            />
+            <div className="tip-actions">
+              <button type="button" className="small" onClick={sendTest} disabled={test === "busy"}>
+                {test === "busy" ? <Loader2 size={14} className="spin" /> : <Send size={14} />} Send a test
+              </button>
+              {test && test !== "busy" && (
+                <span className="muted small-print" aria-live="polite">
+                  {test.error
+                    ? "Test failed."
+                    : Object.keys(test).length
+                      ? Object.entries(test)
+                          .map(([k, ok]) => `${k}: ${ok ? "sent" : "failed"}`)
+                          .join(" · ")
+                      : "Nothing is switched on."}
+                </span>
+              )}
+            </div>
+          </section>
+          <section>
+            <h3>
+              <ShieldCheck size={15} /> Privacy
+            </h3>
+            <Toggle
+              label="Learn from my corrections"
+              help="Reads your own messages in agent logs on this machine to find corrections you repeat, and drafts rules for them. Nothing is sent anywhere."
+              checked={s.readMessages}
+              onChange={(v: boolean) => set({ readMessages: v })}
+            />
+          </section>
+          <section>
+            <h3>
+              <Route size={15} /> Usage limits
+            </h3>
+            <Toggle
+              label="Auto-route advisors around limits"
+              help="When a provider is about to hit its limit, move the advisor roles that try it first to their fallbacks, and put them back after the reset. Needs the team workflow (advisor.py)."
+              checked={s.autoRoute}
+              onChange={(v: boolean) => set({ autoRoute: v })}
+            />
+          </section>
+          {openSetup && (
+            <section>
+              <h3>
+                <Wrench size={15} /> Setup
+              </h3>
+              <p className="muted small-print">Check which agent CLIs are installed and signed in, install the team skills, and set up advisor routes.</p>
+              <div className="tip-actions">
+                <button type="button" className="small" onClick={openSetup}>
+                  Open setup
+                </button>
+              </div>
+            </section>
+          )}
+          {error && <p className="notice">{error}</p>}
+        </>
+      )}
+    </dialog>
+  );
+}

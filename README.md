@@ -1,8 +1,19 @@
 # Agent Team Template
 
-A cross-platform (Windows, macOS, Linux), zero-dependency Python 3 template for running a multi-model AI coding workflow across **Antigravity**, **Claude Code**, **Codex**, and **OpenCode** in any repository.
+Two things to get more out of your coding agents:
 
-## Quick start (new machine)
+1. **Mission Control** (works for everyone, no setup): a local dashboard and report card built from the history Claude Code, Codex, Gemini CLI, OpenCode and T3 Code already keep on your machine. It shows what shipped and what it cost per model and task, sessions that went in circles and what would have prevented it, corrections you keep repeating (turned into one-click rules), usage limits coming up, and notifications when an agent is waiting on you.
+
+   ```bash
+   npx agent-mission-control           # dashboard
+   npx agent-mission-control report    # report card in the terminal
+   ```
+
+   See [mission/README.md](mission/README.md).
+
+2. **The team workflow** (optional upgrade): a cross-platform (Windows, macOS, Linux), zero-dependency Python 3 template for running a multi-model AI coding workflow across **Antigravity**, **Claude Code**, **Codex**, and **OpenCode** in any repository. Mission Control picks it up when it is installed (advisor routes, team skill tips, routing around usage limits).
+
+## Team workflow quick start (new machine)
 
 > **Full guide: [INSTALL.md](INSTALL.md).** It covers signing in to each host, registering coordinators, agents and models (`~/.config/agent-team/models.json`), project-specific teams, a prompt to let Claude Code, Codex or Antigravity install it for you, and troubleshooting.
 

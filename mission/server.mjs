@@ -1,7 +1,6 @@
 ﻿import { createServer } from "node:http";
-import { build } from "esbuild";
 import { snapshot, providers } from "./sources.mjs";
-import { team, saveModels, resetModels } from "./team.mjs";
+import { team, saveModels, resetModels, advisorPath } from "./team.mjs";
 import { attention } from "./attention.mjs";
 import { ticketList, ticket } from "./tickets.mjs";
 import { skills, skillText, inventory, userRoots, projectRoots } from "./skills.mjs";
@@ -10,7 +9,15 @@ import { skillHints, installedSkills, modelRightsize } from "./hints-data.mjs";
 import { aiStatus, checkJsonPost, summarize, runAiHints, skillIdeasSummary, runAiSkillIdeas } from "./ai-hints.mjs";
 import { createSkill, validateSkill } from "./skill-create.mjs";
 import { buildFixes, applyFix, undoFix, appliedAt } from "./model-fixes.mjs";
-import { readFileSync } from "node:fs";
+import { report, forecast, correctionTheme, isWindow } from "./report-data.mjs";
+import { loadSettings, saveSettings, publicSettings } from "./settings.mjs";
+import { send as sendNotification, startNotifier } from "./notify.mjs";
+import { applyRule, undoRule, ruleTargets } from "./rules.mjs";
+import { routeState, previewRoute, applyRoute, restoreRoute, restoreIfDue } from "./routes.mjs";
+import { forecastAttention } from "./limits.mjs";
+import { setupState, cliStatus, startLogin, runInstall, previewRoutes, writeRoutes, checkCoordinator, savePaidKey, initProject, setupNeeded } from "./setup.mjs";
+import { homedir } from "node:os";
+import { readFileSync, existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -72,7 +79,109 @@ function sessionInstalledSkills(cwd, home) {
   return [...byName.values()];
 }
 
-export function createHandler({ host, home, js = "", css = "", clients = null, update = () => {} }) {
+// ---- Report, settings, learned rules and limit routing ----
+const REPORT_POSTS = new Set(["/settings", "/settings/test-notify", "/rules/apply", "/rules/undo", "/routes/apply", "/routes/restore"]);
+const json = (res, status, body) => {
+  res.writeHead(status, { "Content-Type": "application/json; charset=utf-8" });
+  res.end(JSON.stringify(body));
+};
+const statusOf = (e) => ({ invalid: 400, missing: 404, exists: 409, unavailable: 503 })[e?.code] || 500;
+
+async function forecastView(home) {
+  const { forecasts } = await forecast(home).catch(() => ({ forecasts: [] }));
+  const route = routeState(home);
+  // For each provider expected to hit its limit: which advisor roles would move.
+  const plans = {};
+  for (const f of forecasts)
+    if (f.hitsBeforeReset && !plans[f.provider]) {
+      try {
+        const p = previewRoute(home, f.provider);
+        plans[f.provider] = p.error ? { error: p.error, changed: [] } : { changed: p.changed };
+      } catch {
+        plans[f.provider] = { error: "advisor routes unavailable", changed: [] };
+      }
+    }
+  return { forecasts, route, plans };
+}
+
+async function reportRoutes(req, res, path, home, getForecastItems) {
+  const q = new URLSearchParams(req.url.split("?")[1] || "");
+  try {
+    if (req.method === "GET" && path === "/report") {
+      const settings = loadSettings(home);
+      const [r, fv] = await Promise.all([report(home, isWindow(q.get("days")), { readMessages: settings.readMessages }), forecastView(home)]);
+      return json(res, 200, { ...r, ...fv, settings: publicSettings(settings) });
+    }
+    if (req.method === "GET" && path === "/forecast") return json(res, 200, await forecastView(home));
+    // features: pages that need the optional team workflow (advisor.py) are shown only when it is installed.
+    if (req.method === "GET" && path === "/settings") {
+      const s = loadSettings(home);
+      return json(res, 200, { ...publicSettings(s), features: { advisors: existsSync(advisorPath(home)), setupNeeded: setupNeeded(home, s) } });
+    }
+    const body = await readJsonBody(req, 16384);
+    if (path === "/settings") return json(res, 200, publicSettings(saveSettings(home, body)));
+    if (path === "/settings/test-notify") {
+      const item = { id: "test:" + Date.now(), severity: "action", title: "Test notification from Mission Control", detail: "Notifications are working." };
+      return json(res, 200, { sent: await sendNotification(item, loadSettings(home)) });
+    }
+    if (path === "/rules/apply") {
+      if (!loadSettings(home).readMessages) return json(res, 403, { error: "Turn on 'Learn from my corrections' in Settings first." });
+      const theme = await correctionTheme(home, isWindow(body?.days), body?.id);
+      if (!theme) return json(res, 404, { error: "That correction is no longer found. Reload the page." });
+      return json(res, 200, { applied: applyRule(home, { id: theme.id, target: body?.target, text: body?.text }, ruleTargets(home, theme.cwd)) });
+    }
+    if (path === "/rules/undo") return json(res, 200, { applied: undoRule(home, typeof body?.id === "string" ? body.id : "") });
+    if (path === "/routes/apply") {
+      const fv = await forecastView(home);
+      const f = fv.forecasts.find((x) => x.provider === body?.provider && x.hitsBeforeReset);
+      const until = f ? (f.resetsAt || (f.eta ? f.eta + (f.window === "weekly" ? 7 * 24 : 5) * 36e5 : null)) : null;
+      applyRoute(home, { provider: body?.provider, until });
+      return json(res, 200, await forecastView(home));
+    }
+    if (path === "/routes/restore") {
+      const r = restoreRoute(home);
+      return json(res, 200, { ...r, ...(await forecastView(home)) });
+    }
+    return json(res, 404, { error: "not found" });
+  } catch (e) {
+    if (e?.code === "too-large") return json(res, 413, { error: e.message });
+    return json(res, statusOf(e), { error: e?.message || "Request failed" });
+  }
+}
+
+// ---- First-run setup (setup.mjs): CLI sign-in, install, routes, coordinator, extras ----
+const SETUP_POSTS = new Set(["/setup/login", "/setup/install", "/setup/routes", "/setup/coordinator", "/setup/paid-key", "/setup/project", "/setup/done"]);
+const SUBS = new Set(["antigravity", "claude", "codex"]);
+async function setupRoutes(req, res, path, home) {
+  const q = new URLSearchParams(req.url.split("?")[1] || "");
+  try {
+    if (req.method === "GET" && path === "/setup") return json(res, 200, await setupState(home, { settings: loadSettings(home) }));
+    if (req.method === "GET" && path === "/setup/cli") return json(res, 200, await cliStatus(q.get("id") || "", home));
+    if (req.method !== "POST") return json(res, 404, { error: "not found" });
+    const body = (await readJsonBody(req, 8192)) || {};
+    const flag = (v) => v === true;
+    if (path === "/setup/login") return json(res, 200, startLogin(body.id, home));
+    if (path === "/setup/install") return json(res, 200, await runInstall(home, { hosts: body.hosts, dryRun: flag(body.dryRun), replace: flag(body.replace) }));
+    if (path === "/setup/routes") {
+      const providers = Array.isArray(body.providers) ? body.providers.filter((p) => SUBS.has(p)) : [];
+      return json(res, 200, flag(body.write) ? writeRoutes(home, providers) : previewRoutes(home, providers));
+    }
+    if (path === "/setup/coordinator") {
+      const r = await checkCoordinator(home, { coordinator: body.coordinator, live: flag(body.live) });
+      saveSettings(home, { setup: { coordinator: body.coordinator } });
+      return json(res, 200, r);
+    }
+    if (path === "/setup/paid-key") return json(res, 200, await savePaidKey(home, body.key));
+    if (path === "/setup/project") return json(res, 200, await initProject(home, { path: body.path, dryRun: body.dryRun !== false, force: flag(body.force) }));
+    if (path === "/setup/done") return json(res, 200, publicSettings(saveSettings(home, { setup: { completedAt: new Date().toISOString() } })));
+    return json(res, 404, { error: "not found" });
+  } catch (e) {
+    if (e?.code === "too-large") return json(res, 413, { error: e.message });
+    return json(res, { busy: 409, failed: 502 }[e?.code] || statusOf(e), { error: e?.message || "Setup step failed" });
+  }
+}
+
+export function createHandler({ host, home, js = "", css = "", clients = null, update = () => {}, getForecastItems = () => [] }) {
   const getHost = typeof host === "function" ? host : () => host;
   const assets = new Map([
     [
@@ -107,19 +216,24 @@ export function createHandler({ host, home, js = "", css = "", clients = null, u
     const isSkillCreate = path === "/skills/create" && req.method === "POST";
     const isSkillIdeas = path === "/skills/ai" && req.method === "POST";
     const isModelFix = (path === "/models/fixes/apply" || path === "/models/fixes/undo") && req.method === "POST";
+    const isReportPost = REPORT_POSTS.has(path) && req.method === "POST";
+    const isSetupPost = SETUP_POSTS.has(path) && req.method === "POST";
     if (
-      (!isModelWrite && !isAiHints && !isSkillCreate && !isSkillIdeas && !isModelFix && req.method !== "GET") ||
+      (!isModelWrite && !isAiHints && !isSkillCreate && !isSkillIdeas && !isModelFix && !isReportPost && !isSetupPost && req.method !== "GET") ||
       req.headers.host !== expectedHost ||
       (req.headers.origin && req.headers.origin !== "http://" + expectedHost) ||
       req.headers["sec-fetch-site"] === "cross-site" ||
       (isModelWrite &&
         req.headers.origin !== "http://" + expectedHost &&
         req.headers["sec-fetch-site"] !== "same-origin") ||
-      ((isAiHints || isSkillCreate || isSkillIdeas || isModelFix) && !checkJsonPost(req, expectedHost))
+      ((isAiHints || isSkillCreate || isSkillIdeas || isModelFix || isReportPost || isSetupPost) && !checkJsonPost(req, expectedHost))
     ) {
       res.writeHead(403);
       return res.end();
     }
+    if (isSetupPost || path === "/setup" || path === "/setup/cli") return setupRoutes(req, res, path, home || homedir());
+    if (isReportPost || path === "/report" || path === "/settings" || path === "/forecast")
+      return reportRoutes(req, res, path, home || homedir(), getForecastItems);
     if (isSkillCreate) {
       res.setHeader("Content-Type", "application/json; charset=utf-8");
       return readJsonBody(req, 65536).then(
@@ -355,7 +469,7 @@ export function createHandler({ host, home, js = "", css = "", clients = null, u
     if (req.url === "/attention") {
       let body;
       try {
-        body = JSON.stringify(attention(home));
+        body = JSON.stringify(attentionWith(home, getForecastItems()));
       } catch {
         body = JSON.stringify({ items: [], warnings: ["attention check failed"], checked: Date.now() });
       }
@@ -392,6 +506,15 @@ export function createHandler({ host, home, js = "", css = "", clients = null, u
   };
 }
 
+// Needs-attention items plus usage-limit forecasts (computed in the background loop).
+function attentionWith(home, extra) {
+  const a = attention(home);
+  if (!extra?.length) return a;
+  const rank = { action: 0, warn: 1, info: 2 };
+  const items = [...a.items, ...extra].sort((x, y) => rank[x.severity] - rank[y.severity] || y.t - x.t);
+  return { ...a, items };
+}
+
 const selfPath = fileURLToPath(import.meta.url);
 const argPath = process.argv[1] ? resolve(process.argv[1]) : "";
 const isMain =
@@ -400,20 +523,62 @@ const isMain =
     ? argPath.toLowerCase() === selfPath.toLowerCase()
     : argPath === selfPath);
 
-if (isMain) {
-  process.chdir(fileURLToPath(new URL(".", import.meta.url)));
+// Background work: usage forecast (and Needs-attention items from it), restoring advisor
+// routes once a limit resets, routing around a coming limit when Auto-route is on, and
+// notifications for new Needs-attention items.
+export function startBackground(home = homedir(), { log = console.log } = {}) {
+  let forecastItems = [];
+  const loop = async () => {
+    try {
+      const { forecasts } = await forecast(home);
+      forecastItems = forecastAttention(forecasts);
+      const restored = restoreIfDue(home);
+      if (restored?.restored) log("Advisor routes restored after the usage limit reset.");
+      const settings = loadSettings(home);
+      if (settings.autoRoute && !routeState(home)) {
+        const f = forecasts.find((x) => x.hitsBeforeReset && (x.limitedNow || (x.eta && x.eta - Date.now() < 2 * 36e5)));
+        if (f)
+          try {
+            const until = f.resetsAt || (f.eta ? f.eta + (f.window === "weekly" ? 7 * 24 : 5) * 36e5 : null);
+            const r = applyRoute(home, { provider: f.provider, until, auto: true });
+            log(`Auto-route: moved ${r.changed.length} advisor role(s) off ${f.provider} until ${new Date(r.until).toLocaleString()}.`);
+          } catch {}
+      }
+    } catch {}
+  };
+  loop();
+  const timer = setInterval(loop, 60e3);
+  timer.unref?.();
+  const notifier = startNotifier({
+    getItems: async () => attentionWith(home, forecastItems).items,
+    getSettings: () => loadSettings(home),
+    log: (m) => log("Notifications: " + m),
+  });
+  return { getForecastItems: () => forecastItems, stop: () => (clearInterval(timer), notifier.stop()) };
+}
+
+// The dashboard bundle: built from ui.tsx in a checkout, or the prebuilt dist/ui.js
+// that ships in the npm package (so installing needs no build tools).
+export async function buildAssets() {
+  const dir = fileURLToPath(new URL(".", import.meta.url));
+  const css = readFileSync(resolve(dir, "style.css"));
+  if (!existsSync(resolve(dir, "ui.tsx"))) return { js: readFileSync(resolve(dir, "dist", "ui.js")), css };
+  const { build } = await import("esbuild");
   const js = (
     await build({
-      entryPoints: ["ui.tsx"],
-      // esbuild captures the cwd at import time, before the chdir above.
-      absWorkingDir: process.cwd(),
+      entryPoints: [resolve(dir, "ui.tsx")],
+      absWorkingDir: dir,
       bundle: true,
       minify: true,
       write: false,
     })
   ).outputFiles[0].contents;
-  const css = readFileSync("style.css");
-  const port = Number(process.env.MISSION_PORT || 4178);
+  return { js, css };
+}
+
+export async function start({ port = Number(process.env.MISSION_PORT || 4178), background = process.env.MISSION_BACKGROUND !== "0", log = console.log } = {}) {
+  process.chdir(fileURLToPath(new URL(".", import.meta.url)));
+  const { js, css } = await buildAssets();
   const host = "127.0.0.1:" + port;
   const clients = new Set();
   function update() {
@@ -433,9 +598,19 @@ if (isMain) {
     }
   }
   setInterval(update, 2000);
-  createServer(createHandler({ host, js, css, clients, update })).listen(
-    port,
-    "127.0.0.1",
-    () => console.log("Agent Mission Control http://" + host),
-  );
+  const bg = background ? startBackground(homedir(), { log }) : { getForecastItems: () => [] };
+  const server = createServer(createHandler({ host, js, css, clients, update, getForecastItems: bg.getForecastItems }));
+  await new Promise((ok, fail) => {
+    server.once("error", fail);
+    server.listen(port, "127.0.0.1", ok);
+  });
+  log("Agent Mission Control http://" + host);
+  return { server, url: "http://" + host };
+}
+
+if (isMain) {
+  start().catch((e) => {
+    console.error(e?.code === "EADDRINUSE" ? "Port in use. Set MISSION_PORT to another port." : e?.message || e);
+    process.exit(1);
+  });
 }

@@ -14,6 +14,7 @@ import { facets, sessionHints, aggregateHints, actionSteps, candidates, refineCa
 import { scanFile, prices as priceTable } from "./usage-data.mjs";
 import { runMetrics, aggregate } from "./rightsize.mjs";
 import { normalizeModel, tokens, add, emptyUsage } from "./usage.mjs";
+import { isCorrection } from "./corrections.mjs";
 
 const TTL_MS = 60 * 1000;
 const MAX_SESSIONS = 300;
@@ -145,7 +146,7 @@ export function claudeSubagentActions(parentLogPath) {
 }
 
 // ---- Async incremental log scanner ----
-const fileCache = new Map(); // path -> { size, offset, actions, pending: Map<id, index>, typedSkills, truncated }
+const fileCache = new Map(); // path -> { size, offset, actions, pending: Map<id, index>, typedSkills, truncated, cwd, start, end, interrupts, userMsgs, corrections }
 const exitCode = (text) => text.match(/(?:exit(?:_code"?|\s*code)|process exited with code)\W+(-?\d+)/i)?.[1];
 
 function appendRows(hit, rows) {
@@ -196,12 +197,67 @@ function appendRows(hit, rows) {
   }
 }
 
+// Session-level signals that are not tool calls: working folder, first/last
+// timestamp, user turns, interrupts, and short correction-like user messages.
+// Correction text stays in this in-memory cache; the server serves it only
+// when message reading is turned on in Settings.
+const TS = /"timestamp":"([^"]{10,40})"/;
+const CWD = /"cwd":"((?:[^"\\]|\\.){1,1024})"/;
+function userText(r) {
+  if (!r || r.isSidechain || r.isMeta) return null;
+  if (r.type === "user" && r.message?.role === "user") {
+    const c = r.message.content;
+    if (typeof c === "string") return c;
+    if (Array.isArray(c) && !c.some((b) => b?.type === "tool_result"))
+      return c.filter((b) => b?.type === "text" && typeof b.text === "string").map((b) => b.text).join("\n") || null;
+    return null;
+  }
+  const p = r.payload;
+  if (r.type === "response_item" && p?.type === "message" && p.role === "user" && Array.isArray(p.content))
+    return p.content.filter((b) => b?.type === "input_text" && typeof b.text === "string").map((b) => b.text).join("\n") || null;
+  return null;
+}
+function readUserSignals(hit, line) {
+  const ts = TS.exec(line);
+  const t = ts ? Date.parse(ts[1]) : NaN;
+  if (Number.isFinite(t)) {
+    if (hit.start === null || t < hit.start) hit.start = t;
+    if (hit.end === null || t > hit.end) hit.end = t;
+  }
+  if (!hit.cwd && line.includes('"cwd":"')) {
+    const m = CWD.exec(line);
+    if (m)
+      try {
+        hit.cwd = JSON.parse('"' + m[1] + '"');
+      } catch {}
+  }
+  const claudeUser = line.includes('"type":"user"');
+  if (claudeUser && line.includes('"text":"[Request interrupted by user')) {
+    const r = parse(line);
+    const c = r?.type === "user" && !r.isSidechain ? r.message?.content : null;
+    if (Array.isArray(c) && c.some((b) => b?.type === "text" && /^\[Request interrupted by user/.test(b.text || "")) && Number.isFinite(t))
+      hit.interrupts.push(t);
+    return;
+  }
+  if (line.includes('"turn_aborted"') && line.includes('"interrupted"')) {
+    if (Number.isFinite(t)) hit.interrupts.push(t);
+    return;
+  }
+  if (!(claudeUser || (line.includes('"role":"user"') && line.includes('"input_text"')))) return;
+  if (line.length > 200000) return;
+  const text = userText(parse(line));
+  if (typeof text !== "string" || !text.trim() || /^\s*</.test(text)) return;
+  hit.userMsgs++;
+  if (isCorrection(text) && hit.corrections.length < 200) hit.corrections.push({ t: Number.isFinite(t) ? t : 0, text: text.trim() });
+}
+
 export async function scanLogFile(path, size, budget) {
   let hit = fileCache.get(path);
   if (hit && hit.size === size && !hit.truncated) return hit;
   if (!hit || size < hit.size) {
-    hit = { size: 0, offset: 0, actions: [], pending: new Map(), typedSkills: [], truncated: false };
+    hit = { size: 0, offset: 0, actions: [], pending: new Map(), typedSkills: [], truncated: false, cwd: null, start: null, end: null, interrupts: [], userMsgs: 0, corrections: [] };
   }
+  const isSub = /[\\/]subagents[\\/]/.test(path);
   const toRead = size - hit.offset;
   if (toRead <= 0) {
     hit.size = size;
@@ -238,6 +294,7 @@ export async function scanLogFile(path, size, budget) {
       const rows = [];
       for (const line of text.split("\n")) {
         if (!line) continue;
+        if (!isSub) readUserSignals(hit, line);
         if (WORKFLOW_MARKERS.some((m) => line.includes(m))) {
           const r = parse(line);
           if (r) rows.push(r);
@@ -258,7 +315,7 @@ export async function scanLogFile(path, size, budget) {
   return hit;
 }
 
-function readCodexTitles(home) {
+export function readCodexTitles(home) {
   const out = new Map();
   const path = join(process.env.CODEX_HOME || join(home, ".codex"), "session_index.jsonl");
   if (!fs.existsSync(path)) return out;
@@ -271,7 +328,7 @@ function readCodexTitles(home) {
   return out;
 }
 
-function discoverSessions(home, since) {
+export function discoverSessions(home, since) {
   const claudeRoot = join(process.env.CLAUDE_CONFIG_DIR || join(home, ".claude"), "projects");
   const codexRoot = join(process.env.CODEX_HOME || join(home, ".codex"), "sessions");
   const sessions = [];

@@ -58,6 +58,17 @@ python3 install.py --dry-run   # show what will change; writes nothing
 python3 install.py             # Windows: python install.py
 ```
 
+**Prefer a guided setup?** With Node.js 24, run `npm --prefix mission install` and then `npm --prefix mission run setup`. Mission Control opens on its **Set up** page, which does sections 3 to 6 for you, one step at a time:
+
+1. It checks for Python, Git and Node.
+2. It finds the Claude Code, Codex, Antigravity and OpenCode CLIs and checks whether each is signed in. If one isn't, it asks first, then opens a terminal running that CLI's own login command.
+3. It installs the skills and rules, previewing the changes first, for only the hosts you have.
+4. It writes `models.json` so advisors skip providers that aren't signed in.
+5. It checks your coordinator with a dry run and one optional real advisor call.
+6. Optional extras: learning from your corrections, setting up a project, and saving the paid fallback key.
+
+You can open it again from Settings. It never signs in for you or sees your password; signing in always happens in the CLI's own terminal or browser window.
+
 `install.py` keeps **one copy** of the skills (this folder) and links it everywhere, so a `git pull` updates every host at once:
 
 | Host | Skills it sees | Global rules file it reads (a marked block is added) |
@@ -76,6 +87,7 @@ The rules block sits between `<!-- agent-team:start -->` and `<!-- agent-team:en
 | `--copy` | Links aren't possible (some synced or network drives). You must re-run after every `git pull` |
 | `--replace` | A skill folder with the same name already exists and isn't a link. It's backed up first unless you add `--no-backup` |
 | `--home <dir>` | You're installing for a different home folder |
+| `--hosts codex,claude` | You only use some hosts. Skills and rules go only to those (`codex`, `claude`, `antigravity`, `opencode`; default all). Works with `--doctor` too |
 | `--doctor` | Checking the install (section 6) |
 | `--uninstall` | Removing the links, the `skills.json` entry and the rules blocks |
 

@@ -5,6 +5,9 @@ import { SkillsPage } from "./skills";
 import { AdvisorsPage } from "./advisors";
 import { SessionTips } from "./tips";
 import { ModelsPage, SessionModelTip } from "./models";
+import { ReportPage } from "./report";
+import { SettingsDialog } from "./settings";
+import { SetupPage } from "./setup";
 import React, { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
@@ -29,6 +32,9 @@ import {
   ChevronRight,
   Sparkles,
   Gauge,
+  ClipboardList,
+  Settings,
+  Wrench,
 } from "lucide-react";
 const colors = ["#ffa071", "#61ebbc", "#83b4ff", "#cb9aff", "#ffd374", "#9aa3ad"];
 const clock = (t) => new Date(t).toLocaleTimeString("en-GB");
@@ -300,7 +306,28 @@ function App() {
     [now, tick] = useState(Date.now()),
     [chosen, pick] = useState(""),
     [q, search] = useState("");
-  const [key, choose] = useState(location.hash.slice(1));
+  // No fragment: open the Report, the home page.
+  const [key, choose] = useState(() => {
+    const h = location.hash.slice(1);
+    if (!h) history.replaceState(null, "", "#report");
+    return h || "report";
+  });
+  const [settingsOpen, showSettings] = useState(false);
+  // The Advisors page needs the team workflow's advisor.py; hide it for everyone else.
+  const [hasAdvisors, setHasAdvisors] = useState(true);
+  // First visit on a machine without the team workflow: open Setup instead of the Report.
+  const [needsSetup, setNeedsSetup] = useState(false);
+  useEffect(() => {
+    fetch("/settings")
+      .then((r) => r.json())
+      .then((d) => {
+        setHasAdvisors(d?.features?.advisors !== false);
+        if (d?.features?.setupNeeded) {
+          setNeedsSetup(true);
+          if (location.hash === "#report" || !location.hash) location.hash = "setup";
+        }
+      }, () => {});
+  }, []);
   useEffect(() => {
     const change = () => {
       choose(location.hash.slice(1));
@@ -350,7 +377,7 @@ function App() {
   const [tab, setTab] = useState(() => localStorage.getItem("mission.tab") || "overview");
   const att = useAttention(false);
   const searchBox = React.useRef(null);
-  const view = key === "models" ? "models" : key === "advisors" ? "advisors" : key === "skills" || key.startsWith("skill:") ? "skills" : key === "tickets" || key.startsWith("ticket:") ? "tickets" : "sessions";
+  const view = key === "setup" ? "setup" : key === "report" ? "report" : key === "models" ? "models" : key === "advisors" ? "advisors" : key === "skills" || key.startsWith("skill:") ? "skills" : key === "tickets" || key.startsWith("ticket:") ? "tickets" : "sessions";
   useEffect(() => {
     if (view === "sessions" && key) localStorage.setItem("mission.lastSession", key);
     if (key.startsWith("ticket:")) localStorage.setItem("mission.lastTicket", key);
@@ -485,7 +512,9 @@ function App() {
   const loading = view === "sessions" && data.key !== key;
   const goto = (v) => {
     findSession("");
-    if (v === "skills") location.hash = "skills";
+    if (v === "report") location.hash = "report";
+    else if (v === "setup") location.hash = "setup";
+    else if (v === "skills") location.hash = "skills";
     else if (v === "advisors") location.hash = "advisors";
     else if (v === "models") location.hash = "models";
     else if (v === "tickets") location.hash = localStorage.getItem("mission.lastTicket") || "tickets";
@@ -551,12 +580,14 @@ function App() {
         </strong>
         <nav className="views" aria-label="Views">
           {[
+            ["report", "Report", ClipboardList],
             ["sessions", "Sessions", Terminal],
             ["tickets", "Tickets", Ticket],
             ["skills", "Skills", Sparkles],
             ["models", "Models", Gauge],
             ["advisors", "Advisors", Users],
-          ].map(([id, name, Icon]) => (
+            ["setup", "Set up", Wrench],
+          ].filter(([id]) => (id !== "advisors" || hasAdvisors || view === "advisors") && (id !== "setup" || needsSetup || view === "setup")).map(([id, name, Icon]) => (
             <button key={id} aria-current={view === id ? "page" : undefined} onClick={() => goto(id)}>
               <Icon /> <span>{name}</span>
             </button>
@@ -568,6 +599,9 @@ function App() {
             <span className="live-label">{online ? "Live" : "Reconnecting…"}</span>
           </span>
           <AttentionBell att={att} openSession={openSession} known={known} />
+          <button className="icon" aria-label="Settings" title="Settings" onClick={() => showSettings(true)}>
+            <Settings />
+          </button>
         </div>
       </header>
       {hasRail && sidebar && <div className="scrim rail-scrim" onClick={() => showSidebar(false)} />}
@@ -617,6 +651,15 @@ function App() {
           />
         )}
         {view === "advisors" && <AdvisorsPage />}
+        {view === "setup" && (
+          <SetupPage
+            goto={(v) => {
+              setNeedsSetup(false);
+              goto(v);
+            }}
+          />
+        )}
+        {view === "report" && <ReportPage openSession={openSession} goto={goto} openSettings={() => showSettings(true)} />}
         {view === "models" && <ModelsPage openSession={openSession} />}
         {view === "tickets" &&
           (ticketId ? (
@@ -751,6 +794,15 @@ function App() {
               </>
             )}
           </>
+        )}
+        {settingsOpen && (
+          <SettingsDialog
+            onClose={() => showSettings(false)}
+            openSetup={() => {
+              showSettings(false);
+              goto("setup");
+            }}
+          />
         )}
         {a && (
           <dialog

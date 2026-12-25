@@ -390,6 +390,26 @@ class InstallAndInitTests(unittest.TestCase):
             cfg_after = json.loads(gemini_cfg.read_text(encoding="utf-8"))
             self.assertEqual([e["path"] for e in cfg_after["entries"]], ["~/other-skills"])
 
+    def test_install_hosts_filter_touches_only_selected_hosts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            self.assertEqual(self.install.main(["--home", str(home), "--hosts", "codex"]), 0)
+            self.assertTrue((home / ".agents" / "skills" / "team" / "SKILL.md").is_file())
+            self.assertTrue((home / ".codex" / "skills" / "team" / "SKILL.md").is_file())
+            self.assertIn("agent-team:start", (home / ".codex" / "AGENTS.md").read_text(encoding="utf-8"))
+            self.assertFalse((home / ".claude").exists())
+            self.assertFalse((home / ".gemini").exists())
+            self.assertFalse((home / ".config" / "opencode").exists())
+            self.assertEqual(self.install.main(["--home", str(home), "--hosts", "codex", "--doctor"]), 0)
+            # OpenCode reads Claude's skills folder, so it gets that root but only its own rules file.
+            self.assertEqual(self.install.main(["--home", str(home), "--hosts", "opencode"]), 0)
+            self.assertTrue((home / ".claude" / "skills" / "team" / "SKILL.md").is_file())
+            self.assertFalse((home / ".claude" / "CLAUDE.md").exists())
+            self.assertTrue((home / ".config" / "opencode" / "AGENTS.md").is_file())
+            with self.assertRaises(SystemExit):
+                self.install.main(["--home", str(home), "--hosts", "bogus"])
+            self.assertEqual(self.install.main(["--home", str(home), "--uninstall"]), 0)
+
     def test_init_project_detects_stacks_and_respects_no_overwrite(self):
         with tempfile.TemporaryDirectory() as tmp:
             node_repo = Path(tmp) / "web-app"

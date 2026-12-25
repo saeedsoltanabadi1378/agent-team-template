@@ -19,6 +19,7 @@ BLOCK_TEMPLATE = REPO_ROOT / "templates" / "host-rules" / "managed-block.md"
 START_MARKER = "<!-- agent-team:start -->"
 END_MARKER = "<!-- agent-team:end -->"
 GLOBAL_SKILLS_ENTRY = {"path": "~/.agents/skills"}
+HOST_FLAGS = ("codex", "claude", "antigravity", "opencode")
 
 HOSTS = [
     ("Codex", ("codex",), ".codex/AGENTS.md", ""),
@@ -102,12 +103,26 @@ def strip_managed_block(existing: str) -> str:
     return (cleaned + "\n") if cleaned else ""
 
 
-def install_skills(home: Path, skills: list[str], copy: bool, replace: bool, no_backup: bool, dry_run: bool) -> None:
-    roots = [
-        home / ".agents" / "skills",
-        home / ".codex" / "skills",
-        home / ".claude" / "skills",
-    ]
+def skill_roots(home: Path, hosts=HOST_FLAGS) -> list[Path]:
+    """The shared root, plus each selected host's own skills folder (OpenCode reads Claude's)."""
+    roots = [home / ".agents" / "skills"]
+    if "codex" in hosts:
+        roots.append(home / ".codex" / "skills")
+    if "claude" in hosts or "opencode" in hosts:
+        roots.append(home / ".claude" / "skills")
+    return roots
+
+
+def parse_hosts(value: str) -> tuple:
+    hosts = tuple(dict.fromkeys(h.strip().lower() for h in value.split(",") if h.strip()))
+    if not hosts or any(h not in HOST_FLAGS for h in hosts):
+        raise argparse.ArgumentTypeError("takes a comma list of: " + ", ".join(HOST_FLAGS))
+    return hosts
+
+
+def install_skills(home: Path, skills: list[str], copy: bool, replace: bool, no_backup: bool, dry_run: bool,
+                   hosts=HOST_FLAGS) -> None:
+    roots = skill_roots(home, hosts)
     ts = dt.datetime.now().strftime("%Y%m%d%H%M%S")
     for root in roots:
         if not dry_run:
@@ -182,8 +197,10 @@ def update_gemini_skills_json(home: Path, uninstall: bool, dry_run: bool) -> Non
         cfg_path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
 
 
-def update_host_rules(home: Path, uninstall: bool, dry_run: bool) -> None:
+def update_host_rules(home: Path, uninstall: bool, dry_run: bool, hosts=HOST_FLAGS) -> None:
     for host_name, (flag,), rel_path, extra_note in HOSTS:
+        if not uninstall and flag not in hosts:
+            continue
         rule_path = home / rel_path
         if uninstall:
             if not rule_path.is_file():
@@ -236,14 +253,14 @@ def uninstall_skills(home: Path, skills: list[str], dry_run: bool) -> None:
                 print(f"SKIP (not managed link): {dst}")
 
 
-def run_doctor(home: Path, skills: list[str]) -> int:
+def run_doctor(home: Path, skills: list[str], hosts=HOST_FLAGS) -> int:
     failures = 0
     print(f"Python: {sys.version.split()[0]} ({sys.platform})")
     print(f"Repo:   {REPO_ROOT}")
     print(f"Home:   {home}")
 
     print("\n[Skills]")
-    for root in (home / ".agents" / "skills", home / ".codex" / "skills", home / ".claude" / "skills"):
+    for root in skill_roots(home, hosts):
         missing = [s for s in skills if not (root / s / "SKILL.md").is_file()]
         if missing:
             print(f"  FAIL {root} — missing: {', '.join(missing)}")
@@ -252,7 +269,9 @@ def run_doctor(home: Path, skills: list[str]) -> int:
             print(f"  OK   {root} ({len(skills)} skills)")
 
     cfg_path = home / ".gemini" / "config" / "skills.json"
-    if cfg_path.is_file():
+    if "antigravity" not in hosts:
+        pass
+    elif cfg_path.is_file():
         data = json.loads(cfg_path.read_text(encoding="utf-8"))
         ok = any(isinstance(e, dict) and e.get("path") == GLOBAL_SKILLS_ENTRY["path"] for e in data.get("entries", []))
         print(f"  {'OK  ' if ok else 'FAIL'} {cfg_path}")
@@ -263,7 +282,9 @@ def run_doctor(home: Path, skills: list[str]) -> int:
         failures += 1
 
     print("\n[Host rules]")
-    for host_name, _, rel_path, _ in HOSTS:
+    for host_name, (flag,), rel_path, _ in HOSTS:
+        if flag not in hosts:
+            continue
         rule_path = home / rel_path
         has_block = rule_path.is_file() and START_MARKER in rule_path.read_text(encoding="utf-8")
         print(f"  {'OK  ' if has_block else 'FAIL'} {host_name}: {rule_path}")
@@ -308,13 +329,15 @@ def main(argv=None) -> int:
     parser.add_argument("--uninstall", action="store_true", help="Remove managed links, skills.json entry, and rule blocks")
     parser.add_argument("--doctor", action="store_true", help="Check installation and provider CLI health")
     parser.add_argument("--dry-run", action="store_true", help="Show actions without writing changes")
+    parser.add_argument("--hosts", type=parse_hosts, default=HOST_FLAGS,
+                        help="Comma list of hosts to set up (default: all): " + ",".join(HOST_FLAGS))
     args = parser.parse_args(argv)
 
     home = Path(args.home).expanduser().resolve()
     skills = discover_skills()
 
     if args.doctor:
-        return run_doctor(home, skills)
+        return run_doctor(home, skills, args.hosts)
 
     if args.uninstall:
         uninstall_skills(home, skills, args.dry_run)
@@ -322,9 +345,10 @@ def main(argv=None) -> int:
         update_host_rules(home, True, args.dry_run)
         return 0
 
-    install_skills(home, skills, args.copy, args.replace, args.no_backup, args.dry_run)
-    update_gemini_skills_json(home, False, args.dry_run)
-    update_host_rules(home, False, args.dry_run)
+    install_skills(home, skills, args.copy, args.replace, args.no_backup, args.dry_run, args.hosts)
+    if "antigravity" in args.hosts:
+        update_gemini_skills_json(home, False, args.dry_run)
+    update_host_rules(home, False, args.dry_run, args.hosts)
     return 0
 
 

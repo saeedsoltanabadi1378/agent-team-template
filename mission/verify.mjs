@@ -10,10 +10,23 @@ try {
   const errors = [];
   p.on("pageerror", (e) => errors.push(e.message));
   await p.goto("http://127.0.0.1:" + (process.env.MISSION_PORT || 4178));
+  // The Report is the home page.
+  await p.waitForFunction(() => location.hash === "#report");
+  assert.deepEqual(await p.locator(".views button").allInnerTexts(), ["Report", "Sessions", "Tickets", "Skills", "Models", "Advisors"]);
+  await p.locator(".report-page h1").waitFor({ timeout: 8000 });
+  await p.locator('.report-page [aria-label="Report summary"], .report-page .onboarding').first().waitFor({ timeout: 120000 });
+  if (await p.locator(".report-page .report-table, .report-page .outcome-bar").count()) {
+    await p.getByRole("button", { name: "Kind of task" }).click();
+    assert.equal(await p.locator(".report-table thead th").first().innerText(), "Kind of task");
+  }
+  // Settings opens, shows its sections, and closes.
+  await p.getByRole("button", { name: "Settings" }).click();
+  await p.locator("dialog.settings h3").first().waitFor({ timeout: 8000 });
+  assert.deepEqual((await p.locator("dialog.settings h3").allInnerTexts()).map((t) => t.trim()), ["Notifications", "Privacy", "Usage limits"]);
+  await p.keyboard.press("Escape");
+  await p.getByRole("button", { name: "Sessions" }).click();
   const sessions = p.locator(".session-list");
   await sessions.locator("button").first().waitFor({ timeout: 8000 });
-  // Only the simple navigation and tabs are shown.
-  assert.deepEqual(await p.locator(".views button").allInnerTexts(), ["Sessions", "Tickets", "Skills", "Models", "Advisors"]);
   await p.locator(".tabbar").waitFor({ timeout: 8000 });
   assert.deepEqual((await p.locator(".tabbar [role=tab]").allInnerTexts()).map((t) => t.trim()), ["Overview", "Activity"]);
   // Search filters the session list.
@@ -113,7 +126,9 @@ try {
   assert(!(await p.getByRole("button", { name: "Save" }).isEnabled()));
   // No horizontal scroll on a phone.
   await p.setViewportSize({ width: 390, height: 840 });
-  assert(await p.evaluate(() => document.documentElement.scrollWidth <= 390));
+  await p.waitForTimeout(300);
+  const wide = await p.evaluate(() => [document.documentElement.scrollWidth, [...document.querySelectorAll("body *")].filter((el) => el.getBoundingClientRect().right > 391).slice(0, 5).map((el) => el.tagName + "." + el.className)]);
+  assert(wide[0] <= 390, "horizontal scroll on a phone: " + JSON.stringify(wide));
   assert.deepEqual(errors, []);
   console.log("verify passed");
 } finally {

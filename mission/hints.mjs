@@ -25,13 +25,13 @@ const bareSkill = (n) => {
 // ---- path & command classifiers ----
 const DB_PATH = /\.sql$|(^|\/)migrations?\/|schema\.prisma$|(^|\/)alembic\/|knexfile|drizzle|\.(?:db|sqlite3?)$/i;
 const FRONTEND_PATH = /\.(?:tsx|jsx|vue|svelte|css|scss|sass|less|html)$/i;
-const DOCS_PATH = /\.(?:md|mdx|txt)$/i;
-const PLAN_FILE = /(?:^|\/)\.agents\/plans\/|(?:^|\/)(?:plan|decisions|progress)\.md$/i;
-const MEMORY_FILE = /(?:^|\/)memory\/[^/]+\.md$/i;
+export const DOCS_PATH = /\.(?:md|mdx|txt)$/i;
+export const PLAN_FILE = /(?:^|\/)\.agents\/plans\/|(?:^|\/)(?:plan|decisions|progress)\.md$/i;
+export const MEMORY_FILE = /(?:^|\/)memory\/[^/]+\.md$/i;
 const SKILL_MD = /(?:^|\/)([\w.-]+)\/SKILL\.md$/i;
 
-const TESTS = /\b(npm(?:\.cmd)? (?:run )?test|node --test|dotnet test|pytest|python3? -m (?:unittest|pytest)|go test|cargo test|vitest|jest|playwright test)\b/i;
-const GIT_COMMIT = /\bgit\s+(?:-[A-Za-z]\s+\S+\s+|--[\w-]+(?:=\S+)?\s+)*commit\b/;
+export const TESTS = /\b(npm(?:\.cmd)? (?:run )?test|node --test|dotnet test|pytest|python3? -m (?:unittest|pytest)|go test|cargo test|vitest|jest|playwright test)\b/i;
+export const GIT_COMMIT = /\bgit\s+(?:-[A-Za-z]\s+\S+\s+|--[\w-]+(?:=\S+)?\s+)*commit\b/;
 const GIT_PUSH = /\bgit\s+(?:-[A-Za-z]\s+\S+\s+|--[\w-]+(?:=\S+)?\s+)*push\b/;
 const GH_PR = /\bgh\s+pr\s+(?:create|edit|ready|merge)\b/;
 const TEAM_SKILL_MENTION = /\b(team-(?:planner|scout|architect|designer|developer|backend-developer|frontend-developer|db-administrator|qa|reviewer|verifier|feature-research))\b/gi;
@@ -228,6 +228,27 @@ export function actionCommands(a) {
   return cmd ? [cmd] : [];
 }
 
+// Paths one action edited (Edit/Write tools, apply_patch headers, Codex exec), normalised to "/".
+export function editedPaths(a) {
+  if (!a || typeof a !== "object") return [];
+  const name = a.tool || "";
+  const input = a.input || {};
+  if (name === "exec") {
+    const code = [a.cmd, input.cmd, input.code, input.input].find((x) => typeof x === "string") || "";
+    return parseCodexExec(code).paths.map(normPath).filter(Boolean);
+  }
+  if (/^apply_patch$/i.test(name)) {
+    const text = [input.patch, input.cmd, a.cmd].find((x) => typeof x === "string") || "";
+    const ps = patchHeaderPaths(text);
+    return (ps.length ? ps : [input.file_path || input.path || a.file].filter(Boolean)).map(normPath);
+  }
+  if (/^(Edit|Write|MultiEdit|NotebookEdit|write_file|replace|edit|file_change)$/i.test(name)) {
+    const p = normPath(input.file_path || input.path || input.notebook_path || a.file || "");
+    return p ? [p] : [];
+  }
+  return [];
+}
+
 // ---- facets(actions, { source, typedSkills }) ----
 export function facets(actions, { source = "", typedSkills = [] } = {}) {
   const list = Array.isArray(actions) ? actions.slice().sort((a, b) => (a?.t || 0) - (b?.t || 0)) : [];
@@ -345,6 +366,10 @@ export function facets(actions, { source = "", typedSkills = [] } = {}) {
     if (/^(Skill|activate_skill|skill)$/i.test(name)) {
       const sk = plainSkill(input.skill || input.name);
       if (sk) used.add(sk);
+      if (sk && /review/i.test(bareSkill(sk))) {
+        review++;
+        lastReviewIdx = i;
+      }
     }
 
     // Subagent / delegate prompts naming a skill (R3)
@@ -481,6 +506,25 @@ function normalizeInstalled(installed) {
   return names;
 }
 
+// Any installed skill that does the job, for people without the team-* skills:
+// by name first (e.g. "code-review"), then by description.
+const CATEGORY = {
+  db: /\b(?:database|sql|migrations?|schema|postgres(?:ql)?|mysql|sqlite|orm|prisma)\b/i,
+  frontend: /\b(?:front-?end|ui|ux|css|react|vue|svelte|designer|web design)\b/i,
+  plan: /\b(?:plan|planning|planner|specs?)\b/i,
+  verify: /\b(?:tests?|testing|qa|verif(?:y|ier|ication)|regression)\b/i,
+  review: /\b(?:review|reviewer|code[- ]review)\b/i,
+};
+export function skillForCategory(cat, installed = []) {
+  const re = CATEGORY[cat];
+  if (!re) return null;
+  const list = (Array.isArray(installed) ? installed : [])
+    .map((x) => (typeof x === "string" ? { name: x, description: "" } : { name: x?.name, description: x?.description || "" }))
+    .filter((x) => typeof x.name === "string" && x.name.trim() && !/^team-/i.test(bareSkill(x.name)));
+  const words = (n) => bareSkill(n).replace(/[-_.]+/g, " ");
+  return (list.find((x) => re.test(words(x.name))) || list.find((x) => re.test(String(x.description).slice(0, 240))))?.name?.trim() || null;
+}
+
 function resolveInstalled(desiredList, installedNames) {
   for (const desired of desiredList) {
     const target = desired.toLowerCase();
@@ -549,7 +593,7 @@ export function instructionFor(hint) {
   }
 
   if (rule === "rework") {
-    if (b === "team-reviewer") {
+    if (b === "team-reviewer" || (b && CATEGORY.review.test(b.replace(/[-_.]+/g, " ")))) {
       return `Pause edits and run the ${skill} skill on the current diff for an independent review before continuing.`;
     }
     return `Use the ${skill || "team-qa"} skill to write targeted regression tests that reproduce the failure before making more fixes.`;
@@ -588,6 +632,7 @@ export function sessionHints({ facets: f, workflow = null, source = "", installe
   if (!f || typeof f !== "object") return [];
   const installedNames = normalizeInstalled(installed);
   if (!installedNames.length) return [];
+  const pick = (desired, cat) => resolveInstalled(desired, installedNames) || skillForCategory(cat, installed);
 
   const usedBare = new Set((Array.isArray(f.used) ? f.used : []).map(bareSkill));
   const isUsed = (...names) => names.some((n) => usedBare.has(bareSkill(n)));
@@ -606,8 +651,9 @@ export function sessionHints({ facets: f, workflow = null, source = "", installe
 
   // Rule a: missed-skill (absence rules -> full coverage only)
   if (full) {
-    if ((f.db || 0) >= 1 && !isUsed("team-db-administrator")) {
-      const skill = resolveInstalled(["team-db-administrator"], installedNames);
+    const dbSkill = pick(["team-db-administrator"], "db");
+    if ((f.db || 0) >= 1 && !isUsed("team-db-administrator", dbSkill || "")) {
+      const skill = dbSkill;
       if (skill) {
         push({
           id: hintId("missed-skill", skill, sessionKey),
@@ -621,8 +667,9 @@ export function sessionHints({ facets: f, workflow = null, source = "", installe
       }
     }
 
-    if ((f.frontend || 0) >= 3 && !isUsed("team-frontend-developer", "team-designer")) {
-      const skill = resolveInstalled(["team-frontend-developer", "team-designer"], installedNames);
+    const feSkill = pick(["team-frontend-developer", "team-designer"], "frontend");
+    if ((f.frontend || 0) >= 3 && !isUsed("team-frontend-developer", "team-designer", feSkill || "")) {
+      const skill = feSkill;
       if (skill) {
         push({
           id: hintId("missed-skill", skill, sessionKey),
@@ -636,8 +683,9 @@ export function sessionHints({ facets: f, workflow = null, source = "", installe
       }
     }
 
-    if (nonDocEdits >= 8 && (f.plan || 0) === 0 && !hasStage("plan") && !isUsed("team-planner")) {
-      const skill = resolveInstalled(["team-planner"], installedNames);
+    const planSkill = pick(["team-planner"], "plan");
+    if (nonDocEdits >= 8 && (f.plan || 0) === 0 && !hasStage("plan") && !isUsed("team-planner", planSkill || "")) {
+      const skill = planSkill;
       if (skill) {
         push({
           id: hintId("missed-skill", skill, sessionKey),
@@ -651,8 +699,9 @@ export function sessionHints({ facets: f, workflow = null, source = "", installe
       }
     }
 
-    if (nonDocEdits >= 3 && (f.tests || 0) === 0 && !isUsed("team-qa", "team-verifier")) {
-      const skill = resolveInstalled(["team-verifier", "team-qa"], installedNames);
+    const verifySkill = pick(["team-verifier", "team-qa"], "verify");
+    if (nonDocEdits >= 3 && (f.tests || 0) === 0 && !isUsed("team-qa", "team-verifier", verifySkill || "")) {
+      const skill = verifySkill;
       if (skill) {
         push({
           id: hintId("missed-skill", skill, sessionKey),
@@ -676,7 +725,7 @@ export function sessionHints({ facets: f, workflow = null, source = "", installe
     .reduce((sum, e) => sum + (e.n || 0), 0);
   const cycles = Math.max(f.reworkCycles || 0, flowReworkCycles(workflow?.flow));
   if (cycles >= 2 || (backEdges >= 3 && (f.testFails || 0) >= 1)) {
-    const qaSkill = resolveInstalled(["team-qa"], installedNames);
+    const qaSkill = pick(["team-qa"], "verify");
     const ev = [];
     if (cycles > 0) ev.push({ label: "Rework cycles", n: cycles });
     if (backEdges > 0) ev.push({ label: "Back-edges", n: backEdges });
@@ -692,8 +741,9 @@ export function sessionHints({ facets: f, workflow = null, source = "", installe
         evidence: ev,
       });
     }
-    if (full && (f.review || 0) === 0 && !hasStage("review") && !isUsed("team-reviewer")) {
-      const revSkill = resolveInstalled(["team-reviewer"], installedNames);
+    const reviewSkill = pick(["team-reviewer"], "review");
+    if (full && (f.review || 0) === 0 && !hasStage("review") && !isUsed("team-reviewer", reviewSkill || "")) {
+      const revSkill = reviewSkill;
       if (revSkill) {
         push({
           id: hintId("rework", revSkill, sessionKey),
@@ -718,7 +768,7 @@ export function sessionHints({ facets: f, workflow = null, source = "", installe
     const reviewedAfterEdit =
       typeof f.reviewAfterEdit === "boolean" ? f.reviewAfterEdit || wfReviewedAfterEdit : (f.review || 0) > 0 || wfReviewedAfterEdit;
     if (!reviewedAfterEdit) {
-      const skill = resolveInstalled(["team-reviewer"], installedNames);
+      const skill = pick(["team-reviewer"], "review");
       if (skill) {
         const ev = [];
         if (f.commits > 0) ev.push({ label: "Commits", n: f.commits });
