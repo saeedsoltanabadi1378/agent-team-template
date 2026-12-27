@@ -174,7 +174,7 @@ function RouteHealth({ role, health }: { role: string; health: Health }) {
         <b>{rate(h.firstTry, h.requests)}</b><span>{h.requests} calls</span>
       </>}
       {!!h.quota && <span className="badge tone-warn">{h.quota} quota</span>}
-      {!!h.errors && <span className="badge tone-bad">{h.errors} errors</span>}
+      {!!h.errors && <span className="badge tone-bad">{h.errors} {h.errors === 1 ? "error" : "errors"}</span>}
       {h.medianMs != null && <span className="muted">{seconds(h.medianMs)} median</span>}
     </>}
   </div>;
@@ -552,7 +552,7 @@ function ProviderStrip({ health, changes, status, restore }: { health: Health; c
   return <section className="provider-strip" aria-label="Provider status">{items.map((x) => <div className="provider-cell" key={x.provider}><b>{providerName(x.provider)}</b><span className={`provider-state ${x.tone}`}>{x.state}</span><small>{x.detail}</small>{x.state === "Routed off" && <button type="button" className="link small" onClick={restore}>Restore now</button>}</div>)}</section>;
 }
 
-function RoutingKpis({ health }: { health: Health }) {
+function RoutingKpis({ health, roleCount }: { health: Health; roleCount: number }) {
   const roles = Object.values(health.data?.roles || {}) as any[];
   const total = health.data?.total;
   const sum = (key: string) => roles.reduce((n, r) => n + (Number(r[key]) || 0), 0);
@@ -564,7 +564,7 @@ function RoutingKpis({ health }: { health: Health }) {
   const providerTotals = roles.flatMap((r) => r.providers || []).reduce((map: any, p: any) => { const x = map[p.provider] || (map[p.provider] = { quota: 0, errors: 0 }); x.quota += p.quota || 0; x.errors += p.errors || 0; return map; }, {});
   const top = (key: string) => Object.entries(providerTotals).filter(([, v]: any) => v[key]).sort((a: any, b: any) => b[1][key] - a[1][key]).slice(0, 2).map(([p, v]: any) => `${providerName(p)} ${v[key]}`).join(" · ") || "None";
   return <section className="routing-kpis" aria-label="Advisor routing summary">
-    <div><small>Advisor calls</small><strong>{requests}</strong><span>{roles.filter((r) => r.requests > 0).length} of {roles.length} roles used</span></div>
+    <div><small>Advisor calls</small><strong>{requests}</strong><span>{roles.filter((r) => r.requests > 0).length} of {Math.max(roleCount, roles.length)} roles used</span></div>
     <div><small>First try</small><strong>{requests ? rate(firstTry, requests) : "?"}</strong><span className="kpi-route-bar" role="img" aria-label="First try, fallback, and no answer"><i style={{width:rate(firstTry,requests)}}/><i style={{width:rate(fallback,requests)}}/><i style={{width:rate(Math.max(0,requests-firstTry-fallback),requests)}}/></span></div>
     <div><small>Quota hits</small><strong>{quota}</strong><span>{top("quota")}</span></div>
     <div><small>Errors</small><strong>{errors}</strong><span>{top("errors")}</span></div>
@@ -623,7 +623,7 @@ export function RoutingPanel({ health, changes, onDirty }: { health: Health; cha
     {routing.error ? <p className="notice">{routing.error}</p> : <>
       {(routing.warnings || []).map((w: string) => <p className="notice" key={w}>{w}</p>)}
       <ProviderStrip health={health} changes={changes} status={status} restore={restore}/>
-      {health.status === "ok" && <RoutingKpis health={health}/>}
+      {health.status === "ok" && <RoutingKpis health={health} roleCount={roles.length}/>}
       {health.status === "ok" && health.data.status && <p className="muted small-print routing-status-note">{health.data.status}</p>}
       <section className="routes-panel card" aria-label="Advisor routes">
         <header className={"routes-head" + (dirty ? " dirty" : "")}>
