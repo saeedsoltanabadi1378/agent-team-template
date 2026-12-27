@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import { InfoTip } from "./kit";
 import { Lightbulb, Copy, Check, X, ChevronDown, RotateCcw } from "lucide-react";
 import { ApplyInstruction, useInstructions } from "./apply";
 
@@ -145,10 +146,7 @@ export function SkillTips({ items, error, days, scan, openSession }: { items: Ti
           </button>
         )}
       </h2>
-      <p className="muted small-print">
-        Where your sessions{days ? ` in the last ${days} days` : ""} skipped a skill that fits the work. Apply an instruction to CLAUDE.md / AGENTS.md (undo any time), or copy it into a prompt.
-        {scan && !scan.complete && ` Still reading logs (${scan.pending} sessions left), so counts will grow.`}
-      </p>
+      <p className="muted small-print">Tips from sessions{days ? ` in the last ${days} days` : ""}. <InfoTip label="About skill tips">Where sessions skipped a skill that fits the work. Apply an instruction to CLAUDE.md or AGENTS.md (undo any time), or copy it into a prompt.</InfoTip>{scan && !scan.complete && ` Still reading logs (${scan.pending} sessions left), so counts will grow.`}</p>
       {error ? (
         <p className="empty-line">Tips could not be loaded.</p>
       ) : !items ? (

@@ -4,7 +4,7 @@ import { SkillDetail, builtIn } from "./skill-detail";
 import { PageHeader } from "./shell";
 import { AiProcess } from "./apply";
 import { Sparkline, StackBar } from "./charts";
-import { KpiTile } from "./kit";
+import { InfoTip, KpiTile } from "./kit";
 import { Sparkles, Check, X, Search, ArrowRight, Loader2, Pencil, Inbox, ChevronRight, Wand2, EyeOff } from "lucide-react";
 
 type Draft = { name: string; description: string; body: string };
@@ -136,20 +136,18 @@ function Suggestion({ c, added, dismiss, note }: { c: any; added: (name: string,
   return (
     <li className="suggestion">
       <div className="suggestion-head">
-        <b>{form.name}</b>
+        <b title={form.name}>{form.name}</b>
         <small className="muted">
           {note || (c.sessions ? `seen ${c.occurrences} times in ${c.sessions} sessions` : c.ai ? "AI idea" : "")}
           {c.variants ? ` · ${c.variants} similar merged` : ""}
         </small>
       </div>
-      <p className="suggestion-desc">{form.description}</p>
-      {c.why && <p className="suggestion-why">{c.why}</p>}
       {c.steps?.length > 0 && (
-        <ol className="idea-steps">
+        <ol className="idea-steps suggestion-steps">
           {c.steps.map((step: string, i: number) => (
             <li key={i}>
               {i > 0 && <ArrowRight size={12} aria-hidden="true" />}
-              <code className="skill-chip">{showStep(step)}</code>
+              <code className="skill-chip" title={step}>{showStep(step)}</code>
             </li>
           ))}
         </ol>
@@ -167,15 +165,20 @@ function Suggestion({ c, added, dismiss, note }: { c: any; added: (name: string,
         </p>
       )}
       <div className="suggestion-actions">
-        <button type="button" className="small approve" disabled={busy} onClick={approve}>
+        <details className="suggestion-details">
+          <summary>Details</summary>
+          <p className="suggestion-desc">{form.description}</p>
+          {c.why && <p className="suggestion-why">{c.why}</p>}
+        </details>
+        <button type="button" className="small approve" aria-label={busy ? "Adding skill" : "Approve & add"} title={busy ? "Adding skill" : "Approve & add"} disabled={busy} onClick={approve}>
           {busy ? <Loader2 size={14} className="spin" aria-hidden="true" /> : <Check size={14} aria-hidden="true" />}
           {busy ? "Adding…" : "Approve & add"}
         </button>
-        <button type="button" className="ghost small" disabled={busy} aria-expanded={editing} onClick={() => setEditing(!editing)}>
+        <button type="button" className="ghost small" aria-label={editing ? "Hide editor" : "Edit first"} title={editing ? "Hide editor" : "Edit first"} disabled={busy} aria-expanded={editing} onClick={() => setEditing(!editing)}>
           <Pencil size={14} aria-hidden="true" /> {editing ? "Hide editor" : "Edit first"}
         </button>
         {dismiss && (
-          <button type="button" className="ghost small" disabled={busy} onClick={dismiss}>
+          <button type="button" className="ghost small" aria-label="Dismiss" title="Dismiss" disabled={busy} onClick={dismiss}>
             <X size={14} aria-hidden="true" /> Dismiss
           </button>
         )}
@@ -367,6 +370,8 @@ export function SkillsPage({ openSession, selected, openSkill, openAdvisors }: {
     .filter((s: any) => (s.name + " " + (s.description || "")).toLowerCase().includes(term.trim().toLowerCase()))
     .sort((a: any, b: any) => Number(names.has(b.name)) - Number(names.has(a.name)) || a.name.localeCompare(b.name));
   const usedTotal = [...byName.values()].reduce((n, s) => n + (s.usage?.invoked || 0), 0);
+  const weeklyUse = Array.from({ length: 13 }, (_, i) => [...byName.values()].reduce((n, s) => n + (Number(s.weekly?.[i]) || 0), 0));
+  const hasWeeklyUse = [...byName.values()].some((s) => Array.isArray(s.weekly) && s.weekly.some((v: unknown) => Number(v) > 0));
   const advisorTotal = [...byName.values()].reduce((n, s) => n + (s.usage?.advisor || 0), 0);
   const mostUsed = [...byName.values()].sort((a, b) => ((b.usage?.invoked || 0) + (b.usage?.advisor || 0)) - ((a.usage?.invoked || 0) + (a.usage?.advisor || 0))).slice(0, 8);
   if (selected) {
@@ -390,7 +395,7 @@ export function SkillsPage({ openSession, selected, openSkill, openAdvisors }: {
       <PageHeader title="Skills" subtitle="Approve a suggestion to add it as a skill for Claude Code and Codex." />
       <div className="stat-bar skills-kpis" role="region" aria-label="Skills summary">
         <KpiTile label="Skills" value={byName.size} />
-        <KpiTile label="Used in 90 days" value={usedTotal} />
+        <KpiTile label="Used in 90 days" value={usedTotal} sparkline={hasWeeklyUse ? <Sparkline values={weeklyUse} label="Total weekly skill use" /> : undefined} />
         <KpiTile label="Advisor calls" value={advisorTotal} />
         <KpiTile label="Suggested" value={suggestions.length} />
       </div>

@@ -52,6 +52,6 @@ export function Meter({ value, projected, label }: { value: number; projected?: 
 export function KpiTile({ label, value, delta, sparkline, info, onClick, className = "", ariaLabel }: {
   label: React.ReactNode; value: React.ReactNode; delta?: React.ReactNode; sparkline?: React.ReactNode; info?: React.ReactNode; onClick?: () => void; className?: string; ariaLabel?: string;
 }) {
-  const content = <><span className="kpi-label">{label}{info && <InfoTip label={label}>{info}</InfoTip>}</span><strong className="kpi-value">{value}</strong>{delta && <span className="kpi-delta">{delta}</span>}{sparkline && <span className="kpi-spark">{sparkline}</span>}</>;
+  const content = <><span className="kpi-label">{label}{info && <InfoTip label={typeof label === "string" ? label : "metric"}>{info}</InfoTip>}</span><span className="kpi-body"><strong className="kpi-value">{value}</strong>{(delta || sparkline) && <span className="kpi-meta">{delta && <span className="kpi-delta">{delta}</span>}{sparkline && <span className="kpi-spark">{sparkline}</span>}</span>}</span></>;
   return onClick ? <button type="button" className={`kpi-tile interactive ${className}`} onClick={onClick} aria-label={ariaLabel}>{content}</button> : <div className={`kpi-tile ${className}`} aria-label={ariaLabel}>{content}</div>;
 }

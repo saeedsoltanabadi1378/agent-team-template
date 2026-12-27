@@ -781,7 +781,7 @@ function App() {
                     <>
                       <SessionAttention att={att} session={key} known={known} />
                       {data.key === key && data.details?.workflow ? (
-                        <WorkflowPanel workflow={data.details.workflow} demo={false} />
+                        <WorkflowPanel workflow={data.details.workflow} threads={data.details.threads || []} demo={false} />
                       ) : <SessionTeam threads={threads} agents={agents} pick={pick} />}
                       <div className="tip-pair">
                         <SessionTips items={data.key === key ? data.details?.hints?.items : undefined} session={key} />
