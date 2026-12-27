@@ -1,0 +1,81 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { changedRoles, chipStates, providerStatus, triedChain, unavailableProviders } from "./routing-state.mjs";
+
+const stamp = (t) => "T" + t;
+const loaded = { loaded: true, attention: { items: [] }, forecast: { forecasts: [] }, providers: { opencode: { provider: "nvidia", connected: ["nvidia"] } }, stamp, now: 1000 };
+const status = (provider, extra) => providerStatus(provider, { ...loaded, ...extra });
+const forecasts = (...list) => ({ forecasts: list });
+const step = (provider, model = "") => ({ provider, model });
+
+test("changing one route counts one role; built-in roles don't count as changed", () => {
+  const saved = {
+    roles: { review: [step("codex")], qa: [step("claude")], mine: [step("claude")] },
+    small: { review: { mode: "never", chain: null }, qa: { mode: "never", chain: null }, mine: { mode: "never", chain: null } },
+    custom: { mine: { skill: "s", task: "" } },
+  };
+  const names = ["review", "qa", "mine"];
+  assert.deepEqual(changedRoles(names, structuredClone(saved), saved), []);
+  const draft = structuredClone(saved);
+  draft.roles.review[0].model = "x";
+  assert.deepEqual(changedRoles(names, draft, saved), ["review"]);
+  delete draft.roles.mine;
+  delete draft.small.mine;
+  delete draft.custom.mine;
+  draft.roles.added = [step("claude")];
+  draft.small.added = { mode: "never", chain: null };
+  draft.custom.added = { skill: "t", task: "" };
+  assert.deepEqual(changedRoles([...names, "added"], draft, saved), ["review", "mine", "added"]);
+});
+
+test("Claude out of quota shows a time only when there is one", () => {
+  const hit = { provider: "claude", limitedNow: true, lastHit: 500 };
+  assert.equal(status("claude", { forecast: forecasts({ ...hit, resets: "3pm (Europe/London)" }) }).detail, "resets 3pm (Europe/London)");
+  assert.equal(status("claude", { forecast: forecasts({ ...hit, resetsAt: 9000 }) }).detail, "until T9000");
+  assert.equal(status("claude", { forecast: forecasts({ ...hit, resets: null }) }).detail, "since T500");
+});
+
+test("Codex at 100% is out of quota until it resets, and its chips are skipped", () => {
+  const list = [
+    { provider: "codex", used: 100, resetsAt: 5000, eta: 10, hitsBeforeReset: true },
+    { provider: "codex", used: 100, resetsAt: 9000, eta: 10, hitsBeforeReset: true },
+  ];
+  const cell = status("codex", { forecast: forecasts(...list) });
+  assert.deepEqual([cell.state, cell.detail], ["Out of quota", "until T9000"]);
+  assert(unavailableProviders([], list).has("codex"));
+  // Claude's percentage is an estimate: 100% of it is not a reported limit.
+  assert(!unavailableProviders([], [{ provider: "claude", used: 100 }]).has("claude"));
+});
+
+test("a limit ahead is near, with no time left once the estimate has passed", () => {
+  const near = { provider: "codex", used: 80, hitsBeforeReset: true };
+  assert.equal(status("codex", { forecast: forecasts({ ...near, eta: 1000 + 100 * 60000 }) }).detail, "about 1 h 40 m left at this pace");
+  assert.equal(status("codex", { forecast: forecasts({ ...near, eta: 10 }) }).detail, "expected to hit limit before reset");
+});
+
+test("provider status: priority, and nothing reads as OK before it is known", () => {
+  const attention = { items: [{ id: "advisor-auth:claude:1", detail: "Run claude login" }, { id: "advisor-quota:claude:2", kind: "quota", provider: "claude", t: 2 }] };
+  assert.equal(status("claude", { attention }).state, "Signed out");
+  const moved = status("claude", { attention, move: { provider: "claude", until: 7 }, rolesMoved: 4 });
+  assert.deepEqual([moved.state, moved.detail], ["Routed off", "until T7 · 4 roles moved"]);
+  assert.equal(status("claude").state, "OK");
+  assert.equal(status("claude", { loaded: false, attention: null, forecast: null, providers: null }).state, "Checking…");
+  assert.equal(status("claude", { forecast: null }).state, "Unknown");
+  assert.equal(status("opencode", { providers: null }).state, "Unknown");
+  assert.equal(status("opencode", { providers: { opencode: { provider: "nvidia", connected: [] } } }).state, "No key");
+});
+
+test("a routed-off provider that is next in line still answers next", () => {
+  const chain = [step("codex"), step("claude")];
+  assert.deepEqual(chipStates(chain, new Set(), "codex"), [["routed off", "answers next"], ["fallback"]]);
+  assert.deepEqual(chipStates(chain, new Set(["codex"]), "codex"), [["routed off"], ["answers next"]]);
+  assert.deepEqual(chipStates(chain, new Set(["codex"]), null), [["skipped"], ["answers next"]]);
+});
+
+test("small mode Always tries the small chain alone, or OpenCode before the role chain", () => {
+  const chain = [step("codex")];
+  const custom = [step("claude", "haiku")];
+  assert.deepEqual(triedChain(chain, { mode: "always", chain: custom }, "m"), custom);
+  assert.deepEqual(triedChain(chain, { mode: "always", chain: null }, "m"), [step("opencode", "m"), ...chain]);
+  assert.deepEqual(triedChain(chain, { mode: "small", chain: custom }, "m"), chain);
+});

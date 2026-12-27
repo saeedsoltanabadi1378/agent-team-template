@@ -139,6 +139,8 @@ try {
   const before = await model.inputValue();
   await model.fill("verify-model");
   assert(await p.getByRole("button", { name: "Save" }).isEnabled());
+  const edited = await p.locator(".route-card .route-role small").first().innerText();
+  assert.equal(await p.locator(".routes-save > span").innerText(), "1 unsaved change in " + edited);
   await p.getByRole("button", { name: "Discard" }).click();
   assert.equal(await p.getByRole("button", { name: "Save" }).count(), 0);
   // The draft survives switching tabs.

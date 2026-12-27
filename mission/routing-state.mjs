@@ -1,0 +1,69 @@
+// Pure logic of the Routing page (advisors.tsx): provider status, chip states and the
+// count of unsaved routes.
+
+const providerOf = (item) => item.provider || item.id?.split(":")[1];
+const signIn = (item) => item.kind === "sign-in" || /^advisor-auth:/.test(item.id || "");
+const quotaHit = (item) => item.kind === "quota" || /^advisor-quota:/.test(item.id || "");
+// Claude says when a limit is hit. Codex only reports percentages, so 100% is the limit.
+// (Claude's percentage is an estimate, so it doesn't count.)
+const limited = (f) => !!f.limitedNow || (f.provider === "codex" && f.used >= 100);
+
+// Providers advisor calls can't use right now: signed out, or out of quota.
+export function unavailableProviders(attention = [], forecasts = []) {
+  return new Set([...attention.filter((x) => signIn(x) || quotaHit(x)).map(providerOf), ...forecasts.filter(limited).map((f) => f.provider)].filter(Boolean));
+}
+
+const duration = (ms) => {
+  const minutes = Math.max(1, Math.round(ms / 60000));
+  return minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h ${minutes % 60} m`;
+};
+
+// The state of one cell of the provider strip; the first match wins.
+// `attention`, `forecast` and `providers` are the response bodies, null when not (yet) read.
+export function providerStatus(provider, { move, rolesMoved, loaded, attention, forecast, providers, stats, stamp, now = Date.now() }) {
+  const state = (state, tone, detail) => ({ provider, state, tone, detail });
+  if (move?.provider === provider) return state("Routed off", "warn", move.until ? `until ${stamp(move.until)} · ${rolesMoved || "some"} ${rolesMoved === 1 ? "role" : "roles"} moved` : "temporary route active");
+  const items = (attention?.items || []).filter((x) => providerOf(x) === provider);
+  const forecasts = (forecast?.forecasts || []).filter((f) => f.provider === provider);
+  const auth = items.find(signIn);
+  if (auth) return state("Signed out", "danger", auth.detail || "Sign in to this CLI");
+  const quota = items.find(quotaHit);
+  // With two windows used up, the one that resets last decides.
+  const hit = forecasts.filter(limited).sort((a, b) => (b.resetsAt || 0) - (a.resetsAt || 0))[0];
+  if (hit || quota) {
+    const detail = hit?.resetsAt ? `until ${stamp(hit.resetsAt)}` : hit?.resets ? `resets ${hit.resets}` : `since ${stamp(quota?.t || hit?.lastHit || now)}`;
+    return state("Out of quota", "warn", detail);
+  }
+  const near = forecasts.find((f) => f.hitsBeforeReset);
+  if (near) return state("Near limit", "warn", near.eta > now ? `about ${duration(near.eta - now)} left at this pace` : "expected to hit limit before reset");
+  const opencode = providers?.opencode;
+  if (provider === "opencode" && opencode && !(opencode.connected || []).includes(opencode.provider)) return state("No key", "neutral", "Add it in Settings");
+  if (!loaded) return state("Checking…", "neutral", "Reading provider status");
+  if (!attention || !forecast || (provider === "opencode" && !opencode)) return state("Unknown", "neutral", "Status unavailable");
+  return state("OK", "ok", stats?.tried ? `${stats.worked} worked / ${stats.tried} tried` : "No recent advisor calls");
+}
+
+// The chain a role's calls actually try, as advisor.py's small_candidates() builds it: with
+// small mode "always" a custom small chain replaces the role chain; without one, OpenCode
+// goes first and the role chain follows.
+export function triedChain(chain, small, opencodeModel) {
+  if (small.mode !== "always") return chain;
+  return small.chain?.length ? small.chain : [{ provider: "opencode", model: opencodeModel }, ...chain];
+}
+
+// The labels of each step. "answers next" is the first step that is not skipped; a
+// routed-off provider is still tried, so it can answer next too. The coordinator's own
+// provider, which advisor.py also skips, is not known here.
+export function chipStates(chain, unavailable, routed) {
+  const next = chain.findIndex((s) => !unavailable.has(s.provider));
+  return chain.map((s, i) => {
+    const off = s.provider === routed;
+    const labels = [off && "routed off", !off && unavailable.has(s.provider) && "skipped", i === next && "answers next"].filter(Boolean);
+    return labels.length ? labels : ["fallback"];
+  });
+}
+
+// Roles whose draft differs from what is saved. Both arguments are drafts of the page.
+export function changedRoles(roles, draft, saved) {
+  return roles.filter((role) => ["roles", "small", "custom"].some((key) => JSON.stringify(draft[key][role]) !== JSON.stringify(saved[key][role])));
+}
