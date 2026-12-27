@@ -133,23 +133,29 @@ try {
   const tab = (name) => p.getByRole("tab", { name });
   await tab("Routing").click();
   await p.waitForFunction(() => location.hash === "#models/routing");
+  await p.locator(".route-card .route-edit").first().click();
   const model = p.locator(".route-card .model-input").first();
   await model.waitFor({ timeout: 20000 });
   const before = await model.inputValue();
   await model.fill("verify-model");
   assert(await p.getByRole("button", { name: "Save" }).isEnabled());
   await p.getByRole("button", { name: "Discard" }).click();
-  assert.equal(await model.inputValue(), before);
-  assert(!(await p.getByRole("button", { name: "Save" }).isEnabled()));
+  assert.equal(await p.getByRole("button", { name: "Save" }).count(), 0);
   // The draft survives switching tabs.
+  await p.locator(".route-card .route-edit").first().click();
+  assert.equal(await model.inputValue(), before);
   await model.fill("verify-model");
   await tab("Recommendations").click();
   await p.waitForFunction(() => location.hash === "#models");
   await fixes.waitFor();
   await tab("Routing").click();
+  const firstEdit = p.locator(".route-card .route-edit").first();
+  if ((await firstEdit.getAttribute("aria-expanded")) !== "true") await firstEdit.click();
+  await model.waitFor({ state: "visible" });
   assert.equal(await model.inputValue(), "verify-model");
   assert(await p.getByRole("button", { name: "Save" }).isEnabled());
   await p.getByRole("button", { name: "Discard" }).click();
+  await p.locator(".route-card .route-edit").first().click();
   // Small tasks: each role has a mode; picking models for small tasks makes the draft dirty.
   const small = p.locator(".route-card .route-small select").first();
   await small.waitFor();
@@ -172,6 +178,7 @@ try {
   await p.locator(".report-page h1").waitFor();
   await p.evaluate(() => (location.hash = "advisors"));
   await p.waitForFunction(() => location.hash === "#models/routing");
+  await p.locator(".route-card .route-edit").first().click();
   await model.waitFor({ timeout: 20000 });
   assert(await model.isVisible());
 
@@ -278,7 +285,9 @@ try {
     await p.locator(ready).first().waitFor({ timeout });
     await noOverflow("#" + hash);
   };
-  await visit("models/routing", ".route-card .model-input");
+  await visit("models/routing", ".route-card .route-health");
+  await p.locator(".route-card .route-edit").first().click();
+  await noOverflow("#models/routing with route editor open");
   await visit("report", '.report-page [aria-label="Report summary"], .report-page .onboarding');
   await visit(initial, ".tabbar");
   await p.getByRole("tab", { name: "Overview" }).click();
