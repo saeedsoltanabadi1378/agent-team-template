@@ -136,7 +136,7 @@ function Suggestion({ c, added, dismiss, note }: { c: any; added: (name: string,
   return (
     <li className="suggestion">
       <div className="suggestion-head">
-        <b>{form.name}</b>
+        <b title={form.name}>{form.name}</b>
         <small className="muted">
           {note || (c.sessions ? `seen ${c.occurrences} times in ${c.sessions} sessions` : c.ai ? "AI idea" : "")}
           {c.variants ? ` · ${c.variants} similar merged` : ""}
@@ -147,16 +147,11 @@ function Suggestion({ c, added, dismiss, note }: { c: any; added: (name: string,
           {c.steps.map((step: string, i: number) => (
             <li key={i}>
               {i > 0 && <ArrowRight size={12} aria-hidden="true" />}
-              <code className="skill-chip">{showStep(step)}</code>
+              <code className="skill-chip" title={step}>{showStep(step)}</code>
             </li>
           ))}
         </ol>
       )}
-      <details className="suggestion-details">
-        <summary>Details</summary>
-        <p className="suggestion-desc">{form.description}</p>
-        {c.why && <p className="suggestion-why">{c.why}</p>}
-      </details>
       {editing && (
         <div className="idea-editor">
           {field("name", "Name", <input type="text" spellCheck={false} autoComplete="off" {...bind("name")} />)}
@@ -170,15 +165,20 @@ function Suggestion({ c, added, dismiss, note }: { c: any; added: (name: string,
         </p>
       )}
       <div className="suggestion-actions">
-        <button type="button" className="small approve" disabled={busy} onClick={approve}>
+        <details className="suggestion-details">
+          <summary>Details</summary>
+          <p className="suggestion-desc">{form.description}</p>
+          {c.why && <p className="suggestion-why">{c.why}</p>}
+        </details>
+        <button type="button" className="small approve" aria-label={busy ? "Adding skill" : "Approve & add"} title={busy ? "Adding skill" : "Approve & add"} disabled={busy} onClick={approve}>
           {busy ? <Loader2 size={14} className="spin" aria-hidden="true" /> : <Check size={14} aria-hidden="true" />}
           {busy ? "Adding…" : "Approve & add"}
         </button>
-        <button type="button" className="ghost small" disabled={busy} aria-expanded={editing} onClick={() => setEditing(!editing)}>
+        <button type="button" className="ghost small" aria-label={editing ? "Hide editor" : "Edit first"} title={editing ? "Hide editor" : "Edit first"} disabled={busy} aria-expanded={editing} onClick={() => setEditing(!editing)}>
           <Pencil size={14} aria-hidden="true" /> {editing ? "Hide editor" : "Edit first"}
         </button>
         {dismiss && (
-          <button type="button" className="ghost small" disabled={busy} onClick={dismiss}>
+          <button type="button" className="ghost small" aria-label="Dismiss" title="Dismiss" disabled={busy} onClick={dismiss}>
             <X size={14} aria-hidden="true" /> Dismiss
           </button>
         )}

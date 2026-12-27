@@ -3931,3 +3931,28 @@ button.danger-text {
   .suggestion-actions { max-width: 160px; flex-wrap: wrap; margin-block-start: 0; }
   .suggestion-actions button { min-width: 0; white-space: normal; }
 }
+@media (min-width: 761px) {
+  .suggestion { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 190px); align-items: center; gap: 6px 10px; }
+  .suggestion-head b,.suggestion-head small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .suggestion-steps { display: flex; flex-wrap: nowrap; align-items: center; }
+  .suggestion-steps li { flex: 0 1 auto; overflow: hidden; }
+  .suggestion-steps li > svg { flex: 0 0 12px; }
+  .suggestion-steps .skill-chip { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .suggestion-details { flex: 0 0 auto; }
+  .suggestion-actions { display: flex; grid-column: 3; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 5px; max-width: 190px; margin-block-start: 0; }
+  .suggestion-actions button { min-width: 0; white-space: nowrap; }
+}
+@media (min-width: 761px) {
+  .suggestion-actions { flex-wrap: nowrap; }
+  .suggestion-actions button { width: 28px; min-width: 28px; min-height: 28px; height: 28px; padding: 6px; gap: 0; overflow: hidden; font-size: 0; }
+  .suggestion-actions button svg { flex: 0 0 14px; }
+}
+@media (min-width: 761px) {
+  .suggestion-head { align-items: stretch; overflow: hidden; }
+  .suggestion-head b,.suggestion-head small { width: 100%; min-width: 0; }
+  .suggestion-steps { min-width: 0; overflow: hidden; }
+}
+@media (min-width: 761px) {
+  .suggestion { grid-template-columns: minmax(0, .7fr) minmax(0, 1.3fr) minmax(0, 160px); }
+  .suggestion-actions { max-width: 160px; }
+}
