@@ -79,7 +79,16 @@ test("a failed auth list is unknown, never no key", withHome(async (home) => {
 
 test("a CLI that never answers is unknown", withHome(async (home) => {
   const found = await detectOpencode(home, { exec: () => new Promise(() => {}), find, fresh: true, timeout: 1 });
-  assert.deepEqual(found, { v2: true, connected: null });
+  assert.deepEqual(found, { v2: true, connected: null, silent: true });
+}));
+
+test("a CLI that answers neither call refuses key changes as 'didn't answer', not as v2", withHome(async (home) => {
+  const found = await detectOpencode(home, { exec: fake(failed, failed), find, fresh: true });
+  assert.deepEqual(found, { v2: true, connected: null, silent: true });
+  assert.equal(providersState(home, found).opencode.silent, true);
+  assert.throws(() => saveOpencode(home, { provider: "nvidia", key: "nvapi-abcdefgh" }, found), /didn't answer/);
+  assert.throws(() => removeOpencodeKey(home, { provider: "nvidia" }, found), /didn't answer/);
+  assert.equal(fs.existsSync(opencodeAuthPath(home)), false);
 }));
 
 test("v1 and no CLI keep reading auth.json", withHome(async (home) => {

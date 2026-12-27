@@ -249,6 +249,13 @@ test("routeAround moves a provider to the end of roles that try it first", () =>
   assert.equal(config.roles.qa, undefined);
 });
 
+test("routeAround keeps an OpenCode fallback behind the next healthy subscription", () => {
+  const routing = { roles: { review: { chain: [["claude", null], ["opencode", "m"], ["codex", null]] } } };
+  const { config, changed } = routeAround(routing, "claude");
+  assert.deepEqual(changed, [{ role: "review", from: "claude", to: "codex" }]);
+  assert.deepEqual(config.roles.review.map((s) => s.provider), ["codex", "opencode", "claude"]);
+});
+
 // ---- notifications ----
 test("pickNew sends only new items of switched-on kinds", () => {
   const s = normalize({});

@@ -85,7 +85,8 @@ async function askOpencode(bin, exec, timeout) {
   if (connected) return { v2: true, connected };
   // v1 has no such flag; anything else that fails is "unknown", never "no key".
   const version = await call(["--version"]);
-  return version.code === 0 && /(^|\s|v)1\.\d+\.\d+/.test(version.out) ? { v2: false } : { v2: true, connected: null };
+  if (version.code !== 0) return { v2: true, connected: null, silent: true }; // keys stay read-only until it answers
+  return /(^|\s|v)1\.\d+\.\d+/.test(version.out) ? { v2: false } : { v2: true, connected: null };
 }
 
 const DETECT_MS = 60_000;
@@ -102,6 +103,8 @@ export function detectOpencode(home = homedir(), { fresh = false, exec = run, fi
   if (fresh || detection.key !== key || now - detection.at >= DETECT_MS) detection = { key, at: now, result: askOpencode(bin, exec, timeout) };
   return detection.result;
 }
+
+const SILENT = "OpenCode didn't answer, so Mission Control can't tell where it keeps keys. Try again in a minute.";
 
 // `opencode` is what detectOpencode() answered.
 export function providersState(home = homedir(), opencode = null) {
@@ -124,6 +127,7 @@ export function providersState(home = homedir(), opencode = null) {
       connected,
       unknown: v2 && !opencode.connected,
       keyStore: v2 ? "opencode" : "auth.json",
+      silent: !!opencode?.silent,
       authFile: tilde(opencodeAuthPath(home), home),
       authError,
       routingError: r.error || null,
@@ -207,6 +211,7 @@ export function saveOpencode(home = homedir(), { provider, model, key } = {}, op
   if (m && !MODEL_RE.test(m)) throw err("The model name has characters a model id can't have.");
   const k = typeof key === "string" ? key.trim() : "";
   if (k && !/^[\x21-\x7e]{8,500}$/.test(k)) throw err("That API key has spaces or characters an API key can't have.");
+  if (k && opencode?.silent) throw err(SILENT + " Nothing was saved.", "unavailable");
   if (k && opencode?.v2) throw err("OpenCode 2 keeps keys in its own store, so Mission Control can't save one. Add the key in OpenCode's provider settings, then save without it. Nothing was saved.", "conflict");
   const auth = k ? readAuth(home) : null; // an unreadable auth.json refuses before anything is written
   let current = {};
@@ -230,6 +235,7 @@ export function saveOpencode(home = homedir(), { provider, model, key } = {}, op
 export function removeOpencodeKey(home = homedir(), { provider } = {}, opencode = null) {
   const p = typeof provider === "string" ? provider.trim() : "";
   if (!PROVIDER_RE.test(p)) throw err("Unknown provider.");
+  if (opencode?.silent) throw err(SILENT, "unavailable");
   if (opencode?.v2) throw err("OpenCode 2 keeps keys in its own store. Remove this one in OpenCode's provider settings.", "conflict");
   const auth = readAuth(home);
   if (!(p in auth)) throw err("No key is saved for that provider.", "missing");

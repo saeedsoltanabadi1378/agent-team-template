@@ -241,7 +241,7 @@ function ChainEditor({ id, chain, set, small = false }: { id: string; chain: Ste
                 <X size={14} />
               </button>
             </span>
-            {!small && s.provider === "opencode" && <small className="route-warn">Free tier: keep briefs small and sanitized.</small>}
+            {!small && s.provider === "opencode" && <small className="route-warn">Third-party model: keep briefs small and sanitized.</small>}
           </li>
         ))}
       </ol>

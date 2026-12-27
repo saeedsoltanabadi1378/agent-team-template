@@ -331,7 +331,13 @@ export function planRoutes(current, signedIn) {
     const keep = (s) => s.provider === "opencode" || ok.includes(s.provider);
     let next = chain.filter(keep);
     const removed = chain.filter((s) => !keep(s)).map((s) => s.provider);
-    if (!next.length || (removed.length && !next.some((s) => ok.includes(s.provider)))) next = [...next, ...ok.map((provider) => ({ provider, model: null }))];
+    if (!next.length || (removed.length && !next.some((s) => ok.includes(s.provider)))) {
+      // The replacements take the first removed step's place, so an OpenCode fallback stays a
+      // fallback and a chain the user started with OpenCode still starts with it.
+      const first = chain.findIndex((s) => !keep(s));
+      const at = first < 0 ? next.length : chain.slice(0, first).filter(keep).length;
+      next.splice(at, 0, ...ok.map((provider) => ({ provider, model: null })));
+    }
     if (removed.length) changes.push({ role, removed: [...new Set(removed)] });
     roles[role] = next;
   }

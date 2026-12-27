@@ -70,6 +70,12 @@ test("planRoutes keeps OpenCode steps and still gives such a role a signed-in pr
   assert.deepEqual(p.changes, [{ role: "review", removed: ["antigravity"] }]);
 });
 
+test("planRoutes puts replacements where the removed step was, so an OpenCode fallback stays last", () => {
+  const current = { roles: { review: { chain: [["claude", null], ["opencode", "m"]] } } };
+  const p = planRoutes(current, ["antigravity", "codex"]);
+  assert.deepEqual(p.roles.review, [{ provider: "antigravity", model: null }, { provider: "codex", model: null }, { provider: "opencode", model: "m" }]);
+});
+
 test("writeRoutes keeps the default models, backs up the old file and refuses with no subscription", () => {
   const home = fs.mkdtempSync(join(tmpdir(), "mission-setup-"));
   const saved = process.env.TEAM_MODELS_FILE;

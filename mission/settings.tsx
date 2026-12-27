@@ -108,7 +108,7 @@ function ProvidersSection() {
       <div className="url-field">
         <b>OpenCode (small advisor tasks)</b>
         <small className="muted">
-          Small tasks can go to any OpenCode provider, such as nvidia (free tier), openrouter or groq. {ownStore ? "Add and remove API keys in OpenCode's provider settings; OpenCode 2 keeps them in its own store. " : <>The key is written to OpenCode's own <code>{o.authFile}</code>. </>}The provider and model are saved to <code>{p.modelsFile}</code>. Per-role small-task models are on Models → Routing.
+          Small tasks can go to any OpenCode provider, such as nvidia (free tier), openrouter or groq. {o.silent ? "OpenCode didn't answer, so Mission Control can't tell where it keeps keys; try again in a minute. " : ownStore ? "Add and remove API keys in OpenCode's provider settings; OpenCode 2 keeps them in its own store. " : <>The key is written to OpenCode's own <code>{o.authFile}</code>. </>}The provider and model are saved to <code>{p.modelsFile}</code>. Per-role small-task models are on Models → Routing.
         </small>
         {o.unknown && <p className="notice">OpenCode didn't say which providers are connected. Open OpenCode, then reopen Settings in a minute.</p>}
         {o.routingError && <p className="notice">{o.routingError}</p>}
