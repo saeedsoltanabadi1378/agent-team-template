@@ -3989,14 +3989,6 @@ button.danger-text {
 .report-strip h2 { margin: 0; color: var(--text-2); font-size: var(--text-xs); }
 .report-strip .strip-list { display: flex; flex: 1; flex-direction: row; flex-wrap: wrap; gap: 5px; min-width: 0; margin: 0; padding: 0; list-style: none; }
 .report-strip .strip-list li { max-width: 100%; padding: 3px 8px; overflow: hidden; color: var(--text-2); background: var(--surface-1); border: 1px solid var(--border); border-radius: 999px; font-size: var(--text-xs); text-overflow: ellipsis; white-space: nowrap; }
-.suggestion { display: grid; grid-template-columns: minmax(150px, .8fr) minmax(170px, 1fr) minmax(140px, .8fr) auto; align-items: center; gap: 8px 12px; }
-.suggestion-head { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-.suggestion-head small { white-space: nowrap; }
-.suggestion-steps { min-width: 0; margin: 0; overflow: hidden; }
-.suggestion-details { min-width: 0; color: var(--text-muted); font-size: var(--text-xs); }
-.suggestion-details summary { cursor: pointer; color: var(--text-2); }
-.suggestion-details p { margin-block: 4px; }
-.suggestion-actions { justify-content: flex-end; }
 .week-chart { position: relative; display: grid; grid-template-columns: 42px minmax(0, 1fr); grid-template-rows: 140px auto; gap: 4px 6px; }
 .week-y-labels { display: flex; grid-column: 1; grid-row: 1; flex-direction: column; justify-content: space-between; color: var(--text-muted); font-size: 10px; text-align: end; }
 .week-bars { grid-column: 2; grid-row: 1; display: flex; height: 140px; align-items: end; gap: 5px; padding: 2px 3px 0; border-block-end: 1px solid var(--axis); background: repeating-linear-gradient(to bottom, transparent 0 calc(50% - 1px), var(--grid) calc(50% - 1px) 50%, transparent 50% 100%); }
@@ -4013,37 +4005,32 @@ button.danger-text {
   .report-kpis .kpi-body { grid-template-columns: minmax(0, 1fr) 54px; gap: 3px 6px; }
   .report-kpis .kpi-spark { width: 54px; }
   .report-kpis .kpi-value { font-size: 24px; }
-  .suggestion { grid-template-columns: minmax(0, 1fr) auto; }
-  .suggestion-steps,.suggestion-details { grid-column: 1; }
-  .suggestion-actions { grid-column: 2; grid-row: 1 / span 3; flex-direction: column; align-items: stretch; }
   .week-bars { height: 126px; }
 }
-@media (min-width: 761px) {
-  .suggestion { grid-template-columns: minmax(100px, .7fr) minmax(90px, .8fr) minmax(90px, .7fr) minmax(0, 160px); gap: 6px; }
-  .suggestion-head small { white-space: normal; }
-  .suggestion-actions { max-width: 160px; flex-wrap: wrap; margin-block-start: 0; }
-  .suggestion-actions button { min-width: 0; white-space: normal; }
-}
-@media (min-width: 761px) {
-  .suggestion { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 190px); align-items: center; gap: 6px 10px; }
-  .suggestion-head b,.suggestion-head small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .suggestion-steps { display: flex; flex-wrap: nowrap; align-items: center; }
-  .suggestion-steps li { flex: 0 1 auto; overflow: hidden; }
-  .suggestion-steps li > svg { flex: 0 0 12px; }
-  .suggestion-steps .skill-chip { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .suggestion-details { flex: 0 0 auto; }
-  .suggestion-actions { display: flex; grid-column: 3; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 5px; max-width: 190px; margin-block-start: 0; }
-  .suggestion-actions button { min-width: 0; white-space: nowrap; }
-}
-@media (min-width: 761px) {
-  .suggestion-actions { flex-wrap: nowrap; }
-  .suggestion-actions button { width: 28px; min-width: 28px; min-height: 28px; height: 28px; padding: 6px; gap: 0; overflow: hidden; font-size: 0; }
-  .suggestion-actions button svg { flex: 0 0 14px; }
-}
-@media (min-width: 761px) {
-  .suggestion-head { align-items: stretch; overflow: hidden; }
-  .suggestion-head b,.suggestion-head small { width: 100%; min-width: 0; }
-  .suggestion-steps { min-width: 0; overflow: hidden; }
+
+/* Skill suggestions: name | steps | actions on one line; details and editor open full width below. */
+.suggestion { display: grid; grid-template-columns: minmax(0, .8fr) minmax(0, 1.2fr) auto; align-items: center; gap: 8px 12px; }
+.suggestion-head { display: flex; flex-direction: column; align-items: stretch; gap: 2px; min-width: 0; }
+.suggestion-head b,.suggestion-head small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; width: 100%; max-width: 100%; min-width: 0; }
+.suggestion-steps { display: flex; flex-wrap: nowrap; min-width: 0; margin: 0; overflow: hidden; }
+.suggestion-steps li { flex: 0 1 auto; min-width: 0; overflow: hidden; }
+.suggestion-steps li > svg { flex: 0 0 12px; }
+.suggestion-steps .skill-chip { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.suggestion-actions { display: flex; grid-column: -2 / -1; flex-wrap: nowrap; align-items: center; justify-content: flex-end; gap: 5px; margin: 0; }
+.suggestion-actions button { width: 28px; min-width: 28px; height: 28px; min-height: 28px; padding: 6px; gap: 0; overflow: hidden; font-size: 0; }
+.suggestion-actions button svg { flex: 0 0 14px; }
+.suggestion-actions button[aria-expanded="true"] { color: var(--text); background: var(--surface-2); }
+.suggestion > .suggestion-more,.suggestion > .idea-editor,.suggestion > .idea-error { grid-column: 1 / -1; margin: 0; }
+.suggestion-more { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; background: var(--surface-1); border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.suggestion-more .suggestion-desc,.suggestion-more .suggestion-why { margin: 0; line-height: 1.5; }
+.suggestion-full-steps { display: flex; flex-direction: column; gap: 4px; margin: 0; padding-inline-start: 20px; color: var(--text-muted); font-size: var(--text-xs); }
+.suggestion-full-steps code { color: var(--text-2); overflow-wrap: anywhere; white-space: normal; }
+@media (max-width: 760px) {
+  .suggestion { grid-template-columns: minmax(0, 1fr) auto; }
+  .suggestion-steps { grid-column: 1 / -1; grid-row: 2; }
+  .suggestion-head b,.suggestion-head small { white-space: normal; overflow-wrap: anywhere; }
+  .suggestion-actions { gap: 8px; }
+  .suggestion-actions button { width: 36px; min-width: 36px; height: 36px; min-height: 36px; padding: 10px; }
 }
 
 /* Final routing overrides follow legacy advisor rules while they are removed. */
@@ -4060,8 +4047,4 @@ button.danger-text {
   .provider-state { justify-self: start; }
   .routes-panel > .route-columns { display: none; }
   .route-row { grid-template-columns: minmax(0,1fr) auto 32px; }
-}
-@media (min-width: 761px) {
-  .suggestion { grid-template-columns: minmax(0, .7fr) minmax(0, 1.3fr) minmax(0, 160px); }
-  .suggestion-actions { max-width: 160px; }
 }

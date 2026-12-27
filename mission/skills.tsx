@@ -5,7 +5,7 @@ import { PageHeader } from "./shell";
 import { AiProcess } from "./apply";
 import { Sparkline, StackBar } from "./charts";
 import { InfoTip, KpiTile } from "./kit";
-import { Sparkles, Check, X, Search, ArrowRight, Loader2, Pencil, Inbox, ChevronRight, Wand2, EyeOff } from "lucide-react";
+import { Sparkles, Check, X, Search, ArrowRight, Loader2, Pencil, Inbox, ChevronRight, ChevronDown, Info, Wand2, EyeOff } from "lucide-react";
 
 type Draft = { name: string; description: string; body: string };
 type Errors = Partial<Record<keyof Draft | "form", string>>;
@@ -87,8 +87,10 @@ function useDismissed() {
 function Suggestion({ c, added, dismiss, note }: { c: any; added: (name: string, linked: string[]) => void; dismiss?: () => void; note?: string }) {
   const [form, setForm] = useState<Draft>({ ...c.draft });
   const [editing, setEditing] = useState(false);
+  const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [errors, setErrors] = useState<Errors>({});
+  const moreId = c.id + "-more";
   const approve = async () => {
     const draft = { ...form, description: form.description.trim() };
     const invalid = checkDraft(draft);
@@ -152,24 +154,10 @@ function Suggestion({ c, added, dismiss, note }: { c: any; added: (name: string,
           ))}
         </ol>
       )}
-      {editing && (
-        <div className="idea-editor">
-          {field("name", "Name", <input type="text" spellCheck={false} autoComplete="off" {...bind("name")} />)}
-          {field("description", "Description", <input type="text" autoComplete="off" {...bind("description")} />)}
-          {field("body", "Instructions (SKILL.md)", <textarea rows={10} spellCheck={false} {...bind("body")} />)}
-        </div>
-      )}
-      {errors.form && (
-        <p className="idea-error" role="alert">
-          {errors.form}
-        </p>
-      )}
       <div className="suggestion-actions">
-        <details className="suggestion-details">
-          <summary>Details</summary>
-          <p className="suggestion-desc">{form.description}</p>
-          {c.why && <p className="suggestion-why">{c.why}</p>}
-        </details>
+        <button type="button" className="ghost small" aria-label={open ? "Hide details" : "Details"} title={open ? "Hide details" : "Details"} aria-expanded={open} aria-controls={open ? moreId : undefined} onClick={() => setOpen(!open)}>
+          {open ? <ChevronDown size={14} aria-hidden="true" /> : <Info size={14} aria-hidden="true" />} {open ? "Hide details" : "Details"}
+        </button>
         <button type="button" className="small approve" aria-label={busy ? "Adding skill" : "Approve & add"} title={busy ? "Adding skill" : "Approve & add"} disabled={busy} onClick={approve}>
           {busy ? <Loader2 size={14} className="spin" aria-hidden="true" /> : <Check size={14} aria-hidden="true" />}
           {busy ? "Adding…" : "Approve & add"}
@@ -183,6 +171,33 @@ function Suggestion({ c, added, dismiss, note }: { c: any; added: (name: string,
           </button>
         )}
       </div>
+      {open && (
+        <div className="suggestion-more" id={moreId}>
+          {form.description && <p className="suggestion-desc">{form.description}</p>}
+          {c.why && <p className="suggestion-why">{c.why}</p>}
+          {c.steps?.length > 0 && (
+            <ol className="suggestion-full-steps">
+              {c.steps.map((step: string, i: number) => (
+                <li key={i}>
+                  <code>{step}</code>
+                </li>
+              ))}
+            </ol>
+          )}
+        </div>
+      )}
+      {editing && (
+        <div className="idea-editor">
+          {field("name", "Name", <input type="text" spellCheck={false} autoComplete="off" {...bind("name")} />)}
+          {field("description", "Description", <input type="text" autoComplete="off" {...bind("description")} />)}
+          {field("body", "Instructions (SKILL.md)", <textarea rows={10} spellCheck={false} {...bind("body")} />)}
+        </div>
+      )}
+      {errors.form && (
+        <p className="idea-error" role="alert">
+          {errors.form}
+        </p>
+      )}
     </li>
   );
 }
