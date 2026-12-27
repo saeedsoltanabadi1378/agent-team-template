@@ -21,7 +21,7 @@ const load = (session = "") => {
     );
   return cache.get(session)!;
 };
-function useInstructions(session = "") {
+export function useInstructions(session = "") {
   const [state, setState] = useState<{ targets: Target[]; applied: Applied } | null>(null);
   const [n, setN] = useState(0);
   useChanged((d) => {

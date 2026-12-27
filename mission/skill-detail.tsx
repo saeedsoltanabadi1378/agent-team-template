@@ -5,6 +5,8 @@ import { PageHeader } from "./shell";
 import { SkillReview } from "./apply";
 import { addToAdvisorTeam } from "./advisors";
 import { useChanged } from "./changes";
+import { Sparkline } from "./charts";
+import { KpiTile } from "./kit";
 
 // Full view of one skill: rendered instructions, where it is installed,
 // how it was used, related tips, and its advisor models when it is an advisor role.
@@ -144,6 +146,13 @@ export function SkillDetail({
           </>
         }
       />
+      <div className="stat-bar skill-detail-kpis" role="region" aria-label="Skill summary">
+        <KpiTile label="Uses in 90 days" value={(u.invoked || 0) + (u.advisor || 0)} />
+        <KpiTile label="Advisor success" value={u.advisor ? `${Math.round(((u.advisorSuccess || 0) / u.advisor) * 100)}%` : "—"} />
+        <KpiTile label="Last used" value={u.last ? ago(u.last) : "Never"} />
+        <KpiTile label="Lines" value={s.lines || "—"} />
+        {Array.isArray(s.weekly) && <KpiTile label="13-week use" value={u.invoked || 0} sparkline={<Sparkline values={s.weekly} label={`${s.name} weekly use`} />} />}
+      </div>
       <div className="skill-detail-grid">
         <section className="card skill-instructions" aria-label="Instructions">
           <h2 className="card-title">
