@@ -371,6 +371,7 @@ To remove everything the installer added, run `python3 install.py --uninstall`. 
 | `warning: ignoring .../models.json` | The JSON is invalid. Built-in models are used until it's fixed |
 | A skill folder already exists and isn't a link | Run `install.py --replace` (it backs up the old folder first) |
 | OpenCode always falls back | Normal on the free tier. Check that the NVIDIA provider is configured in OpenCode |
+| OpenCode fails with `Database is not empty and has no session table` | An old CLI (v1, usually the npm `opencode-ai` package) is opening the database of a newer OpenCode 2 desktop app. `advisor.py` and Mission Control prefer the desktop app's own CLI (on Windows `%LOCALAPPDATA%\Programs\ai.opencode.desktop\opencode-cli.exe`) over `PATH`. If you still see it, check that the desktop app is installed or set `TEAM_OPENCODE_BIN` to its `opencode-cli`. To use it in your own terminal too, remove the old package (`npm uninstall -g opencode-ai`) or put the desktop CLI earlier on `PATH` |
 
 ## Security notes
 

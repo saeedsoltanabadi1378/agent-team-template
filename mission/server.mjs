@@ -19,7 +19,7 @@ import { send as sendNotification, startNotifier } from "./notify.mjs";
 import { applyRule, undoRule, ruleTargets, adviceId, learnedState } from "./rules.mjs";
 import { cleanRule } from "./corrections.mjs";
 import { analyzeSessions, publicAnalysis, applyItem, undoItem, reviewSkill, publicSkillReview, applySkillReview, undoSkillReview } from "./analysis.mjs";
-import { providersState, saveOpencode, removeOpencodeKey, opencodeModels } from "./providers.mjs";
+import { providersState, detectOpencode, saveOpencode, removeOpencodeKey, opencodeModels } from "./providers.mjs";
 import { routeState, previewRoute, applyRoute, restoreRoute, restoreIfDue } from "./routes.mjs";
 import { forecastAttention } from "./limits.mjs";
 import { setupState, cliStatus, startLogin, runInstall, previewRoutes, writeRoutes, checkCoordinator, savePaidKey, initProject, setupNeeded } from "./setup.mjs";
@@ -234,7 +234,7 @@ async function analysisRoutes(req, res, path, home) {
         return json(res, 200, { trace: getTrace(home, key) });
       }
       if (path === "/providers/opencode/models") return json(res, 200, opencodeModels(home, q.get("provider")));
-      return json(res, 200, providersState(home));
+      return json(res, 200, providersState(home, await detectOpencode(home)));
     }
     const body = (await readJsonBody(req, 16384)) || {};
     const provider = body.provider;
@@ -284,8 +284,9 @@ async function analysisRoutes(req, res, path, home) {
       });
       return json(res, 200, out);
     }
-    if (path === "/providers/opencode") return json(res, 200, saveOpencode(home, body));
-    if (path === "/providers/opencode/remove-key") return json(res, 200, removeOpencodeKey(home, body));
+    // Saving asks OpenCode again rather than using the cached answer.
+    if (path === "/providers/opencode") return json(res, 200, saveOpencode(home, body, await detectOpencode(home, { fresh: true })));
+    if (path === "/providers/opencode/remove-key") return json(res, 200, removeOpencodeKey(home, body, await detectOpencode(home, { fresh: true })));
     return json(res, 404, { error: "not found" });
   } catch (e) {
     if (e?.code === "too-large") return json(res, 413, { error: e.message });

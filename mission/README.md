@@ -190,7 +190,10 @@ The CLI runs with tools disabled, in an empty temp folder, with API keys scrubbe
 
 Settings → **Providers & keys**:
 
-- **OpenCode (small advisor tasks):** the provider (default `nvidia`; any OpenCode provider such as `openrouter` or `groq`), the model and the provider's API key. The key is written into OpenCode's own `auth.json` (`$XDG_DATA_HOME/opencode/auth.json`, default `~/.local/share/opencode/auth.json`), the provider and model into `models.json`. The page only ever learns which providers have a key, never the key; each can be removed.
+- **OpenCode (small advisor tasks):** the provider (default `nvidia`; any OpenCode provider such as `openrouter` or `groq`) and the model, saved to `models.json`. The page only ever learns which providers have a key, never the key. Where the key lives depends on the OpenCode version:
+  - **OpenCode 2** keeps keys in its own database, so add and remove them in OpenCode (provider settings, or **Connect NVIDIA** on the Set up page). Mission Control asks `opencode-cli auth list --format json` which providers are connected (cached for a minute, asked again on Save) and keeps only the provider ids. If OpenCode doesn't answer, the status is **Unknown**, not **No key**. It does not read `auth.json`: OpenCode 2 imports that file once, when it creates its database, and ignores it afterwards.
+  - **OpenCode 1** uses `auth.json` (`$XDG_DATA_HOME/opencode/auth.json`, default `~/.local/share/opencode/auth.json`). Settings can save a key there and remove it.
+  - **Which CLI is asked:** `TEAM_OPENCODE_BIN`, then the desktop app's CLI (on Windows `%LOCALAPPDATA%\Programs\ai.opencode.desktop\opencode-cli.exe`), then `opencode-cli` or `opencode` on `PATH`. `advisor.py` uses the same order, so an old npm `opencode` (v1) on `PATH` doesn't take the desktop app's place.
 - **Paid fallback (Anthropic API key):** saved with `setup_paid_key.py` (Windows DPAPI, macOS Keychain or a 0600 file) and never shown again.
 
 Agent CLI sign-in (Claude Code, Codex, Antigravity, OpenCode) is on the Set up page.
@@ -238,7 +241,7 @@ POSTs take `Content-Type: application/json` and the page's own Origin, like the 
 | `POST /instructions/undo` | `{ id }` | `{ applied }` |
 | `GET /skills/review?id=` | | `{ review \| null }` |
 | `POST /skills/review`, `/apply`, `/undo` | `{ id, provider? }` | `{ review }` |
-| `GET /providers` | | `{ opencode: { provider, model, connected, authFile }, paidKey: { saved }, modelsFile }` (never a key) |
+| `GET /providers` | | `{ opencode: { provider, model, connected, unknown, keyStore, authFile }, paidKey: { saved }, modelsFile }` (never a key). `keyStore` is `auth.json` (OpenCode 1) or `opencode` (OpenCode 2); `unknown`: OpenCode didn't say what is connected |
 | `GET /providers/opencode/models?provider=` | | `{ provider, models: [{ id, name, context, free, toolCall, reasoning }], source, updatedAt, error? }` from OpenCode's cached catalog (`$XDG_CACHE_HOME/opencode/models.json`, default `~/.cache/opencode/models.json`): text models only, chat models first; default provider: the configured one |
 | `POST /providers/opencode` | `{ provider, model, key? }` | same as `GET /providers` |
 | `POST /providers/opencode/remove-key` | `{ provider }` | same |

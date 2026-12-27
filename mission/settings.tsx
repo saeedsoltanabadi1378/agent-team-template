@@ -101,13 +101,16 @@ function ProvidersSection() {
   };
   if (!p) return <p className="empty-line">{msg?.text || "Loading…"}</p>;
   const o = p.opencode;
+  // OpenCode 2 keeps keys in its own store, which Mission Control doesn't write to.
+  const ownStore = o.keyStore === "opencode";
   return (
     <>
       <div className="url-field">
         <b>OpenCode (small advisor tasks)</b>
         <small className="muted">
-          Small tasks can go to any OpenCode provider, such as nvidia (free tier), openrouter or groq. The key is written to OpenCode's own <code>{o.authFile}</code>; the provider and model to <code>{p.modelsFile}</code>. Per-role small-task models are on Models → Routing.
+          Small tasks can go to any OpenCode provider, such as nvidia (free tier), openrouter or groq. {ownStore ? "Add and remove API keys in OpenCode's provider settings; OpenCode 2 keeps them in its own store. " : <>The key is written to OpenCode's own <code>{o.authFile}</code>. </>}The provider and model are saved to <code>{p.modelsFile}</code>. Per-role small-task models are on Models → Routing.
         </small>
+        {o.unknown && <p className="notice">OpenCode didn't say which providers are connected. Open OpenCode, then reopen Settings in a minute.</p>}
         {o.routingError && <p className="notice">{o.routingError}</p>}
         {o.authError && <p className="notice">{o.authError}</p>}
         <div className="provider-grid">
@@ -119,10 +122,12 @@ function ProvidersSection() {
             Model
             <input value={model} placeholder="nvidia/nemotron-3-ultra-550b-a55b" spellCheck={false} onChange={(e) => setModel(e.target.value.trim())} />
           </label>
-          <label>
-            API key {o.connected.includes(provider) ? "(saved; enter a new one to replace it)" : ""}
-            <input type="password" autoComplete="off" value={key} placeholder={o.connected.includes(provider) ? "••••••••" : "Paste the provider's API key"} onChange={(e) => setKey(e.target.value)} />
-          </label>
+          {!ownStore && (
+            <label>
+              API key {o.connected.includes(provider) ? "(saved; enter a new one to replace it)" : ""}
+              <input type="password" autoComplete="off" value={key} placeholder={o.connected.includes(provider) ? "••••••••" : "Paste the provider's API key"} onChange={(e) => setKey(e.target.value)} />
+            </label>
+          )}
         </div>
         <div className="tip-actions">
           <button
@@ -142,13 +147,15 @@ function ProvidersSection() {
         </div>
         {o.connected.length > 0 && (
           <p className="muted small-print">
-            Keys saved in OpenCode:{" "}
+            {ownStore ? "Connected in OpenCode:" : "Keys saved in OpenCode:"}{" "}
             {o.connected.map((c: string) => (
               <span key={c} className="skill-chip">
                 {c}
-                <button type="button" aria-label={"Remove the " + c + " key"} title="Remove key" disabled={!!busy} onClick={() => run("rm", () => postJson("/providers/opencode/remove-key", { provider: c }), `Removed the ${c} key.`)}>
-                  <X size={11} />
-                </button>
+                {!ownStore && (
+                  <button type="button" aria-label={"Remove the " + c + " key"} title="Remove key" disabled={!!busy} onClick={() => run("rm", () => postJson("/providers/opencode/remove-key", { provider: c }), `Removed the ${c} key.`)}>
+                    <X size={11} />
+                  </button>
+                )}
               </span>
             ))}
           </p>

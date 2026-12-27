@@ -9,6 +9,7 @@ import subprocess
 import sqlite3
 import tempfile
 import unittest
+from unittest.mock import patch
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -421,6 +422,58 @@ class AdvisorRoutingTests(unittest.TestCase):
             with self.assertRaises(SystemExit) as ctx:
                 self.adv.main(["qa", "--coordinator", "codex", "--ticket", "BAD KEY!"])
         self.assertEqual(ctx.exception.code, 2)
+
+
+class OpencodeCliLookupTests(unittest.TestCase):
+    """Desktop CLI first, then PATH. Temp folders only; no real CLI is found or run."""
+
+    def setUp(self):
+        self.adv = load_module("tmpl_advisor_cli", REPO_ROOT / "skills/team/scripts/advisor.py")
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+        self.local = self.root / "local"
+        self.home = self.root / "home"
+        self.on_path = {}
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def touch(self, path):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("", encoding="utf-8")
+        return str(path)
+
+    def find(self, *, win=True, mac=False, **env):
+        with patch.object(self.adv, "IS_WIN", win), patch.object(self.adv, "IS_MAC", mac), \
+                patch.object(self.adv.Path, "home", return_value=self.home), \
+                patch.object(self.adv.shutil, "which", side_effect=self.on_path.get), \
+                patch.dict("os.environ", {"LOCALAPPDATA": str(self.local), "TEAM_OPENCODE_BIN": "", **env}):
+            return self.adv.opencode_cli()
+
+    def test_windows_desktop_cli_wins_over_path(self):
+        self.on_path = {"opencode": "npm-opencode", "opencode-cli": "path-opencode-cli"}
+        desktop = self.local / "Programs/ai.opencode.desktop"
+        self.assertEqual(self.find(), "path-opencode-cli")
+        older = self.touch(desktop / "resources/opencode-cli.exe")
+        self.assertEqual(self.find(), older)
+        current = self.touch(desktop / "opencode-cli.exe")
+        self.assertEqual(self.find(), current)
+        self.assertEqual(self.find(TEAM_OPENCODE_BIN="mine"), "mine")
+
+    def test_windows_without_localappdata_uses_the_home_folder(self):
+        exe = self.touch(self.home / "AppData/Local/Programs/ai.opencode.desktop/opencode-cli.exe")
+        self.assertEqual(self.find(LOCALAPPDATA=""), exe)
+
+    def test_path_opencode_is_the_last_choice(self):
+        self.assertEqual(self.find(), "opencode-cli")
+        self.on_path = {"opencode": "npm-opencode"}
+        self.assertEqual(self.find(), "npm-opencode")
+
+    def test_linux_uses_path_then_local_bin(self):
+        local = self.touch(self.home / ".local/bin/opencode")
+        self.assertEqual(self.find(win=False), local)
+        self.on_path = {"opencode": "path-opencode"}
+        self.assertEqual(self.find(win=False), "path-opencode")
 
 
 class PaidLedgerTests(unittest.TestCase):

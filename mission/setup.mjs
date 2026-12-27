@@ -62,17 +62,27 @@ export const CLIS = [
     optional: "Free NVIDIA tier, used only for small tasks.",
     env: "TEAM_OPENCODE_BIN",
     bins: ["opencode-cli", "opencode"],
-    fallbacks: (h) =>
-      WIN
-        ? [join(h, "AppData/Local/Programs/ai.opencode.desktop/resources/opencode-cli.exe")]
-        : ["/Applications/OpenCode.app/Contents/Resources/opencode-cli", join(h, "Applications/OpenCode.app/Contents/Resources/opencode-cli"), join(h, ".local/bin/opencode-cli"), join(h, ".local/bin/opencode")],
+    // The desktop app's CLI wins over PATH (as in advisor.py): an old npm "opencode" (v1)
+    // can't open a v2 database.
+    preferred: (h) => opencodeDesktopClis(h),
+    fallbacks: (h) => (WIN ? [] : [join(h, ".local/bin/opencode-cli"), join(h, ".local/bin/opencode")]),
     status: ["auth", "list"],
     login: ["auth", "login"],
     install: "npm install -g opencode-ai",
     docs: "https://opencode.ai/docs",
   },
 ];
-const cliById = (id) => CLIS.find((c) => c.id === id) || null;
+export const cliById = (id) => CLIS.find((c) => c.id === id) || null;
+
+// Where OpenCode Desktop keeps its bundled CLI. LOCALAPPDATA only describes the real user's home.
+export function opencodeDesktopClis(home = homedir(), { win = WIN, env = process.env } = {}) {
+  if (win) {
+    const base = join((home === homedir() && env.LOCALAPPDATA) || join(home, "AppData/Local"), "Programs/ai.opencode.desktop");
+    return [join(base, "opencode-cli.exe"), join(base, "resources/opencode-cli.exe")];
+  }
+  const app = "OpenCode.app/Contents/Resources/opencode-cli";
+  return [join("/Applications", app), join(home, "Applications", app)];
+}
 
 // ---- Finding programs ----
 const isFile = (p) => {
@@ -93,6 +103,8 @@ export function which(name, { path = process.env.PATH || "", exts = WIN ? [".exe
 export function resolveCli(cli, home = homedir(), find = which) {
   const explicit = (process.env[cli.env] || "").trim();
   if (explicit) return isFile(explicit) ? explicit : find(explicit);
+  const first = cli.preferred?.(home).find(isFile);
+  if (first) return first;
   for (const b of cli.bins) {
     const p = find(b);
     if (p) return p;
@@ -146,8 +158,8 @@ export function readStatus(id, { code, out, error }, { opencodeProvider = "nvidi
     const name = opencodeProvider === "nvidia" ? "NVIDIA" : opencodeProvider;
     const listed = new RegExp("\\b" + opencodeProvider.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "\\b", "i");
     if (code === 0 && listed.test(text)) return { state: "ok", detail: `${name} provider connected` };
-    if (code === 0) return { state: "signin", detail: `No ${name} provider yet. Add its API key in Settings → Providers & keys.` };
-    return { state: "unknown", detail: `OpenCode didn't report its providers. Add the ${name} key in Settings → Providers & keys.` };
+    if (code === 0) return { state: "signin", detail: `No ${name} provider yet. Connect it here or in OpenCode's provider settings.` };
+    return { state: "unknown", detail: `OpenCode didn't report its providers. Check the ${name} key in OpenCode.` };
   }
   if (AUTH_NO.test(text)) return { state: "signin", detail: "Not signed in" };
   if (code === 0) return { state: "ok", detail: id === "codex" ? (/chatgpt/i.test(text) ? "Signed in (ChatGPT)" : /api key/i.test(text) ? "Signed in (API key)" : "Signed in") : "Signed in" };

@@ -312,24 +312,36 @@ def codex_cli():
     return which("codex", Path.home() / ".local/bin/codex", "/usr/local/bin/codex", "/opt/homebrew/bin/codex")
 
 
+def opencode_desktop_clis():
+    """Where OpenCode Desktop keeps its bundled CLI."""
+    if IS_WIN:
+        local = os.environ.get("LOCALAPPDATA", "").strip()
+        base = (Path(local) if local else Path.home() / "AppData/Local") / "Programs/ai.opencode.desktop"
+        return [base / "opencode-cli.exe", base / "resources/opencode-cli.exe"]
+    if IS_MAC:
+        app = "OpenCode.app/Contents/Resources/opencode-cli"
+        return [Path("/Applications") / app, Path.home() / "Applications" / app]
+    return []
+
+
 def opencode_cli():
+    """The desktop app's CLI wins over PATH: an old npm "opencode" (v1) can't open a v2 database."""
     explicit = os.environ.get("TEAM_OPENCODE_BIN", "").strip()
     if explicit:
         return explicit
-    if IS_WIN:
-        desktop = Path.home() / "AppData/Local/Programs/ai.opencode.desktop/resources/opencode-cli.exe"
-        if desktop.exists():
-            return str(desktop)
-        return which("opencode-cli.exe", "opencode")
-    if IS_MAC:
-        for candidate in (
-            Path("/Applications/OpenCode.app/Contents/Resources/opencode-cli"),
-            Path.home() / "Applications/OpenCode.app/Contents/Resources/opencode-cli",
-        ):
-            if candidate.exists():
+    for candidate in opencode_desktop_clis():
+        if candidate.is_file():
+            return str(candidate)
+    for name in ("opencode-cli", "opencode"):
+        found = shutil.which(name)
+        if found:
+            return found
+    if not IS_WIN:
+        for name in ("opencode-cli", "opencode"):
+            candidate = Path.home() / ".local/bin" / name
+            if candidate.is_file():
                 return str(candidate)
-        return which("opencode-cli", "opencode")
-    return which("opencode-cli", "opencode", Path.home() / ".local/bin/opencode-cli", Path.home() / ".local/bin/opencode")
+    return "opencode-cli"
 
 
 def opencode_provider():

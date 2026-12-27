@@ -8,7 +8,8 @@ const quotaHit = (item) => item.kind === "quota" || /^advisor-quota:/.test(item.
 // (Claude's percentage is an estimate, so it doesn't count.)
 const limited = (f) => !!f.limitedNow || (f.provider === "codex" && f.used >= 100);
 // OpenCode has no key saved for its configured provider (`opencode` from GET /providers).
-const noKey = (opencode) => !!opencode && !(opencode.connected || []).includes(opencode.provider);
+// `unknown`: OpenCode didn't say which providers it has, which is not the same as none.
+const noKey = (opencode) => !!opencode && !opencode.unknown && !(opencode.connected || []).includes(opencode.provider);
 
 // Providers advisor calls can't use right now: signed out, out of quota, or OpenCode without a key.
 export function unavailableProviders(attention = [], forecasts = [], providers = null) {
@@ -39,9 +40,9 @@ export function providerStatus(provider, { move, rolesMoved, loaded, attention, 
   const near = forecasts.find((f) => f.hitsBeforeReset);
   if (near) return state("Near limit", "warn", near.eta > now ? `about ${duration(near.eta - now)} left at this pace` : "expected to hit limit before reset");
   const opencode = providers?.opencode;
-  if (provider === "opencode" && noKey(opencode)) return state("No key", "neutral", "Add it in Settings");
+  if (provider === "opencode" && noKey(opencode)) return state("No key", "neutral", opencode.keyStore === "opencode" ? "Add it in OpenCode" : "Add it in Settings");
   if (!loaded) return state("Checking…", "neutral", "Reading provider status");
-  if (!attention || !forecast || (provider === "opencode" && !opencode)) return state("Unknown", "neutral", "Status unavailable");
+  if (!attention || !forecast || (provider === "opencode" && (!opencode || opencode.unknown))) return state("Unknown", "neutral", "Status unavailable");
   return state("OK", "ok", stats?.tried ? `${stats.worked} worked / ${stats.tried} tried` : "No recent advisor calls");
 }
 
