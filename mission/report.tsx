@@ -129,13 +129,14 @@ function ReportTop({ summary, data, setData, days, openSession, goto }: { summar
     return <Sparkline values={vals} label={`${key} history`} />;
   };
   const cost = summary.costPerShipped == null ? null : summary.costPerShipped;
+  const savePct = summary.cost > 0 ? Math.round((summary.savings / summary.cost) * 100) : 0;
   return <>
     <div className="stat-bar report-kpis" role="region" aria-label="Report summary">
       <KpiTile label="Shipped" value={summary.codeSessions ? pct(summary.shipRate) : "–"} info="Share of sessions that changed code and shipped work." delta={delta("shipRate", (n) => `${(n * 100).toFixed(0)} pts`, "up")} sparkline={spark("Shipped", "ship")} />
-      <KpiTile label="Cost per shipped" value={usd(cost)} info="API-equivalent cost divided by shipped code sessions." delta={delta("costPerShipped", usd, "down")} sparkline={spark("Cost per shipped", "cost")} />
+      <KpiTile label="Cost per shipped session" value={usd(cost)} info="API-equivalent cost divided by shipped code sessions." delta={delta("costPerShipped", usd, "down")} sparkline={spark("Cost per shipped", "cost")} />
       <KpiTile label="API-equivalent spend" value={usd(summary.cost)} delta={delta("cost", usd, "down")} sparkline={spark("Spend", "cost")} />
       <KpiTile label="Went sideways" value={summary.sideways} info={`About ${usd(summary.sidewaysCost)} spent after things went wrong.`} delta={delta("sideways", (n) => String(n), "down")} sparkline={spark("Sideways", "sideways")} />
-      {summary.savings != null && <KpiTile label="Could save" value={usd(summary.savings)} onClick={() => goto("models")} />}
+      {summary.savings != null && <KpiTile label="Could save" value={usd(summary.savings)} delta={`${savePct}% of spend, on smaller models`} sparkline={<span className="kpi-meter" role="img" aria-label={`${savePct}% of spend could be saved`}><i style={{ width: `${Math.min(100, savePct)}%` }} /></span>} onClick={() => goto("models")} />}
     </div>
     <ReportStrip changes={useChanges(true, false)} />
     <div className="report-top-grid">
@@ -314,7 +315,7 @@ function Limits({ data, setData }: { data: any; setData: (f: any) => void }) {
   };
   if (!list.length && !route && !skipped) return null;
   return (
-    <section className="card">
+    <section className="card limits-card">
       <h2 className="card-title">
         <Hourglass size={16} /> Usage limits
       </h2>
@@ -323,34 +324,17 @@ function Limits({ data, setData }: { data: any; setData: (f: any) => void }) {
           const name = f.provider === "codex" ? "Codex" : "Claude";
           const plan = data.plans?.[f.provider];
           const bad = f.hitsBeforeReset;
+          const status = f.limitedNow ? "At limit now" : bad && f.eta ? `Runs out ${new Date(f.eta).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}` : "On track";
+          const note = bad ? (f.resetsAt ? `Expected before reset ${when(f.resetsAt)}.` : "Expected to reach this limit soon.") : f.resetsAt ? `Resets ${when(f.resetsAt)}.` : "On track for this window.";
           return (
             <li key={f.provider + f.window} className={bad ? (f.limitedNow ? "limit danger" : "limit warn") : "limit"}>
               <div className="limit-head">
-                <b>
-                  {name} · {f.window}
-                </b>
-                {f.used != null && (
-                  <span className="meter" aria-label={`${f.used}% used`}>
-                    <i style={{ width: Math.min(100, f.used) + "%" }} />
-                  </span>
-                )}
-                <span className="muted">{f.used != null ? f.used + "% used" : ""}</span>
+                <b>{name} · {f.window}</b>
+                <span className={"limit-status" + (bad ? " warning" : "")}>{status}</span>
+                <strong className="limit-percent">{f.used == null ? "—" : f.used + "%"}</strong>
               </div>
-              <p>
-                {f.limitedNow
-                  ? `At the limit now${f.resets ? ", resets " + f.resets : ""}.`
-                  : bad
-                    ? `At this pace it runs out ${when(f.eta)}${f.resetsAt ? ", before it resets " + when(f.resetsAt) : ""}.`
-                    : f.resetsAt
-                      ? `On track. Resets ${when(f.resetsAt)}.`
-                      : "On track."}
-                {f.basis === "learned" && (
-                  <span className="muted">
-                    {" "}
-                    Estimated from {f.samples} past limit hit{f.samples === 1 ? "" : "s"} (about {usd(f.threshold)} of API-equivalent use per {f.window} window).
-                  </span>
-                )}
-              </p>
+              {f.used != null && <Meter value={f.used} projected={bad ? 100 : f.used} label={name + " " + f.window + " usage"} />}
+              <p className="limit-note">{note} <InfoTip label={name + " " + f.window + " forecast"}>{f.basis === "learned" ? "Estimated from " + f.samples + " past limit hits (about " + usd(f.threshold) + " of API-equivalent use per " + f.window + " window)." : "Based on recent usage reported by the provider."}{f.resets ? " Last limit hit: " + f.resets + "." : ""}</InfoTip></p>
               {bad && !route && plan?.changed?.length > 0 && (
                 <div className="tip-actions">
                   <button type="button" className="small" disabled={!!busy} onClick={() => act("/routes/apply", { provider: f.provider })}>

@@ -4,7 +4,7 @@ import { actorKey, execution, outcome } from "./execution.mjs";
 import { Communication } from "./communication";
 import { Panel } from "./kit";
 
-type Actor = { kind: string; name: string; model?: string };
+type Actor = { kind: string; name: string; model?: string; id?: string };
 type Node = ReturnType<typeof execution>["nodes"][number];
 const time = (t: number) =>
   new Date(t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
@@ -26,12 +26,20 @@ function Graph({
   labels,
   selected,
   inspect,
+  threads,
 }: {
   nodes: Node[];
   labels: Map<string, string>;
   selected: string | null;
   inspect: (node: Node) => void;
+  threads: any[];
 }) {
+  const actorName = (a: Actor) => {
+    if (a.kind !== "subagent" || !/t3 delegate|subagent/i.test(a.name)) return name(a);
+    const child = threads.find((t) => t.id === a.id || t.name === a.id || t.title === a.id || t.name === a.name);
+    const title = child?.title || child?.name;
+    return title?.split(/[/:]/).filter(Boolean).pop()?.replace(/[-_]/g, " ").replace(/\b\w/g, (x: string) => x.toUpperCase()) || "Subagent";
+  };
   const [limit, setLimit] = useState(16);
   const offset = Math.max(0, nodes.length - limit);
   const paired = nodes.some((n) => n.to);
@@ -45,7 +53,7 @@ function Graph({
       {paired && (
         <div className="ex-lanes">
           <span>Initiator</span>
-          <span>Agents &amp; advisors</span>
+          <span>· Agents &amp; advisors</span>
         </div>
       )}
       {nodes.slice(offset).map((node, index) => {
@@ -72,7 +80,7 @@ function Graph({
                   </span>
                   <time>{time(step.t)}</time>
                 </span>
-                <b>{to ? name(from) : text}</b>
+                <b>{to ? actorName(from) : text}</b>
                 <small>{to ? (retry ? "Retry · " : "") + text : name(from) + " · " + outcome(step)}</small>
               </button>
               {to && (
@@ -98,8 +106,8 @@ function Graph({
                       <span>{outcome(step)}</span>
                       {duration && <time>{duration}</time>}
                     </span>
-                    <b>{name(to)}</b>
-                    <small>{[role(to), to.model].filter(Boolean).join(" · ")}</small>
+                    <b>{actorName(to)}</b>
+                    <small>{[threads.find((t) => t.id === to.id || t.name === to.name)?.provider || role(to), threads.find((t) => t.id === to.id || t.name === to.name)?.model || to.model].filter(Boolean).join(" · ")}</small>
                   </button>
                 </>
               )}
@@ -142,10 +150,12 @@ export function ExecutionPanel({
   workflow,
   demo,
   focus,
+  threads = [],
 }: {
   workflow: any;
   demo: boolean;
   focus?: { id: string; n: number } | null;
+  threads?: any[];
 }) {
   const { nodes, entries } = React.useMemo(() => execution(workflow), [workflow]);
   const [graph, setGraph] = useState(true);
@@ -248,6 +258,7 @@ export function ExecutionPanel({
                 origin.current = null;
                 switchView(false, node);
               }}
+              threads={threads}
             />
           </div>
           {!graph && (

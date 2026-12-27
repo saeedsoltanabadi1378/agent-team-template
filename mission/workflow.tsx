@@ -32,17 +32,19 @@ export function WorkflowPanel({
   workflow,
   demo,
   focus,
+  threads = [],
 }: {
   workflow: any;
   demo: boolean;
   focus?: { id: string; n: number } | null;
+  threads?: any[];
 }) {
   const sample = React.useMemo(() => demo ? sampleWorkflow() : null, [demo]);
   const data = sample || workflow;
   if (!data) return null;
   return <>
-    <ExecutionPanel key={demo ? "demo" : "session"} workflow={data} demo={demo} focus={focus} />
     {data.total > 0 && <StageSummary workflow={data} />}
+    <ExecutionPanel key={demo ? "demo" : "session"} workflow={data} demo={demo} focus={focus} threads={threads} />
   </>;
 }
 
@@ -57,7 +59,7 @@ function StageSummary({ workflow }: { workflow: any }) {
   const sel = stages.find((s: any) => s.id === open);
   const short = Object.fromEntries(stages.map((s: any) => [s.id, s.label]));
   return (
-    <details className="workflow-panel">
+    <details className="workflow-panel" open>
       <summary>
         <ChevronDown /> <WorkflowIcon size={16} /> Stage summary
         <small className="plan-source">
