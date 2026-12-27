@@ -1540,6 +1540,22 @@ dialog.settings p {
   .skill-detail-kpis .kpi-tile:last-child:nth-child(odd) { grid-column: 1 / -1; }
 }
 
+/* Models recommendation charts and the lazily loaded weekly spend panel. */
+.models-kpis { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.models-kpis .kpi-tile { min-height: 84px; }
+.models-kpis .kpi-value { font-size: var(--text-lg); }
+.rs-charts { display: grid; grid-template-columns: minmax(0, 7fr) minmax(280px, 5fr); gap: 16px; margin-block: 16px; }
+.rs-charts > .card { min-width: 0; margin: 0; border-radius: var(--radius-lg); }
+.rs-dumbbell svg { display: block; height: 196px; }
+.rs-dumbbell .chart-label { font-size: 11px; }
+.rs-charts .chart-details { display: block; margin-block-start: 10px; }
+.week-bars { display: flex; height: 164px; align-items: end; gap: 5px; padding: 12px 4px 0; border-block-end: 1px solid var(--axis); }
+.week-bars > span { flex: 1; min-width: 2px; background: var(--link); border-radius: 3px 3px 0 0; opacity: .82; }
+.week-bars > span:hover { opacity: 1; }
+.spend-weeks .chart-details { margin-block-start: 12px; }
+@media (max-width: 1100px) { .rs-charts { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 760px) { .models-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }.models-kpis .kpi-tile { min-height: 72px; padding: 10px; }.rs-charts { gap: 12px; }.week-bars { height: 132px; } }
+
 /* Keyboard-opened context, display headings, tabs, and session instrument strip. */
 .info-tip { position: relative; display: inline-flex; flex: none; vertical-align: middle; }
 .info-tip-button { display: inline-grid; width: 22px; height: 22px; place-items: center; padding: 0; color: var(--text-muted); background: transparent; border: 1px solid var(--border-strong); border-radius: 50%; }
