@@ -55,6 +55,8 @@ test("cleanAction keeps only applicable actions", () => {
   assert.equal(cleanAction({ type: "skill", name: "ok-skill", description: "A valid description here", body: "## Steps\n1. Do it" }, ctx).name, "ok-skill");
   assert.equal(cleanAction({ type: "route", role: "nope", small: "never" }, ctx), null);
   assert.equal(cleanAction({ type: "route", role: "qa", chain: [{ provider: "opencode" }] }, ctx), null);
+  const optedIn = { roles: { qa: { chain: [["opencode", null]] } } };
+  assert.equal(cleanAction({ type: "route", role: "qa", chain: [{ provider: "claude" }, { provider: "opencode" }] }, optedIn).chain.length, 2);
   assert.deepEqual(cleanAction({ type: "route", role: "qa", chain: [{ provider: "claude", model: "haiku" }], small: "always" }, ctx), {
     type: "route",
     role: "qa",
@@ -135,7 +137,7 @@ test("models.json validation keeps custom roles and small-task settings, refuses
   assert.equal(ok.opencode_provider, "openrouter");
   assert.throws(() => validateModelsConfig({ custom_roles: { x: { skill: "../etc" } } }), /installed skill/);
   assert.throws(() => validateModelsConfig({ role_options: { qa: { small: "sometimes" } } }), /never, small or always/);
-  assert.throws(() => validateModelsConfig({ roles: { qa: [{ provider: "opencode" }] } }), /unsupported provider/);
+  assert.throws(() => validateModelsConfig({ roles: { qa: [{ provider: "anthropic-api" }] } }), /unsupported provider/);
   assert.throws(() => validateModelsConfig({ opencode_provider: "bad provider" }), /OpenCode provider/);
 });
 

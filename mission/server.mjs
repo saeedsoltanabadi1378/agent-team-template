@@ -19,7 +19,7 @@ import { send as sendNotification, startNotifier } from "./notify.mjs";
 import { applyRule, undoRule, ruleTargets, adviceId, learnedState } from "./rules.mjs";
 import { cleanRule } from "./corrections.mjs";
 import { analyzeSessions, publicAnalysis, applyItem, undoItem, reviewSkill, publicSkillReview, applySkillReview, undoSkillReview } from "./analysis.mjs";
-import { providersState, saveOpencode, removeOpencodeKey } from "./providers.mjs";
+import { providersState, saveOpencode, removeOpencodeKey, opencodeModels } from "./providers.mjs";
 import { routeState, previewRoute, applyRoute, restoreRoute, restoreIfDue } from "./routes.mjs";
 import { forecastAttention } from "./limits.mjs";
 import { setupState, cliStatus, startLogin, runInstall, previewRoutes, writeRoutes, checkCoordinator, savePaidKey, initProject, setupNeeded } from "./setup.mjs";
@@ -195,7 +195,7 @@ const ANALYSIS_POSTS = new Set([
   "/providers/opencode",
   "/providers/opencode/remove-key",
 ]);
-const ANALYSIS_GETS = new Set(["/analysis", "/instructions", "/skills/review", "/providers", "/ai/trace"]);
+const ANALYSIS_GETS = new Set(["/analysis", "/instructions", "/skills/review", "/providers", "/providers/opencode/models", "/ai/trace"]);
 const TRACE_KEY = /^(sessions|skill-ideas|skill-review:[\w-]{1,80})$/;
 // Runs one traced AI job: the page can watch it live (GET /ai/trace) and look at it afterwards.
 async function traced(home, opts, job) {
@@ -233,6 +233,7 @@ async function analysisRoutes(req, res, path, home) {
         if (!TRACE_KEY.test(key)) return json(res, 400, { error: "Unknown trace", code: "invalid" });
         return json(res, 200, { trace: getTrace(home, key) });
       }
+      if (path === "/providers/opencode/models") return json(res, 200, opencodeModels(home, q.get("provider")));
       return json(res, 200, providersState(home));
     }
     const body = (await readJsonBody(req, 16384)) || {};

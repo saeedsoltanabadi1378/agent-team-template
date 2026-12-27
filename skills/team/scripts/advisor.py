@@ -5,8 +5,8 @@ Works across Windows/macOS/Linux, any repository, and any coordinator
 - The coordinator's own provider is always skipped.
 - Light roles (qa, plus research/implement/backend/frontend with --small) try OpenCode (NVIDIA) first and
   automatically fall back to the subscription providers on any failure.
-- Heavy roles (design, review, architecture, and standard research/implement/backend/frontend) stay on
-  Antigravity / Claude Code / Codex subscriptions.
+- Heavy roles (design, review, architecture, and standard research/implement/backend/frontend) use
+  Antigravity / Claude Code / Codex subscriptions by default. models.json can add OpenCode to any of them.
 models.json (TEAM_MODELS_FILE) can change every chain, add custom roles backed by any installed skill
 ("custom_roles"), and set per role when small tasks apply and which providers/models they use ("role_options").
 """
@@ -158,31 +158,34 @@ def _chain(role, chain, allowed, label):
 
 
 def role_candidates(role, models=None):
-    """Ordered (provider, model) subscription chain for a role: models.json "roles" entry or the built-in one."""
+    """Ordered (provider, model) chain for a role: models.json "roles" entry (may include opencode) or the
+    built-in one, which holds subscriptions only."""
     models = load_models() if models is None else models
     default = list(roles[role][0]) if role in roles else list(DEFAULT_CUSTOM_CHAIN)
     chain = (models.get("roles") or {}).get(role)
     if chain is None:
         return default
-    return _chain(role, chain, SUBSCRIPTIONS, "role") or default
+    return _chain(role, chain, set(PROVIDERS), "role") or default
 
 
 def small_candidates(role, models=None):
     """The small-task chain: role_options.<role>.small_chain (may include opencode), else OpenCode then the
-    role's normal chain."""
+    role's normal chain. A normal chain that already starts with OpenCode is used as it is, so the model
+    chosen there goes first."""
     models = load_models() if models is None else models
     custom = _options(role, models).get("small_chain")
     if custom is not None:
         chain = _chain(role, custom, set(PROVIDERS), "small chain of role")
         if chain:
             return chain
-    return [("opencode", None)] + role_candidates(role, models)
+    chain = role_candidates(role, models)
+    return chain if chain[0][0] == "opencode" else [("opencode", None)] + chain
 
 
 def plan_candidates(role, coordinator, provider="auto", small=False):
     """The attempts route() will make, in order, with resolved models."""
     if provider == "opencode":
-        candidates = [("opencode", None)]
+        candidates = [c for c in role_candidates(role) if c[0] == "opencode"] or [("opencode", None)]
     else:
         mode = light_mode(role)
         if provider == "auto" and coordinator != "opencode" and (
@@ -199,6 +202,9 @@ def plan_candidates(role, coordinator, provider="auto", small=False):
             continue
         if name == "opencode":
             model = model or opencode_model()
+            # The default small chain is OpenCode plus the role chain, which may name the same model.
+            if (name, model) in planned:
+                continue
         else:
             model = model or (codex_model() if name == "codex" else None)
         planned.append((name, model))
@@ -400,6 +406,8 @@ def consult_opencode(model, prompt):
                 if svc:
                     continue
             return 1, "", str(e)
+        except (ValueError, AttributeError):
+            return 1, "", "OpenCode returned an unreadable response"
     return 1, "", "OpenCode request failed"
 
 

@@ -3148,6 +3148,11 @@ dialog.settings .toggle { padding: 8px 0; }
 .route-tools {
   display: inline-flex;
 }
+.route-chain .route-warn {
+  grid-column: 2 / -1;
+  color: var(--warn);
+  font-size: var(--text-xs);
+}
 .route-tools button.icon {
   width: 28px;
   height: 28px;

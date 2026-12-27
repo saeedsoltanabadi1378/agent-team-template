@@ -11,7 +11,6 @@ import { appendRow, hashId, readRows, readSeen, writeSeen, readOnly } from "./le
 
 const OUTCOMES = new Set(["success", "quota", "auth", "error"]);
 const PROVIDERS = new Set(["antigravity", "claude", "codex", "opencode", "anthropic-api"]);
-const SUBSCRIPTION_PROVIDERS = new Set(["antigravity", "claude", "codex"]);
 const word = (x, max = 80) =>
   typeof x === "string" && /^[\w./:@+-]{1,200}$/.test(x) ? x.slice(0, max) : null;
 const parse = (line) => {
@@ -121,14 +120,16 @@ function cleanProvider(value) {
   return value.trim();
 }
 
-function cleanChain(chain, label, providers) {
+// Both the normal and the small-task chains may use any of these.
+const CHAIN_PROVIDERS = new Set(["antigravity", "claude", "codex", "opencode"]);
+function cleanChain(chain, label) {
   if (!Array.isArray(chain) || chain.length === 0 || chain.length > 12) {
     throw new Error(`${label} must have between 1 and 12 fallback entries`);
   }
   return chain.map((entry, idx) => {
     if (!isObj(entry)) throw new Error(`${label} step ${idx + 1} must be an object`);
     const provider = typeof entry.provider === "string" ? entry.provider.trim().toLowerCase() : "";
-    if (!providers.has(provider)) throw new Error(`${label} step ${idx + 1} has unsupported provider "${provider}"`);
+    if (!CHAIN_PROVIDERS.has(provider)) throw new Error(`${label} step ${idx + 1} has unsupported provider "${provider}"`);
     return { provider, model: cleanModel(entry.model, `${label} step ${idx + 1} model`) };
   });
 }
@@ -162,12 +163,11 @@ function cleanRoleOptions(value) {
       if (!LIGHT_MODES.has(opts.small)) throw new Error(`role_options.${role}.small must be never, small or always`);
       o.small = opts.small;
     }
-    if (opts.small_chain != null) o.small_chain = cleanChain(opts.small_chain, `Small-task chain of "${role}"`, PROVIDERS_FOR_SMALL);
+    if (opts.small_chain != null) o.small_chain = cleanChain(opts.small_chain, `Small-task chain of "${role}"`);
     if (Object.keys(o).length) out[role] = o;
   }
   return out;
 }
-const PROVIDERS_FOR_SMALL = new Set(["antigravity", "claude", "codex", "opencode"]);
 const EXTRA_KEYS = { opencode_provider: cleanProvider, custom_roles: cleanCustomRoles, role_options: cleanRoleOptions };
 
 export function validateModelsConfig(payload) {
@@ -191,7 +191,7 @@ export function validateModelsConfig(payload) {
       if (!/^[a-z0-9][a-z0-9_-]{0,40}$/.test(role)) {
         throw new Error(`Invalid role name: ${role}`);
       }
-      out.roles[role] = cleanChain(chain, `Role "${role}"`, SUBSCRIPTION_PROVIDERS);
+      out.roles[role] = cleanChain(chain, `Role "${role}"`);
     }
   }
   return out;

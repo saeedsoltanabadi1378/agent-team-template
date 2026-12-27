@@ -309,6 +309,70 @@ class AdvisorRoutingTests(unittest.TestCase):
         self.assertEqual(c_review, [("claude", "sonnet")])
         self.assertEqual(c_arch, [("claude", "opus")])
 
+    def test_opencode_step_in_a_normal_role_chain(self):
+        def write(chain):
+            self.models_file.write_text(json.dumps({"opencode_model": "my/default", "roles": {"review": chain}}),
+                                        encoding="utf-8")
+
+        write([{"provider": "nvidia", "model": "my/review-model"}, {"provider": "claude", "model": "opus"}])
+        self.assertEqual(self.adv.role_candidates("review"), [("opencode", "my/review-model"), ("claude", "opus")])
+        _, calls, _, _ = self._run_case("review", "antigravity")
+        self.assertEqual(calls, [("opencode", "my/review-model")])
+        self.assertEqual(self.adv.plan_candidates("review", "codex", "opencode"), [("opencode", "my/review-model")])
+        # An OpenCode coordinator skips its own provider.
+        self.assertEqual(self.adv.plan_candidates("review", "opencode"), [("claude", "opus")])
+        matrix = self.adv.routing_matrix()["roles"]["review"]
+        self.assertEqual(matrix["chain"], [["opencode", "my/review-model"], ["claude", "opus"]])
+        self.assertEqual(matrix["plans"]["claude"]["normal"], [["opencode", "my/review-model"]])
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.adv.main(["review", "--coordinator", "antigravity", "--dry-run"])
+        self.assertIn("1. opencode nvidia/my/review-model", out.getvalue())
+
+        write([{"provider": "opencode", "model": None}, {"provider": "claude", "model": "opus"}])
+        _, calls, _, _ = self._run_case("review", "antigravity")
+        self.assertEqual(calls, [("opencode", "my/default")])
+        # A small-task role whose chain starts with OpenCode tries the model chosen there first, once.
+        self.models_file.write_text(json.dumps({"opencode_model": "my/default", "roles": {
+            "qa": [{"provider": "opencode", "model": "my/qa-model"}, {"provider": "codex"}]}}), encoding="utf-8")
+        self.assertEqual([p for p in self.adv.plan_candidates("qa", "claude") if p[0] == "opencode"],
+                         [("opencode", "my/qa-model")])
+        # Later in the chain, OpenCode still goes first for small tasks, without trying one model twice.
+        self.models_file.write_text(json.dumps({"opencode_model": "my/default", "roles": {
+            "qa": [{"provider": "codex"}, {"provider": "opencode"}]}}), encoding="utf-8")
+        self.assertEqual([p for p, _ in self.adv.plan_candidates("qa", "claude")], ["opencode", "codex"])
+
+        write([{"provider": "nope", "model": "x"}])
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(self.adv.role_candidates("review"), list(self.adv.roles["review"][0]))
+        self.assertIn("invalid entry", err.getvalue())
+
+    def test_opencode_failures_in_a_normal_chain_fall_through_without_counting_for_paid_fallback(self):
+        self.models_file.write_text(json.dumps({"roles": {"review": [
+            {"provider": "opencode"}, {"provider": "claude", "model": "opus"}, {"provider": "codex"}]}}),
+            encoding="utf-8")
+        for failure in ((429, "", "rate limit"), (401, "", "no key"), (502, "", "bad gateway"), (0, "", "")):
+            _, calls, _, paid = self._run_case("review", "antigravity", coordinator_exhausted=True,
+                                               responses={"opencode": failure})
+            self.assertEqual([x[0] for x in calls], ["opencode", "claude"])
+            self.assertEqual(paid, [])
+        rc, _, _, paid = self._run_case("review", "antigravity", coordinator_exhausted=True, responses={
+            "opencode": (429, "", "rate limit"), "claude": (1, "", "usage limit reached")})
+        self.assertEqual((rc, paid), (0, []))  # codex answered
+        rc, calls, _, paid = self._run_case("review", "antigravity", coordinator_exhausted=True, responses={
+            "opencode": (429, "", "rate limit"), "claude": (1, "", "usage limit reached"),
+            "codex": (1, "", "usage limit reached")})
+        self.assertEqual(paid, ["PROJ-42"])  # both other subscriptions are out
+
+    def test_unreadable_opencode_response_is_a_failure_not_a_crash(self):
+        from unittest.mock import patch
+
+        with patch.object(self.adv, "_read_opencode_service", return_value=("http://127.0.0.1:1", "x")), \
+                patch.object(self.adv.urllib.request, "urlopen", return_value=io.BytesIO(b"<html>")):
+            code, reply, err = self.adv.consult_opencode("m", "p")
+        self.assertEqual((code, reply), (1, ""))
+        self.assertIn("unreadable", err)
+
     def test_opencode_coordinator_uses_all_three_subscriptions(self):
         rc, calls, _, paid_calls = self._run_case(
             "qa", "opencode", small=True, coordinator_exhausted=True, ticket="GH-99",

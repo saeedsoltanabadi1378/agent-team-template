@@ -315,9 +315,11 @@ export function planRoutes(current, signedIn) {
   const changes = [];
   for (const [role, info] of Object.entries(current?.roles || {})) {
     const chain = (info.chain || []).map(([provider, model]) => ({ provider, model: model ?? null }));
-    let next = chain.filter((s) => ok.includes(s.provider));
-    if (!next.length) next = ok.map((provider) => ({ provider, model: null }));
-    const removed = chain.filter((s) => !ok.includes(s.provider)).map((s) => s.provider);
+    // OpenCode steps are the user's own opt-in and don't depend on a subscription, so they stay.
+    const keep = (s) => s.provider === "opencode" || ok.includes(s.provider);
+    let next = chain.filter(keep);
+    const removed = chain.filter((s) => !keep(s)).map((s) => s.provider);
+    if (!next.length || (removed.length && !next.some((s) => ok.includes(s.provider)))) next = [...next, ...ok.map((provider) => ({ provider, model: null }))];
     if (removed.length) changes.push({ role, removed: [...new Set(removed)] });
     roles[role] = next;
   }

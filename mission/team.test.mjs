@@ -104,8 +104,12 @@ test("validateModelsConfig normalizes valid config and rejects bad providers, ro
   });
 
   assert.throws(() => validateModelsConfig({ roles: { review: [] } }), /between 1 and 12/);
+  assert.deepEqual(validateModelsConfig({ roles: { review: [{ provider: "opencode", model: "" }, { provider: "claude" }] } }).roles.review, [
+    { provider: "opencode", model: null },
+    { provider: "claude", model: null },
+  ]);
   assert.throws(
-    () => validateModelsConfig({ roles: { review: [{ provider: "opencode", model: "x" }] } }),
+    () => validateModelsConfig({ roles: { review: [{ provider: "anthropic-api", model: "x" }] } }),
     /unsupported provider/,
   );
   assert.throws(

@@ -7,10 +7,12 @@ const quotaHit = (item) => item.kind === "quota" || /^advisor-quota:/.test(item.
 // Claude says when a limit is hit. Codex only reports percentages, so 100% is the limit.
 // (Claude's percentage is an estimate, so it doesn't count.)
 const limited = (f) => !!f.limitedNow || (f.provider === "codex" && f.used >= 100);
+// OpenCode has no key saved for its configured provider (`opencode` from GET /providers).
+const noKey = (opencode) => !!opencode && !(opencode.connected || []).includes(opencode.provider);
 
-// Providers advisor calls can't use right now: signed out, or out of quota.
-export function unavailableProviders(attention = [], forecasts = []) {
-  return new Set([...attention.filter((x) => signIn(x) || quotaHit(x)).map(providerOf), ...forecasts.filter(limited).map((f) => f.provider)].filter(Boolean));
+// Providers advisor calls can't use right now: signed out, out of quota, or OpenCode without a key.
+export function unavailableProviders(attention = [], forecasts = [], providers = null) {
+  return new Set([...attention.filter((x) => signIn(x) || quotaHit(x)).map(providerOf), ...forecasts.filter(limited).map((f) => f.provider), noKey(providers?.opencode) && "opencode"].filter(Boolean));
 }
 
 const duration = (ms) => {
@@ -37,7 +39,7 @@ export function providerStatus(provider, { move, rolesMoved, loaded, attention, 
   const near = forecasts.find((f) => f.hitsBeforeReset);
   if (near) return state("Near limit", "warn", near.eta > now ? `about ${duration(near.eta - now)} left at this pace` : "expected to hit limit before reset");
   const opencode = providers?.opencode;
-  if (provider === "opencode" && opencode && !(opencode.connected || []).includes(opencode.provider)) return state("No key", "neutral", "Add it in Settings");
+  if (provider === "opencode" && noKey(opencode)) return state("No key", "neutral", "Add it in Settings");
   if (!loaded) return state("Checking…", "neutral", "Reading provider status");
   if (!attention || !forecast || (provider === "opencode" && !opencode)) return state("Unknown", "neutral", "Status unavailable");
   return state("OK", "ok", stats?.tried ? `${stats.worked} worked / ${stats.tried} tried` : "No recent advisor calls");
@@ -45,10 +47,19 @@ export function providerStatus(provider, { move, rolesMoved, loaded, attention, 
 
 // The chain a role's calls actually try, as advisor.py's small_candidates() builds it: with
 // small mode "always" a custom small chain replaces the role chain; without one, OpenCode
-// goes first and the role chain follows.
+// goes first and the role chain follows, unless that chain already starts with OpenCode.
 export function triedChain(chain, small, opencodeModel) {
   if (small.mode !== "always") return chain;
-  return small.chain?.length ? small.chain : [{ provider: "opencode", model: opencodeModel }, ...chain];
+  if (small.chain?.length) return small.chain;
+  if (chain[0]?.provider === "opencode") return chain;
+  // advisor.py doesn't try the same OpenCode model twice.
+  return [{ provider: "opencode", model: opencodeModel }, ...chain.filter((s) => s.provider !== "opencode" || (s.model || opencodeModel) !== opencodeModel)];
+}
+
+// The text beside a model id in the OpenCode suggestions (GET /providers/opencode/models).
+export function modelLabel(m) {
+  const size = m.context >= 1e6 ? `${Math.round(m.context / 1e5) / 10}M` : m.context ? `${Math.round(m.context / 1000)}K` : "";
+  return [m.name || m.id, size && `${size} ctx`, m.free && "free"].filter(Boolean).join(" · ");
 }
 
 // The labels of each step. "answers next" is the first step that is not skipped; a

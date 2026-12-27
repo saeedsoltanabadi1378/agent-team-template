@@ -235,7 +235,7 @@ A project can ship its own stricter versions of the skills without touching this
 
 ### Built-in defaults
 
-Each role has an ordered **chain** of subscription providers. The first provider that isn't the coordinator and doesn't fail answers. `qa` always uses its small-task chain (OpenCode first). `research`, `implement`, `backend` and `frontend` use it only with `--small`. If OpenCode fails, the chain falls back to the subscriptions. All of this can be changed per role (below, or in Mission Control → Models → Routing).
+Each role has an ordered **chain** of providers. The built-in chains hold subscriptions only. The first provider that isn't the coordinator and doesn't fail answers. `qa` always uses its small-task chain (OpenCode first). `research`, `implement`, `backend` and `frontend` use it only with `--small`. If OpenCode fails, the chain falls back to the subscriptions. All of this can be changed per role (below, or in Mission Control → Models → Routing).
 
 | Role | Default chain |
 |---|---|
@@ -266,7 +266,8 @@ Copy [`templates/models.example.json`](templates/models.example.json) to `~/.con
 }
 ```
 
-- `provider` is `antigravity` (or `gemini`), `claude` or `codex`. Put providers in a different order to change who goes first.
+- `provider` is `antigravity` (or `gemini`), `claude`, `codex` or `opencode` (or `nvidia`). Put providers in a different order to change who goes first.
+- An `opencode` step uses its own `model`, or `opencode_model` when `null`. If it fails or is rate limited in auto routing, the next step is tried, and it never counts toward the paid fallback. An OpenCode coordinator skips it. On a free tier, keep briefs for such a role small and sanitized.
 - `model: null` means "that CLI's default model".
 - A role you leave out keeps its built-in chain. If an entry is invalid, `advisor.py` prints a warning and uses the built-in chain for that role. A broken file never blocks a dispatch.
 - Order of precedence:
@@ -274,7 +275,7 @@ Copy [`templates/models.example.json`](templates/models.example.json) to `~/.con
   - **OpenCode:** `TEAM_OPENCODE_MODEL` (or `TEAM_NVIDIA_MODEL`), then `models.json` `opencode_model`, then the default.
 - The file lives outside the repo, so `git pull` never overwrites it and each person keeps their own.
 
-**Small tasks.** `role_options` sets, per role, when the cheap small-task chain is used (`"small": "never" | "small" | "always"`, where `small` means "when the call passes `--small`") and which providers and models it tries (`small_chain`, which may include `opencode`). Without a `small_chain` it is OpenCode, then the role's normal chain. `opencode_provider` picks the OpenCode provider (default `nvidia`; any provider OpenCode supports, such as `openrouter` or `groq`). Mission Control → Settings → **Providers & keys** saves that provider's API key into OpenCode for you.
+**Small tasks.** `role_options` sets, per role, when the cheap small-task chain is used (`"small": "never" | "small" | "always"`, where `small` means "when the call passes `--small`") and which providers and models it tries (`small_chain`, which may include `opencode`). Without a `small_chain` it is OpenCode, then the role's normal chain (only the normal chain when that already starts with `opencode`). `opencode_provider` picks the OpenCode provider (default `nvidia`; any provider OpenCode supports, such as `openrouter` or `groq`). Mission Control → Settings → **Providers & keys** saves that provider's API key into OpenCode for you.
 
 ```json
 {

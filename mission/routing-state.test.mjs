@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { changedRoles, chipStates, providerStatus, triedChain, unavailableProviders } from "./routing-state.mjs";
+import { changedRoles, chipStates, modelLabel, providerStatus, triedChain, unavailableProviders } from "./routing-state.mjs";
 
 const stamp = (t) => "T" + t;
 const loaded = { loaded: true, attention: { items: [] }, forecast: { forecasts: [] }, providers: { opencode: { provider: "nvidia", connected: ["nvidia"] } }, stamp, now: 1000 };
@@ -78,4 +78,32 @@ test("small mode Always tries the small chain alone, or OpenCode before the role
   assert.deepEqual(triedChain(chain, { mode: "always", chain: custom }, "m"), custom);
   assert.deepEqual(triedChain(chain, { mode: "always", chain: null }, "m"), [step("opencode", "m"), ...chain]);
   assert.deepEqual(triedChain(chain, { mode: "small", chain: custom }, "m"), chain);
+});
+
+test("an OpenCode step in a normal chain is skipped without a key, out of quota or signed out", () => {
+  const chain = [step("opencode", "nvidia/x"), step("claude")];
+  const keyed = { opencode: { provider: "nvidia", connected: ["nvidia"] } };
+  const bare = { opencode: { provider: "openrouter", connected: ["nvidia"] } };
+  const chips = (...args) => chipStates(chain, unavailableProviders(...args), null);
+  assert.deepEqual(chips([], [], keyed), [["answers next"], ["fallback"]]);
+  assert.deepEqual(chips([], [], bare), [["skipped"], ["answers next"]]);
+  assert.deepEqual(chips([{ id: "advisor-quota:opencode:1" }], [], keyed), [["skipped"], ["answers next"]]);
+  assert.deepEqual(chips([{ id: "advisor-auth:opencode:1" }], [], keyed), [["skipped"], ["answers next"]]);
+  // Keys not read yet: nothing is called skipped.
+  assert.deepEqual(chips([], [], null), [["answers next"], ["fallback"]]);
+  assert.deepEqual(chipStates(chain, new Set(), "opencode"), [["routed off", "answers next"], ["fallback"]]);
+});
+
+test("small mode Always lists an OpenCode model once", () => {
+  const later = [step("claude"), step("opencode"), step("opencode", "other")];
+  assert.deepEqual(triedChain(later, { mode: "always", chain: null }, "m"), [step("opencode", "m"), step("claude"), step("opencode", "other")]);
+  const first = [step("opencode", "other"), step("claude")];
+  assert.deepEqual(triedChain(first, { mode: "always", chain: null }, "m"), first);
+});
+
+test("a model suggestion names the model, its context and whether it is free", () => {
+  assert.equal(modelLabel({ id: "a", name: "Ultra 550B", context: 1048576, free: true }), "Ultra 550B · 1M ctx · free");
+  assert.equal(modelLabel({ id: "a", name: "Big", context: 2097152, free: false }), "Big · 2.1M ctx");
+  assert.equal(modelLabel({ id: "a/b", context: 262144 }), "a/b · 262K ctx");
+  assert.equal(modelLabel({ id: "a/b", context: null }), "a/b");
 });

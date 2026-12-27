@@ -239,6 +239,7 @@ POSTs take `Content-Type: application/json` and the page's own Origin, like the 
 | `GET /skills/review?id=` | | `{ review \| null }` |
 | `POST /skills/review`, `/apply`, `/undo` | `{ id, provider? }` | `{ review }` |
 | `GET /providers` | | `{ opencode: { provider, model, connected, authFile }, paidKey: { saved }, modelsFile }` (never a key) |
+| `GET /providers/opencode/models?provider=` | | `{ provider, models: [{ id, name, context, free, toolCall, reasoning }], source, updatedAt, error? }` from OpenCode's cached catalog (`$XDG_CACHE_HOME/opencode/models.json`, default `~/.cache/opencode/models.json`): text models only, chat models first; default provider: the configured one |
 | `POST /providers/opencode` | `{ provider, model, key? }` | same as `GET /providers` |
 | `POST /providers/opencode/remove-key` | `{ provider }` | same |
 

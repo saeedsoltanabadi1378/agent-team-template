@@ -156,7 +156,9 @@ export function checkAction(a, { installed = [], roles = {} } = {}) {
     const out = { type: "route", role: a.role };
     if (Array.isArray(a.chain) && a.chain.length) {
       const chain = a.chain.slice(0, 6).map((x) => ({ provider: String(x?.provider || "").toLowerCase(), model: x?.model == null || x.model === "" ? null : word(String(x.model)) }));
-      const bad = chain.find((x) => !SUBS.has(x.provider));
+      // The AI may keep or move an OpenCode step the user added, but never opts a role into it.
+      const hasOpencode = !!roles[a.role].chain?.some(([p]) => p === "opencode");
+      const bad = chain.find((x) => !SUBS.has(x.provider) && !(x.provider === "opencode" && hasOpencode));
       if (bad) return { reason: `unsupported provider "${bad.provider.slice(0, 30)}" (use antigravity, claude or codex)` };
       out.chain = chain;
     }

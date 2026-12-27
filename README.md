@@ -51,7 +51,18 @@ Trigger the workflow in any host opened at a repo root by asking for the **`team
 
 ### Coordinators & advisor routing (`advisor.py`)
 
-Any of the four hosts can coordinate; `auto` routing always skips the coordinator's own provider. The table shows the built-in defaults; override them per role in `~/.config/agent-team/models.json` and check with `advisor.py ROLE --coordinator HOST --dry-run`:
+Any of the four hosts can coordinate; `auto` routing always skips the coordinator's own provider. The table shows the built-in defaults; override them per role in `~/.config/agent-team/models.json` (or Mission Control → Models → Routing) and check with `advisor.py ROLE --coordinator HOST --dry-run`.
+
+The defaults use OpenCode only for light roles and `--small`, but you can add it to any role's normal chain, at any position:
+
+```json
+{ "roles": { "review": [
+  { "provider": "opencode", "model": "nvidia/nemotron-3-ultra-550b-a55b" },
+  { "provider": "claude", "model": "sonnet" }
+] } }
+```
+
+`model: null` means `opencode_model`. In auto routing, an OpenCode failure or rate limit moves on to the next step and never counts toward the paid fallback. On a free tier, keep briefs small and sanitized.
 
 | Tier | Role | Routing order (`auto`) | Notes |
 |---|---|---|---|
