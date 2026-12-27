@@ -591,21 +591,23 @@ export function ReportPage({ openSession, goto, openSettings }: { openSession: (
           )}
           <ReportTop summary={s} data={data} setData={setData} days={days} openSession={openSession} goto={goto} />
           <AiAnalysis days={days} />
-          <section className="card">
-            <h2 className="card-title">
-              <LayoutDashboard size={16} /> Outcomes <small>{s.sessions} sessions</small>
-            </h2>
-            <OutcomeBar counts={s.counts} />
-            <p className="muted small-print">
-              {s.counts["no-code"]} sessions made no code changes (questions, research, reviews) and are left out of the rates.
-              {s.interrupts ? ` You stopped an agent mid-task ${s.interrupts} times.` : ""}
-            </p>
-          </section>
+          <div className="report-pair report-outcomes-grid">
+            <section className="card outcome-panel">
+              <h2 className="card-title">
+                <LayoutDashboard size={16} /> Outcomes <small>{s.sessions} sessions</small>
+              </h2>
+              <OutcomeBar counts={s.counts} />
+              <p className="muted small-print">
+                {s.counts["no-code"]} sessions made no code changes (questions, research, reviews) and are left out of the rates.
+                {s.interrupts ? ` You stopped an agent mid-task ${s.interrupts} times.` : ""}
+              </p>
+            </section>
+            <Breakdown summary={s} />
+          </div>
           {/* Pairs: side by side when there is room; a card on its own takes the row. */}
           <div className="report-pair">
             <Sideways items={data.sideways} total={s.sideways} openSession={openSession} />
           </div>
-          <Breakdown summary={s} />
           <div className="report-pair">
             <Corrections
               c={data.corrections}

@@ -1508,6 +1508,28 @@ dialog.settings p {
   .panel-foot { flex-wrap: wrap; }
 }
 
+/* Report's remaining evidence panels stay dense and readable beside each other. */
+.report-page { max-width: var(--content-max); }
+.report-page .card { padding: 16px; border-radius: var(--radius-lg); }
+.report-page .card-title { font: 600 var(--text-md)/1.2 var(--font-display); }
+.report-page .report-pair { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-block: 16px; }
+.report-page .outcome-panel { align-self: start; }
+.report-page .report-table th,.report-page .report-table td { height: 36px; }
+.report-page .report-table .rate { width: clamp(36px, 7vw, 72px); }
+.report-page .outcome-bar { border-radius: var(--radius-sm); }
+.o-merged { background: var(--landed-1); }.o-shipped { background: var(--landed-2); }.o-tested { background: var(--adrift-3); }.o-unfinished { background: var(--adrift-2); }.o-reverted { background: var(--adrift-1); }
+.report-page .sw-item { padding-block: 10px; border-block-end: 1px solid var(--border); }
+.report-page .sw-item:last-child { border-block-end: 0; }
+.report-page .report-foot { padding-block: 16px; border-block-start: 1px solid var(--border); }
+@media (max-width: 1100px) { .report-page .report-pair { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 760px) {
+  .report-page .panel-body { padding: 12px; }
+  .report-page .card { padding: 12px; }
+  .report-page .report-pair { gap: 12px; margin-block: 12px; }
+  .ledger-panel .diverging-wrap { min-height: 180px; }
+  .ledger-panel .diverging-chart { height: 180px; }
+}
+
 
 
 
