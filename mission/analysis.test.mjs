@@ -34,6 +34,16 @@ test("sessionsSummary sends numbers and names only: no titles, projects, session
   assert.doesNotMatch(buildSessionsPrompt(s), /"type":"route"/); // no advisor roles, no route actions offered
 });
 
+test("ledger titles and session keys never reach the analysis prompt", () => {
+  const report = {
+    days: 30,
+    summary: { sessions: 1, codeSessions: 1 },
+    ledger: [{ key: "ledger-key-123", title: "Rotate the ACME signing key", t: 1, cost: 2, outcome: "merged", sideways: false }],
+  };
+  const prompt = buildSessionsPrompt(sessionsSummary(report));
+  for (const leak of ["ledger-key-123", "Rotate the ACME", "ledger"]) assert(!prompt.includes(leak), leak);
+});
+
 test("cleanAction keeps only applicable actions", () => {
   const ctx = { installed: [{ name: "team-qa" }], roles: { qa: {} } };
   assert.deepEqual(cleanAction({ type: "rule", host: "codex", text: "- Run the tests before every commit." }, ctx), { type: "rule", host: "codex", text: "Run the tests before every commit." });

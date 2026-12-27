@@ -275,11 +275,15 @@ function logFiles(home, since) {
   return out;
 }
 
+const WEEKS = 13;
+const WEEK = 7 * 864e5;
+
 let scanning = null;
 export async function usage(home = homedir(), days = Number(process.env.MISSION_SKILL_DAYS) || 90) {
   if (scanning) return scanning;
   scanning = (async () => {
-    const since = Date.now() - days * 864e5;
+    const now = Date.now();
+    const since = now - days * 864e5;
     const per = new Map();
     for (const f of logFiles(home, since)) {
       let uses = [];
@@ -289,8 +293,11 @@ export async function usage(home = homedir(), days = Number(process.env.MISSION_
       const key = hash(f.path);
       for (const u of uses) {
         if (u.t && u.t < since) continue;
-        const x = per.get(u.skill) || { invoked: 0, read: 0, typed: 0, last: 0, sessions: new Map() };
+        const x = per.get(u.skill) || { invoked: 0, read: 0, typed: 0, last: 0, weekly: Array(WEEKS).fill(0), sessions: new Map() };
         x[u.how]++;
+        // 7-day buckets ending now, oldest first. Invocations only, like `invoked`: reads don't count.
+        const ago = Math.floor(Math.max(0, now - (u.t || f.t)) / WEEK);
+        if (u.how !== "read" && ago < WEEKS) x.weekly[WEEKS - 1 - ago]++;
         x.last = Math.max(x.last, u.t || f.t);
         const s = x.sessions.get(key) || { key, n: 0, last: 0 };
         s.n++;
@@ -352,6 +359,7 @@ export async function skills(home = homedir()) {
       advisor: a?.calls || 0,
       advisorSuccess: a?.success || 0,
       last: Math.max(u?.last || 0, a?.last || 0) || null,
+      weekly: u?.weekly ?? Array(WEEKS).fill(0),
       sessions: u
         ? [...u.sessions.values()]
             .sort((x, y) => y.last - x.last)
@@ -387,7 +395,9 @@ export async function skills(home = homedir()) {
   const hosts = roots
     .filter((r) => !r.project)
     .map((r) => ({ id: r.id, host: r.host, antigravity: !!r.antigravity, exists: fs.existsSync(r.dir) }));
-  return { days, hosts, skills: [...list, ...other], checked: Date.now() };
+  const all = [...list, ...other];
+  for (const s of all) s.weekly = s.usage.weekly; // for the trend column
+  return { days, hosts, skills: all, checked: Date.now() };
 }
 
 // An installed skill by id: { name, description, file } (file is the first install's SKILL.md).

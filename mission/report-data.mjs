@@ -6,7 +6,7 @@
 import { basename } from "node:path";
 import { homedir } from "node:os";
 import { spawnSync } from "node:child_process";
-import { discoverSessions, scanLogFile, readCodexTitles, skillHints, modelRightsize, agentTypeOf } from "./hints-data.mjs";
+import { discoverSessions, scanLogFile, readCodexTitles, skillHints, modelRightsize, agentTypeOf, MAX_SESSIONS } from "./hints-data.mjs";
 import { facets } from "./hints.mjs";
 import { claudeTitle } from "./sources.mjs";
 import { scanFile, logFiles, prices as priceTable } from "./usage-data.mjs";
@@ -74,14 +74,14 @@ function repoIndex(root, days) {
 }
 
 // ---- the session pass ----
-const passCache = new Map(); // days -> { at, promise }
-export function sessionPass(home = homedir(), days = 30) {
-  const key = home + "\0" + days;
+const passCache = new Map(); // home, days, cap -> { at, promise }
+export function sessionPass(home = homedir(), days = 30, { maxSessions = MAX_SESSIONS, fresh = false } = {}) {
+  const key = home + "\0" + days + "\0" + maxSessions;
   const hit = passCache.get(key);
-  if (hit && Date.now() - hit.at < TTL) return hit.promise;
+  if (!fresh && hit && Date.now() - hit.at < TTL) return hit.promise;
   const promise = (async () => {
     const since = Date.now() - days * DAY;
-    const found = discoverSessions(home, since);
+    const found = discoverSessions(home, since, maxSessions);
     const codexNames = readCodexTitles(home);
     const { prices: table } = priceTable(home);
     const budget = { remaining: BYTE_CAP };
@@ -176,7 +176,8 @@ export function sessionPass(home = homedir(), days = 30) {
       for (const m of main.corrections) messages.push({ session: s.key, title: label, cwd: main.cwd, host: s.source, t: m.t, text: m.text });
       await new Promise((r) => setImmediate(r));
     }
-    return { days, found: found.length, sessions, messages, scan: { complete: pending === 0, pending } };
+    // capped: the read budget ran out (another pass reads on). clipped: older sessions were left out.
+    return { days, found: found.length, sessions, messages, scan: { complete: pending === 0, pending }, capped: budget.remaining <= 0, clipped: found.length >= maxSessions };
   })();
   passCache.set(key, { at: Date.now(), promise });
   promise.then(
@@ -226,7 +227,64 @@ export function forecast(home = homedir()) {
   return promise;
 }
 
+// ---- the window before the current one, for the KPI deltas ----
+// The oldest log each agent still has, by the name its sessions carry as `host`.
+const AGENT_NAME = { claude: "Claude Code", codex: "Codex" };
+function oldestLogs(home) {
+  const out = {};
+  for (const f of logFiles(home, 0)) {
+    const agent = AGENT_NAME[f.host] || f.host;
+    out[agent] = Math.min(out[agent] ?? Infinity, f.mtime);
+  }
+  return out;
+}
+
+// Figures for the sessions that ended in [start, end), defined as in the report's summary.
+// null when there is too little to compare with, or when an agent in use since `end` has no
+// log as old as `start`: its share of the earlier window is gone, so the delta would mislead.
+export function previousFigures(sessions, { start, end, oldestLog }) {
+  if (sessions.some((s) => s.end >= end && !(oldestLog[s.host] <= start))) return null;
+  const list = sessions.filter((s) => s.end >= start && s.end < end);
+  const { shipRate, costPerShipped, cost, codeSessions } = outcomeSummary(list);
+  if (codeSessions < 5) return null;
+  return { shipRate, costPerShipped, cost, sideways: list.filter((s) => s.sideways).length, codeSessions };
+}
+
+// Computed only when GET /report/previous asks: it needs a pass over twice the window.
+const PREVIOUS_ROUNDS = 16; // of BYTE_CAP each
+const previousCache = new Map(); // home, days -> { at, promise }
+export function previousReport(home = homedir(), days = 30) {
+  if (days !== 7 && days !== 30) return Promise.resolve({ days, previous: null });
+  const key = home + "\0" + days;
+  const hit = previousCache.get(key);
+  if (hit && Date.now() - hit.at < TTL) return hit.promise;
+  const promise = (async () => {
+    const end = Date.now() - days * DAY;
+    const start = end - days * DAY;
+    const oldestLog = oldestLogs(home);
+    if (!Object.values(oldestLog).some((t) => t <= start)) return { days, previous: null }; // nothing that old: read nothing
+    // Let the page's own pass finish first: both read the same logs.
+    const current = await sessionPass(home, days);
+    const opts = { maxSessions: 2 * MAX_SESSIONS };
+    let pass = await sessionPass(home, days * 2, opts);
+    for (let i = 1; i < PREVIOUS_ROUNDS && pass.capped; i++) pass = await sessionPass(home, days * 2, { ...opts, fresh: true });
+    // A partly read window, on either side, would give a wrong delta: none is better.
+    const partial = current.clipped || pass.capped || pass.clipped;
+    return { days, previous: partial ? null : previousFigures(pass.sessions, { start, end, oldestLog }) };
+  })();
+  previousCache.set(key, { at: Date.now(), promise });
+  promise.catch(() => previousCache.delete(key));
+  return promise;
+}
+
 // ---- the Report ----
+// One entry per session, oldest first: the spend ledger and the KPI sparklines.
+export function ledgerOf(sessions) {
+  return sessions
+    .map((s) => ({ key: s.key, title: s.title || "", t: s.end, cost: s.cost ?? 0, outcome: s.outcome, sideways: !!s.sideways }))
+    .sort((a, b) => a.t - b.t);
+}
+
 const SIDEWAYS_SHOWN = 20;
 export async function report(home = homedir(), days = 30, { readMessages = false } = {}) {
   const [pass, fc, hints, rs] = await Promise.all([
@@ -264,6 +322,7 @@ export async function report(home = homedir(), days = 30, { readMessages = false
     })),
     tips: tips.map((h) => ({ id: h.id, title: h.title, detail: h.detail, skill: h.skill, instruction: h.instruction, sessions: h.sessionCount ?? h.sessions?.length ?? null })),
     forecasts: fc.forecasts,
+    ledger: ledgerOf(pass.sessions),
     corrections: readMessages
       ? { enabled: true, themes: servedThemes(home, themes) }
       : { enabled: false, found: themes.length, repeated: themes.reduce((s, t) => s + t.times, 0) },

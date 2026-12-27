@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { frontmatter, inventory, usesInLine, skillForRole } from "./skills.mjs";
+import { frontmatter, inventory, usesInLine, skillForRole, usage, skills } from "./skills.mjs";
 
 test("frontmatter reads plain, quoted and folded values", () => {
   assert.deepEqual(frontmatter("---\nname: a-skill\ndescription: Does a thing.\n---\nbody"), { name: "a-skill", description: "Does a thing." });
@@ -83,4 +83,30 @@ test("usesInLine counts live calls, reads and typed commands only", () => {
 test("advisor roles map to template skills", () => {
   assert.equal(skillForRole("review"), "team-reviewer");
   assert.equal(skillForRole("unknown"), null);
+});
+
+test("weekly counts invocations in 13 seven-day buckets, oldest first", async () => {
+  const home = mkdtempSync(join(tmpdir(), "skills-weekly-"));
+  const saved = { c: process.env.CLAUDE_CONFIG_DIR, x: process.env.CODEX_HOME };
+  delete process.env.CLAUDE_CONFIG_DIR;
+  delete process.env.CODEX_HOME;
+  try {
+    const proj = join(home, ".claude", "projects", "p");
+    mkdirSync(proj, { recursive: true });
+    const row = (daysAgo, content) => JSON.stringify({ type: "assistant", timestamp: new Date(Date.now() - daysAgo * 864e5).toISOString(), message: { content } });
+    const call = { type: "tool_use", name: "Skill", input: { skill: "weekly-probe" } };
+    const read = { type: "tool_use", name: "Read", input: { file_path: "/x/.claude/skills/weekly-probe/SKILL.md" } };
+    writeFileSync(join(proj, "a.jsonl"), [row(85, [call]), row(10, [call]), row(1, [call]), row(0, [call]), row(0, [read])].join("\n") + "\n");
+    const expected = [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 2];
+    assert.deepEqual((await usage(home, 90)).per.get("weekly-probe").weekly, expected);
+    const skill = (await skills(home)).skills.find((s) => s.name === "weekly-probe");
+    assert.deepEqual(skill.weekly, expected);
+    assert.deepEqual(skill.usage.weekly, expected);
+  } finally {
+    for (const [k, v] of [["CLAUDE_CONFIG_DIR", saved.c], ["CODEX_HOME", saved.x]]) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+    rmSync(home, { recursive: true, force: true });
+  }
 });
