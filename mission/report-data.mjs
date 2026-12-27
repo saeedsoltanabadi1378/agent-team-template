@@ -228,10 +228,22 @@ export function forecast(home = homedir()) {
 }
 
 // ---- the window before the current one, for the KPI deltas ----
-// Figures for the sessions that ended in [start, end), defined as in the report's summary;
-// null when there is too little to compare with or the logs don't reach back to `start`.
+// The oldest log each agent still has, by the name its sessions carry as `host`.
+const AGENT_NAME = { claude: "Claude Code", codex: "Codex" };
+function oldestLogs(home) {
+  const out = {};
+  for (const f of logFiles(home, 0)) {
+    const agent = AGENT_NAME[f.host] || f.host;
+    out[agent] = Math.min(out[agent] ?? Infinity, f.mtime);
+  }
+  return out;
+}
+
+// Figures for the sessions that ended in [start, end), defined as in the report's summary.
+// null when there is too little to compare with, or when an agent in use since `end` has no
+// log as old as `start`: its share of the earlier window is gone, so the delta would mislead.
 export function previousFigures(sessions, { start, end, oldestLog }) {
-  if (!(oldestLog <= start)) return null;
+  if (sessions.some((s) => s.end >= end && !(oldestLog[s.host] <= start))) return null;
   const list = sessions.filter((s) => s.end >= start && s.end < end);
   const { shipRate, costPerShipped, cost, codeSessions } = outcomeSummary(list);
   if (codeSessions < 5) return null;
@@ -249,8 +261,8 @@ export function previousReport(home = homedir(), days = 30) {
   const promise = (async () => {
     const end = Date.now() - days * DAY;
     const start = end - days * DAY;
-    const oldestLog = logFiles(home, 0)[0]?.mtime ?? Infinity;
-    if (oldestLog > start) return { days, previous: null }; // nothing that old: read nothing
+    const oldestLog = oldestLogs(home);
+    if (!Object.values(oldestLog).some((t) => t <= start)) return { days, previous: null }; // nothing that old: read nothing
     // Let the page's own pass finish first: both read the same logs.
     const current = await sessionPass(home, days);
     const opts = { maxSessions: 2 * MAX_SESSIONS };

@@ -28,14 +28,14 @@ test("ledgerOf keeps one entry per session, oldest first, with numbers for unpri
 });
 
 test("previousFigures counts only the earlier window and is null without enough to compare", () => {
-  const s = (end, outcome, cost = 1, sideways) => ({ end, outcome, cost, sideways, skills: [] });
-  const window = { start: 1000, end: 2000, oldestLog: 500 };
+  const s = (end, outcome, cost = 1, sideways) => ({ end, outcome, cost, sideways, skills: [], host: "Claude Code" });
+  const window = { start: 1000, end: 2000, oldestLog: { "Claude Code": 500 } };
   const inside = [s(1000, "merged", 2), s(1100, "shipped", 4), s(1200, "unfinished", 6, { kinds: [] }), s(1300, "tested"), s(1999, "reverted"), s(1500, "no-code", 3)];
   // Before the window, and the current window (which starts at `end`), are left out.
   const sessions = [s(999, "merged", 100), ...inside, s(2000, "merged", 100)];
   assert.deepEqual(previousFigures(sessions, window), { shipRate: 0.4, costPerShipped: 7, cost: 17, sideways: 1, codeSessions: 5 });
   assert.equal(previousFigures(sessions.filter((x) => x.outcome !== "tested"), window), null, "4 code sessions");
-  assert.equal(previousFigures(sessions, { ...window, oldestLog: 1001 }), null, "logs start inside the window");
+  assert.equal(previousFigures(sessions, { ...window, oldestLog: { "Claude Code": 1001, Codex: 500 } }), null, "the agent in use starts inside the window");
   assert.equal(previousFigures(inside.map((x) => ({ ...x, outcome: "unfinished" })), window).costPerShipped, null);
 });
 

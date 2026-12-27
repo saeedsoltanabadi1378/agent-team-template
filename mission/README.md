@@ -67,7 +67,7 @@ The home page answers one question: is the time and money you put into coding ag
 
 `npx agent-team-mission-control report` prints the same report card in a terminal. `GET /report?days=30` returns it as JSON (`report --json` prints it without the dashboard's route and settings fields). Its `ledger` has one entry per session in the window, oldest first: `{ key, title, t, cost, outcome, sideways }`, where `t` is when the session ended (epoch ms), `cost` is API-equivalent USD (0 when unpriced) and `outcome` is `merged`, `shipped`, `reverted`, `tested`, `unfinished` or `no-code`. Ledger titles are never sent to an AI CLI.
 
-`GET /report/previous?days=7` (or `30`) returns `{ days, previous }` for the window right before the current one: `previous` is `{ shipRate, costPerShipped, cost, sideways, codeSessions }`, defined as in the report summary. It is `null` with fewer than 5 code-changing sessions, when the logs don't reach back to the start of that window (Claude Code deletes transcripts after about 30 days by default), when that window can't be read in full, and for any other `days`. It is read only when asked for.
+`GET /report/previous?days=7` (or `30`) returns `{ days, previous }` for the window right before the current one: `previous` is `{ shipRate, costPerShipped, cost, sideways, codeSessions }`, defined as in the report summary. It is `null` with fewer than 5 code-changing sessions, when no log reaches back to the start of that window, or an agent used in the current window has none that does (checked per agent: Claude Code deletes transcripts after about 30 days by default), when that window can't be read in full, and for any other `days`. It is read only when asked for.
 
 ### Sessions that went sideways
 
