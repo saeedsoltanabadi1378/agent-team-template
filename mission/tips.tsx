@@ -128,7 +128,7 @@ export function SkillTips({ items, error, days, scan, openSession }: { items: Ti
   const all = Array.isArray(items) ? items : [];
   const unused = all.filter((t) => t.rule === "unused" && t.skill);
   const tips = all.filter((t) => t.rule !== "unused");
-  const shown = tips.filter((t) => !store.hidden(t)).sort((a, b) => (a.level === b.level ? 0 : a.level === "warn" ? -1 : 1));
+  const shown = tips.filter((t) => !store.hidden(t)).sort((a, b) => Number(!!b.instruction) - Number(!!a.instruction) || (a.level === b.level ? 0 : a.level === "warn" ? -1 : 1));
   const hiddenIds = [...tips, ...unused].filter((t) => store.hidden(t)).map((t) => t.id);
   const unusedShown = unused.filter((t) => !store.hidden(t));
   const [expanded, setExpanded] = useState(false);

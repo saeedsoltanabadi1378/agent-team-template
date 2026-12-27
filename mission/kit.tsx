@@ -5,7 +5,7 @@ export function Panel({ title, summary, actions, footer, className = "", childre
   title?: React.ReactNode; summary?: React.ReactNode; actions?: React.ReactNode; footer?: React.ReactNode;
 }) {
   return <section className={`panel ${className}`} {...props}>
-    {(title || summary || actions) && <header className="panel-head"><div className="panel-heading">{title && <h2>{title}</h2>}{summary && <span className="panel-summary">{summary}</span>}</div>{actions && <div className="panel-actions">{actions}</div>}</header>
+    {(title || summary || actions) && <header className="panel-head"><div className="panel-heading">{title && <h2>{title}</h2>}{summary && <span className="panel-summary">{summary}</span>}</div>{actions && <div className="panel-actions">{actions}</div>}</header>}
     <div className="panel-body">{children}</div>
     {footer && <footer className="panel-foot">{footer}</footer>}
   </section>;
