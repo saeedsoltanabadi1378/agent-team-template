@@ -7,7 +7,7 @@ import { homedir } from "node:os";
 
 export const DEFAULTS = Object.freeze({
   readMessages: false, // read your own messages locally to learn rules from repeated corrections
-  notify: { desktop: true, needsYou: true, problems: false, forecasts: true, ntfyUrl: "", webhookUrl: "" },
+  notify: { desktop: true, needsYou: true, problems: false, forecasts: true, checkIns: true, ntfyUrl: "", webhookUrl: "" },
   autoRoute: false, // move advisor roles off a provider that is about to hit its limit, restore after reset
   setup: { completedAt: null, coordinator: null }, // first-run setup (the Setup page)
 });
@@ -50,6 +50,7 @@ export function normalize(raw, { strict = false } = {}) {
       needsYou: bool(n.needsYou, d.needsYou),
       problems: bool(n.problems, d.problems),
       forecasts: bool(n.forecasts, d.forecasts),
+      checkIns: bool(n.checkIns, d.checkIns),
       ntfyUrl: safeUrl(n.ntfyUrl, "ntfy URL"),
       webhookUrl: safeUrl(n.webhookUrl, "Webhook URL"),
     },

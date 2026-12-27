@@ -1,0 +1,1030 @@
+{
+  "scan": {
+    "complete": false,
+    "left": 12
+  },
+  "changes": [
+    {
+      "id": "c_auto_active",
+      "at": 1798124400000,
+      "kind": "auto",
+      "action": "apply",
+      "source": "auto",
+      "ref": "codex",
+      "provider": "codex",
+      "until": 1798142400000,
+      "roles": [
+        "review"
+      ],
+      "diff": [
+        {
+          "role": "review",
+          "before": [
+            {
+              "provider": "codex",
+              "model": null
+            },
+            {
+              "provider": "claude",
+              "model": "sonnet"
+            },
+            {
+              "provider": "antigravity",
+              "model": "gemini-4-neon-high"
+            }
+          ],
+          "after": [
+            {
+              "provider": "claude",
+              "model": "sonnet"
+            },
+            {
+              "provider": "codex",
+              "model": null
+            },
+            {
+              "provider": "antigravity",
+              "model": "gemini-4-neon-high"
+            }
+          ]
+        }
+      ],
+      "active": true,
+      "canUndo": false,
+      "impact": {
+        "verdict": "none",
+        "unit": null,
+        "scope": null,
+        "note": null,
+        "need": 8,
+        "before": null,
+        "after": null,
+        "coverageFrom": null,
+        "measures": [],
+        "flags": {
+          "mixed": false,
+          "pooled": false,
+          "active": true,
+          "otherChanges": 0
+        },
+        "adoption": null,
+        "duringMove": {
+          "requests": 6,
+          "worked": 5,
+          "quota": 0,
+          "errors": 1
+        }
+      }
+    },
+    {
+      "id": "c_fix_scanning",
+      "at": 1798041600000,
+      "kind": "fix",
+      "action": "apply",
+      "source": "mission",
+      "ref": "agent:docs-writer",
+      "fixKind": "agent-model",
+      "group": "subagent",
+      "agentType": "docs-writer",
+      "host": "Claude Code",
+      "alias": {
+        "from": "opus",
+        "to": "sonnet"
+      },
+      "canUndo": true,
+      "impact": {
+        "verdict": "scanning",
+        "unit": "sessions",
+        "scope": null,
+        "note": null,
+        "need": 8,
+        "before": null,
+        "after": null,
+        "coverageFrom": null,
+        "measures": [],
+        "flags": {
+          "mixed": false,
+          "pooled": false,
+          "active": true,
+          "otherChanges": 0
+        },
+        "adoption": null,
+        "duringMove": null
+      }
+    },
+    {
+      "id": "c_route_external",
+      "at": 1797925500000,
+      "kind": "route",
+      "action": "set",
+      "source": "external",
+      "ref": "models.json",
+      "roles": [
+        "qa"
+      ],
+      "diff": [
+        {
+          "role": "qa",
+          "before": [
+            {
+              "provider": "antigravity",
+              "model": "gemini-4-neon-high"
+            },
+            {
+              "provider": "claude",
+              "model": "sonnet"
+            }
+          ],
+          "after": [
+            {
+              "provider": "claude",
+              "model": "sonnet"
+            }
+          ]
+        }
+      ],
+      "defaults": [
+        {
+          "key": "codex_model",
+          "from": null,
+          "to": "gpt-6.2-sol"
+        }
+      ],
+      "canUndo": false,
+      "why": "qa changed since.",
+      "impact": {
+        "verdict": "unclear",
+        "unit": "calls",
+        "scope": "Advisor calls for qa",
+        "note": null,
+        "need": 8,
+        "before": {
+          "n": 12,
+          "from": 1796688000000,
+          "to": 1797925500000
+        },
+        "after": {
+          "n": 3,
+          "from": 1797925500000,
+          "to": 1798135200000
+        },
+        "coverageFrom": 1796688000000,
+        "measures": [
+          {
+            "key": "first_try_rate",
+            "unit": "ratio",
+            "before": 0.83,
+            "after": 0.67,
+            "delta": null,
+            "material": false,
+            "good": null,
+            "beforeCount": {
+              "k": 10,
+              "n": 12
+            },
+            "afterCount": {
+              "k": 2,
+              "n": 3
+            }
+          }
+        ],
+        "flags": {
+          "mixed": false,
+          "pooled": false,
+          "active": true,
+          "otherChanges": 0
+        },
+        "adoption": null,
+        "duringMove": null
+      }
+    },
+    {
+      "id": "c_fix_small",
+      "at": 1797757200000,
+      "kind": "fix",
+      "action": "apply",
+      "source": "mission",
+      "ref": "rule:aaaabbbbcccc",
+      "fixKind": "claude-rule",
+      "group": "main",
+      "agentType": "Explore",
+      "host": "Claude Code",
+      "alias": {
+        "from": null,
+        "to": "sonnet"
+      },
+      "canUndo": true,
+      "impact": {
+        "verdict": "unclear",
+        "unit": "sessions",
+        "scope": "Question sessions on Opus",
+        "note": null,
+        "need": 8,
+        "before": {
+          "n": 19,
+          "from": 1791014400000,
+          "to": 1797757200000
+        },
+        "after": {
+          "n": 3,
+          "from": 1797757200000,
+          "to": 1798135200000
+        },
+        "coverageFrom": 1791014400000,
+        "measures": [
+          {
+            "key": "compliance",
+            "unit": "ratio",
+            "before": 0.1,
+            "after": 0.67,
+            "delta": null,
+            "material": false,
+            "good": null,
+            "beforeCount": {
+              "k": 2,
+              "n": 19
+            },
+            "afterCount": {
+              "k": 2,
+              "n": 3
+            }
+          }
+        ],
+        "flags": {
+          "mixed": false,
+          "pooled": false,
+          "active": true,
+          "otherChanges": 0
+        },
+        "adoption": null,
+        "duringMove": null
+      }
+    },
+    {
+      "id": "c_fix_undo",
+      "at": 1797670800000,
+      "kind": "fix",
+      "action": "undo",
+      "source": "mission",
+      "ref": "agent:planner",
+      "fixKind": "agent-model",
+      "group": "subagent",
+      "agentType": "planner",
+      "host": "Claude Code",
+      "alias": {
+        "from": "sonnet",
+        "to": "opus"
+      },
+      "undoOf": "c_fix_undone",
+      "canUndo": false,
+      "impact": {
+        "verdict": "none",
+        "unit": null,
+        "scope": null,
+        "note": null,
+        "need": 8,
+        "before": null,
+        "after": null,
+        "coverageFrom": null,
+        "measures": [],
+        "flags": {
+          "mixed": false,
+          "pooled": false,
+          "active": false,
+          "otherChanges": 0
+        },
+        "adoption": null,
+        "duringMove": null
+      }
+    },
+    {
+      "id": "c_auto_done_restore",
+      "at": 1797606030000,
+      "kind": "auto",
+      "action": "restore",
+      "source": "auto",
+      "ref": "claude",
+      "provider": "claude",
+      "of": "c_auto_done",
+      "roles": [
+        "qa"
+      ],
+      "canUndo": false,
+      "impact": {
+        "verdict": "none",
+        "unit": null,
+        "scope": null,
+        "note": null,
+        "need": 8,
+        "before": null,
+        "after": null,
+        "coverageFrom": null,
+        "measures": [],
+        "flags": {
+          "mixed": false,
+          "pooled": false,
+          "active": true,
+          "otherChanges": 0
+        },
+        "adoption": null,
+        "duringMove": null
+      }
+    },
+    {
+      "id": "c_auto_done",
+      "at": 1797588000000,
+      "kind": "auto",
+      "action": "apply",
+      "source": "mission",
+      "ref": "claude",
+      "provider": "claude",
+      "until": 1797606000000,
+      "roles": [
+        "qa"
+      ],
+      "diff": [
+        {
+          "role": "qa",
+          "before": [
+            {
+              "provider": "claude",
+              "model": "sonnet"
+            },
+            {
+              "provider": "codex",
+              "model": null
+            }
+          ],
+          "after": [
+            {
+              "provider": "codex",
+              "model": null
+            },
+            {
+              "provider": "claude",
+              "model": "sonnet"
+            }
+          ]
+        }
+      ],
+      "active": false,
+      "restore": "restored",
+      "restoredAt": 1797606030000,
+      "canUndo": false,
+      "impact": {
+        "verdict": "none",
+        "unit": null,
+        "scope": null,
+        "note": null,
+        "need": 8,
+        "before": null,
+        "after": null,
+        "coverageFrom": null,
+        "measures": [],
+        "flags": {
+          "mixed": false,
+          "pooled": false,
+          "active": false,
+          "otherChanges": 0
+        },
+        "adoption": null,
+        "duringMove": {
+          "requests": 4,
+          "worked": 4,
+          "quota": 0,
+          "errors": 0
+        }
+      }
+    },
+    {
+      "id": "c_fix_undone",
+      "at": 1797411600000,
+      "kind": "fix",
+      "action": "apply",
+      "source": "mission",
+      "ref": "agent:planner",
+      "fixKind": "agent-model",
+      "group": "subagent",
+      "agentType": "planner",
+      "host": "Claude Code",
+      "alias": {
+        "from": "opus",
+        "to": "sonnet"
+      },
+      "undoneAt": 1797670800000,
+      "canUndo": false,
+      "impact": {
+        "verdict": "unclear",
+        "unit": "sessions",
+        "scope": "Code sessions that used planner",
+        "note": "Measured while it was active.",
+        "need": 8,
+        "before": {
+          "n": 10,
+          "from": 1793491200000,
+          "to": 1797411600000
+        },
+        "after": {
+          "n": 2,
+          "from": 1797411600000,
+          "to": 1797670800000
+        },
+        "coverageFrom": 1791014400000,
+        "measures": [
+          {
+            "key": "ship_rate",
+            "unit": "ratio",
+            "before": 0.8,
+            "after": 0.5,
+            "delta": null,
+            "material": false,
+            "good": null,
+            "beforeCount": {
+              "k": 8,
+              "n": 10
+            },
+            "afterCount": {
+              "k": 1,
+              "n": 2
+            }
+          }
+        ],
+        "flags": {
+          "mixed": false,
+          "pooled": false,
+          "active": false,
+          "otherChanges": 0
+        },
+        "adoption": null,
+        "duringMove": null
+      }
+    },
+    {
+      "id": "c_route_suggestion",
+      "at": 1797343800000,
+      "kind": "route",
+      "action": "set",
+      "source": "suggestion",
+      "ref": "sug_review_quota_codex",
+      "roles": [
+        "review"
+      ],
+      "diff": [
+        {
+          "role": "review",
+          "before": [
+            {
+              "provider": "codex",
+              "model": null
+            },
+            {
+              "provider": "claude",
+              "model": "sonnet"
+            },
+            {
+              "provider": "antigravity",
+              "model": "gemini-4-neon-high"
+            }
+          ],
+          "after": [
+            {
+              "provider": "claude",
+              "model": "sonnet"
+            },
+            {
+              "provider": "codex",
+              "model": null
+            },
+            {
+              "provider": "antigravity",
+              "model": "gemini-4-neon-high"
+            }
+          ]
+        }
+      ],
+      "defaults": [],
+      "canUndo": true,
+      "impact": {
+        "verdict": "helping",
+        "unit": "calls",
+        "scope": "Advisor calls for review",
+        "note": "Session cost and ship rate are not measured for route changes. Quota resets also change these numbers.",
+        "need": 8,
+        "before": {
+          "n": 10,
+          "from": 1796688000000,
+          "to": 1797343800000
+        },
+        "after": {
+          "n": 9,
+          "from": 1797343800000,
+          "to": 1798135200000
+        },
+        "coverageFrom": 1796688000000,
+        "measures": [
+          {
+            "key": "first_try_rate",
+            "unit": "ratio",
+            "before": 0.6,
+            "after": 1,
+            "delta": 0.4,
+            "material": true,
+            "good": true,
+            "beforeCount": {
+              "k": 6,
+              "n": 10
+            },
+            "afterCount": {
+              "k": 9,
+              "n": 9
+            }
+          },
+          {
+            "key": "failed_attempts_per_call",
+            "unit": "count",
+            "before": 0.5,
+            "after": 0,
+            "delta": -0.5,
+            "material": true,
+            "good": true
+          },
+          {
+            "key": "median_ms",
+            "unit": "ms",
+            "before": 31000,
+            "after": 24000,
+            "delta": -7000,
+            "material": false,
+            "good": true
+          }
+        ],
+        "flags": {
+          "mixed": false,
+          "pooled": false,
+          "active": true,
+          "otherChanges": 0
+        },
+        "adoption": null,
+        "duringMove": null
+      }
+    },
+    {
+      "id": "c_rule_mixed",
+      "at": 1797236100000,
+      "kind": "rule",
+      "action": "apply",
+      "source": "mission",
+      "ref": "0123456789ab",
+      "target": "project-claude",
+      "host": "Claude Code",
+      "canUndo": false,
+      "why": "Removed or changed by hand since.",
+      "impact": {
+        "verdict": "unclear",
+        "unit": "sessions",
+        "scope": "Claude Code sessions in the same project",
+        "note": "Mixed: cheaper, but fewer sessions shipped.",
+        "need": 8,
+        "before": {
+          "n": 16,
+          "from": 1795161600000,
+          "to": 1797236100000
+        },
+        "after": {
+          "n": 9,
+          "from": 1797236100000,
+          "to": 1798135200000
+        },
+        "coverageFrom": 1791014400000,
+        "measures": [
+          {
+            "key": "sideways_rate",
+            "unit": "ratio",
+            "before": 0.25,
+            "after": 0.22,
+            "delta": -0.03,
+            "material": false,
+            "good": true
+          },
+          {
+            "key": "interrupts_per_session",
+            "unit": "count",
+            "before": 1.4,
+            "after": 1.2,
+            "delta": -0.2,
+            "material": false,
+            "good": true
+          },
+          {
+            "key": "cost_per_shipped",
+            "unit": "usd",
+            "before": 12.5,
+            "after": 8.9,
+            "delta": -3.6,
+            "material": true,
+            "good": true
+          },
+          {
+            "key": "ship_rate",
+            "unit": "ratio",
+            "before": 0.75,
+            "after": 0.56,
+            "delta": -0.19,
+            "material": true,
+            "good": false,
+            "beforeCount": {
+              "k": 12,
+              "n": 16
+            },
+            "afterCount": {
+              "k": 5,
+              "n": 9
+            }
+          }
+        ],
+        "flags": {
+          "mixed": true,
+          "pooled": false,
+          "active": true,
+          "otherChanges": 1
+        },
+        "adoption": null,
+        "duringMove": null
+      }
+    },
+    {
+      "id": "c_fix_codex",
+      "at": 1797085800000,
+      "kind": "fix",
+      "action": "apply",
+      "source": "backfill",
+      "ref": "codex:light",
+      "fixKind": "codex-profile",
+      "group": "main",
+      "host": "Codex",
+      "model": {
+        "from": null,
+        "to": "gpt-6.2-sol"
+      },
+      "canUndo": true,
+      "impact": {
+        "verdict": "unclear",
+        "unit": "sessions",
+        "scope": "Codex sessions on gpt-6.2-sol",
+        "note": "Not used yet. Start Codex with `-p light`.",
+        "need": 8,
+        "before": {
+          "n": 14,
+          "from": 1791014400000,
+          "to": 1797085800000
+        },
+        "after": {
+          "n": 0,
+          "from": 1797085800000,
+          "to": 1798135200000
+        },
+        "coverageFrom": 1791014400000,
+        "measures": [],
+        "flags": {
+          "mixed": false,
+          "pooled": false,
+          "active": true,
+          "otherChanges": 0
+        },
+        "adoption": {
+          "onTarget": 0,
+          "total": 6
+        },
+        "duringMove": null
+      }
+    },
+    {
+      "id": "c_skill",
+      "at": 1796926800000,
+      "kind": "skill",
+      "action": "create",
+      "source": "mission",
+      "ref": "release-notes",
+      "skill": "release-notes",
+      "hosts": [
+        "claude",
+        "codex"
+      ],
+      "canUndo": false,
+      "why": "Skills are not deleted from here.",
+      "impact": {
+        "verdict": "none",
+        "unit": null,
+        "scope": "Sessions that used release-notes, against sessions of the same kind",
+        "note": null,
+        "need": 8,
+        "before": {
+          "n": 14,
+          "from": 1791014400000,
+          "to": 1796926800000
+        },
+        "after": {
+          "n": 5,
+          "from": 1796926800000,
+          "to": 1798135200000
+        },
+        "coverageFrom": 1791014400000,
+        "measures": [
+          {
+            "key": "uses",
+            "unit": "count",
+            "before": null,
+            "after": 5,
+            "delta": null,
+            "material": false,
+            "good": null
+          },
+          {
+            "key": "ship_rate",
+            "unit": "ratio",
+            "before": 0.64,
+            "after": 0.8,
+            "delta": null,
+            "material": false,
+            "good": null,
+            "beforeCount": {
+              "k": 9,
+              "n": 14
+            },
+            "afterCount": {
+              "k": 4,
+              "n": 5
+            }
+          },
+          {
+            "key": "sideways_rate",
+            "unit": "ratio",
+            "before": 0.21,
+            "after": 0.2,
+            "delta": null,
+            "material": false,
+            "good": null
+          }
+        ],
+        "flags": {
+          "mixed": false,
+          "pooled": false,
+          "active": true,
+          "otherChanges": 0
+        },
+        "adoption": null,
+        "duringMove": null
+      }
+    },
+    {
+      "id": "c_fix_hurting",
+      "at": 1796641200000,
+      "kind": "fix",
+      "action": "apply",
+      "source": "mission",
+      "ref": "agent:reviewer",
+      "fixKind": "agent-model",
+      "group": "subagent",
+      "agentType": "reviewer",
+      "host": "Claude Code",
+      "alias": {
+        "from": "opus",
+        "to": "haiku"
+      },
+      "canUndo": true,
+      "impact": {
+        "verdict": "hurting",
+        "unit": "sessions",
+        "scope": "Code sessions that used reviewer",
+        "note": "All kinds pooled; no single kind has 8 yet.",
+        "need": 8,
+        "before": {
+          "n": 18,
+          "from": 1791014400000,
+          "to": 1796641200000
+        },
+        "after": {
+          "n": 12,
+          "from": 1796641200000,
+          "to": 1798135200000
+        },
+        "coverageFrom": 1791014400000,
+        "measures": [
+          {
+            "key": "cost_per_shipped",
+            "unit": "usd",
+            "before": 9.4,
+            "after": 10.1,
+            "delta": 0.7,
+            "material": false,
+            "good": false
+          },
+          {
+            "key": "ship_rate",
+            "unit": "ratio",
+            "before": 0.83,
+            "after": 0.58,
+            "delta": -0.25,
+            "material": true,
+            "good": false,
+            "beforeCount": {
+              "k": 15,
+              "n": 18
+            },
+            "afterCount": {
+              "k": 7,
+              "n": 12
+            }
+          },
+          {
+            "key": "sideways_rate",
+            "unit": "ratio",
+            "before": 0.11,
+            "after": 0.33,
+            "delta": 0.22,
+            "material": true,
+            "good": false
+          },
+          {
+            "key": "errors_per_session",
+            "unit": "count",
+            "before": 1.2,
+            "after": 2.8,
+            "delta": 1.6,
+            "material": true,
+            "good": false
+          }
+        ],
+        "flags": {
+          "mixed": false,
+          "pooled": true,
+          "active": true,
+          "otherChanges": 2
+        },
+        "adoption": {
+          "onTarget": 12,
+          "total": 12
+        },
+        "duringMove": null
+      }
+    },
+    {
+      "id": "c_fix_helping",
+      "at": 1796461320000,
+      "kind": "fix",
+      "action": "apply",
+      "source": "mission",
+      "ref": "rule:1a2b3c4d5e6f",
+      "fixKind": "claude-rule",
+      "group": "subagent",
+      "agentType": "Explore",
+      "host": "Claude Code",
+      "alias": {
+        "from": null,
+        "to": "haiku"
+      },
+      "keptAt": 1797760800000,
+      "canUndo": true,
+      "impact": {
+        "verdict": "helping",
+        "unit": "sessions",
+        "scope": "Code and frontend sessions that used Explore",
+        "note": null,
+        "need": 8,
+        "before": {
+          "n": 21,
+          "from": 1791014400000,
+          "to": 1796461320000
+        },
+        "after": {
+          "n": 11,
+          "from": 1796461320000,
+          "to": 1798135200000
+        },
+        "coverageFrom": 1791014400000,
+        "measures": [
+          {
+            "key": "cost_per_shipped",
+            "unit": "usd",
+            "before": 14.1,
+            "after": 11.8,
+            "delta": -2.3,
+            "material": false,
+            "good": true
+          },
+          {
+            "key": "ship_rate",
+            "unit": "ratio",
+            "before": 0.71,
+            "after": 0.83,
+            "delta": 0.12,
+            "material": false,
+            "good": true,
+            "beforeCount": {
+              "k": 15,
+              "n": 21
+            },
+            "afterCount": {
+              "k": 9,
+              "n": 11
+            }
+          },
+          {
+            "key": "sideways_rate",
+            "unit": "ratio",
+            "before": 0.18,
+            "after": 0.12,
+            "delta": -0.06,
+            "material": false,
+            "good": true
+          },
+          {
+            "key": "errors_per_session",
+            "unit": "count",
+            "before": 2.4,
+            "after": 1.9,
+            "delta": -0.5,
+            "material": false,
+            "good": true
+          }
+        ],
+        "flags": {
+          "mixed": false,
+          "pooled": false,
+          "active": true,
+          "otherChanges": 0
+        },
+        "adoption": {
+          "onTarget": 9,
+          "total": 11
+        },
+        "duringMove": null
+      }
+    },
+    {
+      "id": "c_rule_nobase",
+      "at": 1791201600000,
+      "kind": "rule",
+      "action": "apply",
+      "source": "backfill",
+      "ref": "fedcba987654",
+      "target": "codex",
+      "host": "Codex",
+      "canUndo": true,
+      "impact": {
+        "verdict": "no-baseline",
+        "unit": "sessions",
+        "scope": "Codex sessions",
+        "note": "Not enough history before this change (4 of 8 sessions).",
+        "need": 8,
+        "before": {
+          "n": 4,
+          "from": 1791014400000,
+          "to": 1791201600000
+        },
+        "after": {
+          "n": 30,
+          "from": 1791201600000,
+          "to": 1798135200000
+        },
+        "coverageFrom": 1791014400000,
+        "measures": [
+          {
+            "key": "sideways_rate",
+            "unit": "ratio",
+            "before": null,
+            "after": 0.2,
+            "delta": null,
+            "material": false,
+            "good": null
+          },
+          {
+            "key": "ship_rate",
+            "unit": "ratio",
+            "before": null,
+            "after": 0.7,
+            "delta": null,
+            "material": false,
+            "good": null,
+            "beforeCount": {
+              "k": 3,
+              "n": 4
+            },
+            "afterCount": {
+              "k": 21,
+              "n": 30
+            }
+          }
+        ],
+        "flags": {
+          "mixed": false,
+          "pooled": false,
+          "active": true,
+          "otherChanges": 0
+        },
+        "adoption": null,
+        "duringMove": null
+      }
+    }
+  ]
+}

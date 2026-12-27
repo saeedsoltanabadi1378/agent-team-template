@@ -7,6 +7,7 @@ import { homedir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
 import { userRoots } from "./skills.mjs";
 import { invalidateSkillCaches } from "./hints-data.mjs";
+import { appendRow } from "./ledger.mjs";
 
 const NAME_RE = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 const RESERVED_WIN_RE = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
@@ -278,10 +279,12 @@ export async function createSkill(home = homedir(), input = {}, opts = {}) {
   }
 
   invalidateSkillCaches();
+  const row = appendRow(home, { kind: "skill", action: "create", source: "mission", ref: name, skill: name, hosts: linked });
 
   return {
     name,
     path: `~/.agents/skills/${name}/SKILL.md`,
     linked,
+    changeId: row?.id ?? null,
   };
 }

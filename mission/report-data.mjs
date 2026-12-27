@@ -6,7 +6,7 @@
 import { basename } from "node:path";
 import { homedir } from "node:os";
 import { spawnSync } from "node:child_process";
-import { discoverSessions, scanLogFile, readCodexTitles, skillHints, modelRightsize } from "./hints-data.mjs";
+import { discoverSessions, scanLogFile, readCodexTitles, skillHints, modelRightsize, agentTypeOf } from "./hints-data.mjs";
 import { facets } from "./hints.mjs";
 import { claudeTitle } from "./sources.mjs";
 import { scanFile, logFiles, prices as priceTable } from "./usage-data.mjs";
@@ -138,9 +138,11 @@ export function sessionPass(home = homedir(), days = 30) {
       const c = fileCost(s.path, host, table);
       let total = c.cost;
       const byModel = new Map(c.byModel);
+      const subagents = [];
       for (const sub of s.subagents) {
         const sc = fileCost(sub.path, "claude", table);
         total += sc.cost;
+        subagents.push({ type: agentTypeOf(sub.path), model: sc.top });
         for (const [m, v] of sc.byModel) byModel.set(m, (byModel.get(m) || 0) + v);
       }
       const model = c.top;
@@ -163,6 +165,10 @@ export function sessionPass(home = homedir(), days = 30) {
         lastTest: sig.lastTest,
         interrupts: main.interrupts.length,
         turns: main.userMsgs,
+        // For change impact (impact.mjs). cwd stays in memory: no response includes it.
+        errors: actions.filter((a) => a?.ok === false).length,
+        subagents,
+        cwd: main.cwd || null,
       };
       const sw = sideways({ actions, cost: rec.cost, outcome, start, end, interrupts: main.interrupts });
       if (sw) rec.sideways = sw;

@@ -595,7 +595,7 @@ function usageInWindow(path, host, since) {
   return best;
 }
 
-function agentTypeOf(subPath) {
+export function agentTypeOf(subPath) {
   try {
     const meta = JSON.parse(fs.readFileSync(subPath.replace(/\.jsonl$/i, ".meta.json"), "utf8"));
     const t = typeof meta?.agentType === "string" ? meta.agentType.trim() : "";

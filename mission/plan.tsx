@@ -131,7 +131,7 @@ type Details = {
 };
 
 export function PlanPanel({ details, demo }: { details: Details | null; demo: boolean }) {
-  const [tab, setTab] = useState("decisions");
+  const [tab, setTab] = useState("plan");
   const [folder, setFolder] = useState(0);
   if (demo)
     return (
@@ -142,7 +142,7 @@ export function PlanPanel({ details, demo }: { details: Details | null; demo: bo
         <p className="empty">Demo mode has no plans or decisions. Pick a real session.</p>
       </details>
     );
-  if (!details) return null;
+  if (!details) return <p className="empty-line">Loading this session's plan and decisions…</p>;
   const folders = details.folders || [];
   const f = folders[Math.min(folder, folders.length - 1)];
   const asked = details.decisions || [];
@@ -152,8 +152,8 @@ export function PlanPanel({ details, demo }: { details: Details | null; demo: bo
     progress: f?.files.progress ? 1 : 0,
   };
   const tabs: [string, string, any][] = [
-    ["decisions", "Decisions", Gavel],
     ["plan", "Plan", ClipboardList],
+    ["decisions", "Decisions", Gavel],
     ["progress", "Progress", ListChecks],
   ];
   const file = (name: string) =>

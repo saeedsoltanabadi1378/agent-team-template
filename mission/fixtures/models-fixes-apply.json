@@ -1,0 +1,43 @@
+{
+  "request": {
+    "id": "agent:reviewer",
+    "days": 30
+  },
+  "success": {
+    "status": 200,
+    "body": {
+      "ok": true,
+      "changeId": "c_fix_hurting",
+      "fixes": [
+        {
+          "id": "agent:reviewer",
+          "kind": "agent-model",
+          "group": "subagent",
+          "title": "Run reviewer subagents on sonnet",
+          "why": "2 light reviewer runs, about $1.00 at list prices",
+          "path": "~/.claude/agents/reviewer.md",
+          "change": {
+            "set": "model: sonnet",
+            "from": "model: opus"
+          },
+          "applied": true,
+          "agentType": "reviewer",
+          "alias": "sonnet",
+          "saving": 1,
+          "appliedAt": 1798189200000,
+          "changeId": "c_fix_hurting"
+        }
+      ]
+    }
+  },
+  "conflict": {
+    "status": 409,
+    "body": {
+      "error": "The agent's model was changed since, so it was left as it is.",
+      "code": "conflict",
+      "conflicts": [
+        "file"
+      ]
+    }
+  }
+}

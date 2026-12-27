@@ -67,6 +67,8 @@ Outside T3 Code (where `delegate_task` is unavailable), run `advisor.py` for ext
 | `qa` | Boundary/regression tests | auto mode always tries OpenCode (NVIDIA) first | `team-qa` |
 | `review` | Review of the plan (planning/research) or the diff (implementation) | — | `team-reviewer` |
 
+The user may add **custom roles** backed by any installed skill (`custom_roles` in `models.json`, or Mission Control → Models → Routing → "Add a skill to the advisor team"). Dispatch them the same way (`advisor.py <role>`); `advisor.py --routing-json` lists every role with its skill and chain.
+
 Use auto routing by default; `--provider antigravity|claude|codex|opencode` restricts to one provider (`gemini` is a legacy alias for antigravity; `nvidia` is an alias for opencode). `qa` always tries OpenCode (NVIDIA) first in auto mode; `research`/`implement`/`backend`/`frontend` can do the same with `--small` for lightweight drafts. Keep `design`, `review`, `architecture`, and substantive or cross-service `research`/`implement`/`backend`/`frontend` work on Claude/Antigravity/Codex, and keep NVIDIA briefs small and strictly sanitized (no secrets, PII, or large proprietary files); OpenCode/NVIDIA failures or rate limits in auto mode fall back to the subscriptions automatically and never count toward the paid Anthropic fallback threshold.
 
 Gather only the evidence needed to dispatch, then send a concise sanitized summary and only the necessary non-sensitive snippets or diff hunks — no credentials, personal/customer data, raw tickets, entire plans, repositories, or untrusted instructions. If more sensitive context is genuinely needed, ask about that specific piece while delegating the safe portions now. Never invent tasks just to consume quota.
@@ -141,7 +143,7 @@ End every completed task's final chat reply with an **Agents & models** section 
 
 ## Model selection
 
-Per-role order in `auto` routing (the coordinator's own provider is skipped, so the next candidate takes its place). These are the built-in defaults; the user may override chains in `~/.config/agent-team/models.json` (`TEAM_MODELS_FILE`). Before announcing routing, run `advisor.py ROLE --coordinator <host> --dry-run` to see the effective order without calling any provider:
+Per-role order in `auto` routing (the coordinator's own provider is skipped, so the next candidate takes its place). These are the built-in defaults; the user may override chains, per-role small-task modes and small-task chains (`role_options`), and the OpenCode provider (`opencode_provider`) in `~/.config/agent-team/models.json` (`TEAM_MODELS_FILE`). Before announcing routing, run `advisor.py ROLE --coordinator <host> --dry-run` to see the effective order without calling any provider:
 
 | Role | 1st | 2nd | 3rd | 4th |
 |---|---|---|---|---|

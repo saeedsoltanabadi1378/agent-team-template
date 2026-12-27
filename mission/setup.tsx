@@ -299,7 +299,7 @@ function RoutesStep({ providers, onSaved }: { providers: string[]; onSaved: () =
             </button>
             <span className="muted small-print">
               Writes <code>{plan.target}</code>
-              {plan.modelsFile ? " and keeps the old one as models.json.bak" : ""}. You can change it later on the Advisors page.
+              {plan.modelsFile ? " and keeps the old one as models.json.bak" : ""}. You can change it later on the Models page, Routing tab.
             </span>
           </div>
         </>

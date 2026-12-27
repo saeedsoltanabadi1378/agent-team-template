@@ -399,7 +399,7 @@ process.stdin.on("end", () => {
     process.exit(1);
   }
   if (mode === "overflow") {
-    process.stdout.write("x".repeat(300 * 1024));
+    process.stdout.write("x".repeat(5 * 1024 * 1024));
     process.exit(0);
   }
   process.stdout.write(JSON.stringify({
@@ -481,7 +481,7 @@ process.stdin.on("end", () => {
       (err) => err?.code === "auth",
     );
 
-    // Stdout cap >256 KB
+    // Stdout cap >4 MB
     await assert.rejects(
       () =>
         runAiHints({

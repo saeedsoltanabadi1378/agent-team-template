@@ -1,5 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useSyncExternalStore } from "react";
-import { Radar, BarChart3, Terminal, Ticket, Sparkles, Gauge, Users, Wrench, Settings, PanelLeftClose, PanelLeftOpen } from "lucide-react";
+import { Radar, BarChart3, Terminal, Sparkles, Gauge, Wrench, Settings, PanelLeftClose, PanelLeftOpen } from "lucide-react";
 
 // The app shell pieces: sidebar, page header, modal dialogs and overlay focus handling.
 
@@ -110,7 +110,6 @@ const GROUPS = [
     [
       ["report", "Report", BarChart3],
       ["sessions", "Sessions", Terminal],
-      ["tickets", "Tickets", Ticket],
     ],
   ],
   [
@@ -118,7 +117,6 @@ const GROUPS = [
     [
       ["skills", "Skills", Sparkles],
       ["models", "Models", Gauge],
-      ["advisors", "Advisors", Users],
     ],
   ],
 ] as const;
@@ -130,7 +128,6 @@ export function Sidebar({
   canToggle,
   toggle,
   goto,
-  advisors,
   setup,
   setupPending,
   online,
@@ -143,7 +140,6 @@ export function Sidebar({
   canToggle: boolean;
   toggle: () => void;
   goto: (v: string) => void;
-  advisors: boolean;
   setup: boolean;
   setupPending: boolean;
   online: boolean;
@@ -177,7 +173,7 @@ export function Sidebar({
             <div className="sidebar-group-label" aria-hidden="true">
               {group}
             </div>
-            {items.filter(([id]) => id !== "advisors" || advisors).map(([id, name, Icon]) => item(id, name, Icon))}
+            {items.map(([id, name, Icon]) => item(id, name, Icon))}
           </div>
         ))}
       </nav>

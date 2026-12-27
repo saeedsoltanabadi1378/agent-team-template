@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import { Lightbulb, Copy, Check, X, ChevronDown, RotateCcw } from "lucide-react";
+import { ApplyInstruction } from "./apply";
 
 // Hints about installed skills (rules in hints.mjs: missed-skill, rework,
 // unreviewed, read-not-invoked, unused). Aggregated ones come from
@@ -73,7 +74,7 @@ function CopyInstruction({ text }: { text: string }) {
   );
 }
 
-function TipItem({ t, openSession, dismiss }: { t: Tip; openSession?: (k: string) => void; dismiss?: () => void }) {
+function TipItem({ t, openSession, dismiss, session }: { t: Tip; openSession?: (k: string) => void; dismiss?: () => void; session?: string }) {
   const [open, setOpen] = useState(false);
   const examples = Array.isArray(t.sessions) ? t.sessions : [];
   return (
@@ -90,6 +91,7 @@ function TipItem({ t, openSession, dismiss }: { t: Tip; openSession?: (k: string
           </p>
         )}
         <div className="tip-actions">
+          {t.instruction && <ApplyInstruction text={t.instruction} session={session} />}
           {t.instruction && <CopyInstruction text={t.instruction} />}
           {openSession && examples.length > 0 && (
             <button type="button" className="ghost small" aria-expanded={open} onClick={() => setOpen(!open)}>
@@ -141,7 +143,7 @@ export function SkillTips({ items, error, days, scan, openSession }: { items: Ti
         )}
       </h2>
       <p className="muted small-print">
-        Where your sessions{days ? ` in the last ${days} days` : ""} skipped a skill that fits the work. Copy an instruction into your prompt or CLAUDE.md / AGENTS.md.
+        Where your sessions{days ? ` in the last ${days} days` : ""} skipped a skill that fits the work. Apply an instruction to CLAUDE.md / AGENTS.md (undo any time), or copy it into a prompt.
         {scan && !scan.complete && ` Still reading logs (${scan.pending} sessions left), so counts will grow.`}
       </p>
       {error ? (
@@ -180,7 +182,7 @@ export function SkillTips({ items, error, days, scan, openSession }: { items: Ti
 }
 
 // Session Overview: tips for this session only.
-export function SessionTips({ items }: { items: Tip[] | undefined }) {
+export function SessionTips({ items, session }: { items: Tip[] | undefined; session?: string }) {
   const tips = (Array.isArray(items) ? items : []).filter((t) => t.rule !== "unused");
   if (!tips.length) return null;
   return (
@@ -190,7 +192,7 @@ export function SessionTips({ items }: { items: Tip[] | undefined }) {
       </h2>
       <ul className="tip-list">
         {tips.map((t) => (
-          <TipItem key={t.id} t={t} />
+          <TipItem key={t.id} t={t} session={session} />
         ))}
       </ul>
     </section>

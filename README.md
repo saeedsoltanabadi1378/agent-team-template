@@ -2,7 +2,7 @@
 
 Two things to get more out of your coding agents:
 
-1. **Mission Control** (works for everyone, no setup): a local dashboard and report card built from the history Claude Code, Codex, Gemini CLI, OpenCode and T3 Code already keep on your machine. It shows what shipped and what it cost per model and task, sessions that went in circles and what would have prevented it, corrections you keep repeating (turned into one-click rules), usage limits coming up, and notifications when an agent is waiting on you.
+1. **Mission Control** (works for everyone, no setup): a local dashboard and report card built from the history Claude Code, Codex, Gemini CLI or OpenCode already keep on your machine (T3 Code too, if you use it; it isn't needed). It shows what shipped and what it cost per model and task, each session's plan and decisions, sessions that went in circles and what would have prevented it, corrections you keep repeating, usage limits coming up, and notifications when an agent is waiting on you. Its analyses, including an optional **Analyze with AI** run through your own Claude Code or Codex CLI, come with **Apply** (and Undo): rules for CLAUDE.md / AGENTS.md, new or improved skills, and advisor routes and small-task models.
 
    ```bash
    npx agent-mission-control           # dashboard

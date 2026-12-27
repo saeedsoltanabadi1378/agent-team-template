@@ -9,6 +9,7 @@ import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { title, redact, claudeTitle } from "./sources.mjs";
 import { dispatchLogPath, scoreRows } from "./team.mjs";
+import { checkIns } from "./changes.mjs";
 
 const MIN = 60000;
 export const limits = {
@@ -313,6 +314,11 @@ export function attention(home = homedir(), now = Date.now()) {
     items.push(...dispatchAttention(dispatchRows(home), { now, sessionFor }));
   } catch {
     warnings.push("advisor dispatch log unreadable");
+  }
+  try {
+    items.push(...checkIns(home, now)); // results of changes, from cached figures only
+  } catch {
+    warnings.push("change history unreadable");
   }
   const rank = { action: 0, warn: 1, info: 2 };
   items.sort((a, b) => rank[a.severity] - rank[b.severity] || b.t - a.t);

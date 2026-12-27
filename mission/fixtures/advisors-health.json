@@ -1,0 +1,111 @@
+{
+  "days": 30,
+  "from": 1795564800000,
+  "status": null,
+  "base": "3f5a0c9e1b7d4a2f8c6e0b1d9a7f5c3e2d4b6a8c0e2f4a6b8d0c2e4f6a8b0d2c",
+  "route": null,
+  "roles": {
+    "review": {
+      "requests": 54,
+      "firstTry": 44,
+      "quota": 8,
+      "errors": 2,
+      "fallbackUsed": 10,
+      "medianMs": 24000,
+      "providers": [
+        {
+          "provider": "codex",
+          "model": "gpt-6.2-sol",
+          "tried": 30,
+          "worked": 22,
+          "quota": 7,
+          "errors": 1,
+          "medianMs": 14000
+        },
+        {
+          "provider": "claude",
+          "model": "sonnet",
+          "tried": 14,
+          "worked": 13,
+          "quota": 1,
+          "errors": 0,
+          "medianMs": 24000
+        },
+        {
+          "provider": "antigravity",
+          "model": "gemini-4-neon-high",
+          "tried": 20,
+          "worked": 19,
+          "quota": 0,
+          "errors": 1,
+          "medianMs": 47000
+        }
+      ]
+    },
+    "qa": {
+      "requests": 3,
+      "firstTry": 2,
+      "quota": 1,
+      "errors": 0,
+      "fallbackUsed": 1,
+      "medianMs": 14000,
+      "providers": [
+        {
+          "provider": "opencode",
+          "model": "nvidia/nemotron-3-ultra-550b-a55b",
+          "tried": 3,
+          "worked": 2,
+          "quota": 1,
+          "errors": 0,
+          "medianMs": 14000
+        }
+      ]
+    }
+  },
+  "suggestions": [
+    {
+      "id": "sug_review_quota_codex",
+      "role": "review",
+      "reason": "Codex hit its quota 4 times on review",
+      "days": 7,
+      "calls": 11,
+      "before": [
+        {
+          "provider": "codex",
+          "model": null
+        },
+        {
+          "provider": "claude",
+          "model": "sonnet"
+        },
+        {
+          "provider": "antigravity",
+          "model": "gemini-4-neon-high"
+        }
+      ],
+      "after": [
+        {
+          "provider": "claude",
+          "model": "sonnet"
+        },
+        {
+          "provider": "codex",
+          "model": null
+        },
+        {
+          "provider": "antigravity",
+          "model": "gemini-4-neon-high"
+        }
+      ],
+      "evidence": {
+        "kind": "quota",
+        "provider": "codex",
+        "count": 4,
+        "requests": 11,
+        "coordinators": [
+          "claude"
+        ]
+      }
+    }
+  ]
+}

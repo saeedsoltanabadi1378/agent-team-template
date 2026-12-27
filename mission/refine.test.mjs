@@ -30,7 +30,7 @@ test("stepProgram groups by tool", () => {
   assert.equal(stepProgram("git add"), "git");
   assert.equal(stepProgram("npx tsc"), "node");
   assert.equal(stepProgram("npm test"), "node");
-  assert.equal(stepProgram("skill ebinaa-ticket"), "skill:ebinaa-ticket");
+  assert.equal(stepProgram("skill acme-ticket"), "skill:acme-ticket");
   assert.equal(stepProgram("mcp atlassian/getJiraIssue"), "mcp:atlassian");
 });
 
@@ -41,7 +41,7 @@ test("refineCandidates drops git-only and single-tool, merges near-duplicates, a
     cand(["dotnet build", "dotnet test", "git commit"], 7), // one tool plus git
     cand(["docker build", "npm test", "git add"], 6),
     cand(["docker build", "npm test", "git push"], 5), // 2 of 3 shared -> merged
-    cand(["skill ebinaa-ticket", "git worktree", "gh pr"], 4),
+    cand(["skill acme-ticket", "git worktree", "gh pr"], 4),
     cand(["mcp claude-browser/find", "mcp claude-browser/computer", "git add"], 4), // browser clicks plus git
     cand(["git commit", "git push", "mcp connector/addCommentToJiraIssue"], 3), // git plus a connector: kept
   ]);
@@ -49,7 +49,7 @@ test("refineCandidates drops git-only and single-tool, merges near-duplicates, a
     r.candidates.map((c) => c.steps),
     [
       ["docker build", "npm test", "git add"],
-      ["skill ebinaa-ticket", "git worktree", "gh pr"],
+      ["skill acme-ticket", "git worktree", "gh pr"],
       ["git commit", "git push", "mcp connector/addCommentToJiraIssue"],
     ],
   );
@@ -60,12 +60,12 @@ test("refineCandidates drops git-only and single-tool, merges near-duplicates, a
 
 test("refineCandidates hides suggestions an installed skill already describes, but not exact-name installs", () => {
   const installed = [
-    { name: "ebinaa-build", description: "Build, test, or add an EF migration. Use before running dotnet restore/build/test." },
+    { name: "acme-build", description: "Build, test, or add an EF migration. Use before running dotnet restore/build/test." },
     { name: "docker-build-npm-test-git-commit", description: "Unrelated text" },
   ];
-  const r = refineCandidates([cand(["dotnet build", "skill ebinaa-build", "dotnet test"], 5), cand(["docker build", "npm test", "git commit"], 4)], installed);
+  const r = refineCandidates([cand(["dotnet build", "skill acme-build", "dotnet test"], 5), cand(["docker build", "npm test", "git commit"], 4)], installed);
   assert.equal(r.covered.length, 1);
-  assert.equal(r.covered[0].coveredBy, "ebinaa-build");
+  assert.equal(r.covered[0].coveredBy, "acme-build");
   assert.equal(r.candidates.length, 1);
   assert.equal(r.candidates[0].draft.name, "docker-build-npm-test-git-commit");
 });
@@ -77,12 +77,12 @@ test("coveringSkill needs most steps to match", () => {
 });
 
 test("candidates mines mixed steps, and drafts readable instructions", () => {
-  const steps = ["mcp atlassian/getJiraIssue", "skill ebinaa-ticket", "dotnet build"];
+  const steps = ["mcp atlassian/getJiraIssue", "skill acme-ticket", "dotnet build"];
   const res = candidates(["a", "b", "c"].map((key) => ({ key, verbs: steps })));
   assert.equal(res.length, 1);
   const d = res[0].draft;
   assert.match(d.body, /Call `getJiraIssue` from the `atlassian` connector/);
-  assert.match(d.body, /Use the `ebinaa-ticket` skill/);
+  assert.match(d.body, /Use the `acme-ticket` skill/);
   assert.match(d.body, /Run `dotnet build <fill in arguments>`/);
   assert.ok(validateSkill(d).ok);
 });
@@ -93,7 +93,7 @@ test("AI skill ideas: summary keeps only safe step names; prompt fences data; pa
       { steps: ["git add", "dotnet test"], sessions: 3, occurrences: 9, examples: [{ title: "SECRET TITLE" }] },
       { steps: ["git add", "rm -rf /home/me; echo $TOKEN"], sessions: 3, occurrences: 3 },
     ],
-    [{ name: "ebinaa-build", description: "Build things" }],
+    [{ name: "acme-build", description: "Build things" }],
   );
   assert.deepEqual(summary.patterns, [{ steps: ["git add", "dotnet test"], sessions: 3, occurrences: 9 }]);
   assert.doesNotMatch(JSON.stringify(summary), /SECRET|TOKEN/);
@@ -103,14 +103,14 @@ test("AI skill ideas: summary keeps only safe step names; prompt fences data; pa
     result: JSON.stringify({
       skills: [
         { name: "release-check", description: "Check a release branch before publishing it.", body: "## Steps\n1. Run tests", why: "dotnet test then git tag" },
-        { name: "ebinaa-build", description: "Duplicate of an installed skill here.", body: "x", why: "" },
+        { name: "acme-build", description: "Duplicate of an installed skill here.", body: "x", why: "" },
         { name: "Bad Name", description: "Invalid name should be dropped.", body: "x", why: "" },
         { name: "danger", description: "Uses load time command syntax.", body: "!`rm -rf`", why: "" },
       ],
     }),
     model: "claude-test",
   });
-  const parsed = parseSkillIdeas(out, [{ name: "ebinaa-build" }], validateSkill);
+  const parsed = parseSkillIdeas(out, [{ name: "acme-build" }], validateSkill);
   assert.equal(parsed.model, "claude-test");
   assert.deepEqual(
     parsed.ideas.map((i) => i.name),

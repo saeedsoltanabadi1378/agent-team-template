@@ -699,7 +699,7 @@ function readPlanFile(path) {
   }
 }
 // Resolve plan folders (team-planner: plan.md, decisions.md, progress.md) for a session.
-export function planFolders(notes, { cwd, title, tickets = [] } = {}) {
+export function planFolders(notes, { cwd, title, planIds = [] } = {}) {
   const found = new Map();
   const add = (dir, id, evidence) => {
     if (!dir) return;
@@ -715,11 +715,11 @@ export function planFolders(notes, { cwd, title, tickets = [] } = {}) {
   const base = cwd || notes?.cwd;
   for (const f of notes?.folders || [])
     add(/^[A-Za-z]:/.test(f.dir) ? f.dir : base && join(base, f.dir), f.id, f.evidence);
-  for (const t of tickets)
-    if (base && safe(t)) add(join(base, ".agents/plans", t), t, "advisor dispatch ticket");
+  for (const t of planIds)
+    if (base && safe(t)) add(join(base, ".agents/plans", t), t, "plan id of an advisor call");
   if (base && title)
     for (const k of new Set(title.match(/\b[A-Z][A-Z0-9]+-\d+\b/g) || []))
-      add(join(base, ".agents/plans", k), k, "ticket key in session title (inferred)");
+      add(join(base, ".agents/plans", k), k, "plan id in session title (inferred)");
   return [...found.values()];
 }
 // One advisor attempt as a child agent of the coordinator session.
@@ -996,7 +996,7 @@ export function snapshot(home = homedir(), key = "") {
   if (entry)
     try {
       const notes = found.notes || null;
-      const tickets = [
+      const planIds = [
         ...new Set(
           dispatchLog(home)
             .filter((d) => d.ticket && d.ticket !== "UNTICKETED" && Object.values(d.parents || {}).includes(entry.ref))
@@ -1006,7 +1006,7 @@ export function snapshot(home = homedir(), key = "") {
       details = {
         ...(found.threads ? { threads: found.threads } : {}),
         ...(notes || { decisions: [], plans: [], checklist: null }),
-        folders: planFolders(notes, { cwd: entry.cwd, title: entry.title, tickets }),
+        folders: planFolders(notes, { cwd: entry.cwd, title: entry.title, planIds }),
       };
       const host = entry.name === "T3"
         ? (/claude/i.test(entry.provider || "") ? claude : /codex/i.test(entry.provider || "") ? codex : /antigravity|gemini/i.test(entry.provider || "") ? agy : entry.provider || "T3")

@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import { SkillTips } from "./tips";
 import { SkillDetail, builtIn } from "./skill-detail";
 import { PageHeader } from "./shell";
+import { AiProcess } from "./apply";
 import { Sparkles, Check, X, Search, ArrowRight, Loader2, Pencil, Inbox, ChevronRight, Wand2, EyeOff } from "lucide-react";
 
 type Draft = { name: string; description: string; body: string };
@@ -290,6 +291,7 @@ function AiIdeas({ added, names }: { added: (n: string, l: string[]) => void; na
           {error}
         </p>
       )}
+      <AiProcess traceKey="skill-ideas" running={busy} />
       {result && (
         <>
           {ideas.length ? (

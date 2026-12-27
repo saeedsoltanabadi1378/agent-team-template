@@ -73,6 +73,25 @@ test("Report, settings and learned rules over HTTP", async () => {
     assert.ok(!JSON.stringify(r).includes("pnpm"));
     assert.equal((await call("/rules/apply", { id: "0123456789ab", target: "claude", text: "x" })).status, 403);
 
+    // Any analysis can apply an instruction (and undo it) without "Learn from my corrections".
+    const added = await call("/instructions/apply", { text: "Run the tests before committing.", target: "claude" });
+    assert.equal(added.status, 200);
+    assert.match(fs.readFileSync(join(home, ".claude", "CLAUDE.md"), "utf8"), /Suggested by analysis[\s\S]*- Run the tests before committing\./);
+    assert.equal((await call("/instructions")).json.applied[added.json.id].target, "claude");
+    assert.equal((await call("/instructions/apply", { text: "Run the tests before committing.", target: "claude" })).status, 409);
+    assert.equal((await call("/instructions/apply", { text: "x", target: "claude" })).status, 400);
+    assert.equal((await call("/instructions/undo", { id: added.json.id })).status, 200);
+    assert.doesNotMatch(fs.readFileSync(join(home, ".claude", "CLAUDE.md"), "utf8"), /Run the tests/);
+    // New writes are refused without the page's Origin; tickets are gone.
+    const bare = await new Promise((ok) => {
+      const req = http.request("http://" + host + "/instructions/apply", { method: "POST", headers: { "Content-Type": "application/json" } }, (res) => ok(res.statusCode));
+      req.end(JSON.stringify({ text: "Run the tests before committing.", target: "claude" }));
+    });
+    assert.equal(bare, 403);
+    assert.equal((await call("/analysis")).json.analysis, null);
+    assert.equal((await call("/analysis/apply", { id: "aaaaaaaaaaaa" })).status, 404);
+    assert.equal((await call("/tickets")).status, 404);
+
     assert.equal((await call("/settings", { notify: { webhookUrl: "ftp://x" } })).status, 400);
     assert.equal((await call("/settings", { readMessages: true })).json.readMessages, true);
     r = (await call("/report?days=7")).json;

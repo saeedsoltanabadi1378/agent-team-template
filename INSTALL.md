@@ -235,7 +235,7 @@ A project can ship its own stricter versions of the skills without touching this
 
 ### Built-in defaults
 
-Each role has an ordered **chain** of subscription providers. The first provider that isn't the coordinator and doesn't fail answers. `qa` always tries OpenCode/NVIDIA first. `research`, `implement`, `backend` and `frontend` try it first only with `--small`. If OpenCode fails, the chain falls back to the subscriptions.
+Each role has an ordered **chain** of subscription providers. The first provider that isn't the coordinator and doesn't fail answers. `qa` always uses its small-task chain (OpenCode first). `research`, `implement`, `backend` and `frontend` use it only with `--small`. If OpenCode fails, the chain falls back to the subscriptions. All of this can be changed per role (below, or in Mission Control → Models → Routing).
 
 | Role | Default chain |
 |---|---|
@@ -274,6 +274,31 @@ Copy [`templates/models.example.json`](templates/models.example.json) to `~/.con
   - **OpenCode:** `TEAM_OPENCODE_MODEL` (or `TEAM_NVIDIA_MODEL`), then `models.json` `opencode_model`, then the default.
 - The file lives outside the repo, so `git pull` never overwrites it and each person keeps their own.
 
+**Small tasks.** `role_options` sets, per role, when the cheap small-task chain is used (`"small": "never" | "small" | "always"`, where `small` means "when the call passes `--small`") and which providers and models it tries (`small_chain`, which may include `opencode`). Without a `small_chain` it is OpenCode, then the role's normal chain. `opencode_provider` picks the OpenCode provider (default `nvidia`; any provider OpenCode supports, such as `openrouter` or `groq`). Mission Control → Settings → **Providers & keys** saves that provider's API key into OpenCode for you.
+
+```json
+{
+  "opencode_provider": "openrouter",
+  "opencode_model": "qwen/qwen3-coder",
+  "role_options": {
+    "research": { "small": "never" },
+    "review": { "small": "small", "small_chain": [
+      { "provider": "opencode", "model": null },
+      { "provider": "claude", "model": "haiku" }
+    ] }
+  }
+}
+```
+
+**Your own advisor roles.** Any installed skill can join the advisor team. Add it under `custom_roles` with the skill's folder name and a one-line task; its chain goes under `roles` as usual (default: Claude `sonnet`, then Codex). Then call `advisor.py security …` like any built-in role. Mission Control's skill page has **Add to advisor team**, and the Routing tab has **Add a skill to the advisor team**.
+
+```json
+{
+  "custom_roles": { "security": { "skill": "my-security-review", "task": "Find security issues and missing checks." } },
+  "roles": { "security": [ { "provider": "claude", "model": "opus" }, { "provider": "codex", "model": null } ] }
+}
+```
+
 Find valid model names with `agy models` (Antigravity), `claude --help` (`--model` takes `sonnet`, `opus` or a full ID) and your Codex account's model list. **Always confirm with `--dry-run`** (section 6) after editing.
 
 Tips for choosing:
@@ -310,7 +335,7 @@ This writes `AGENTS.md`, `CLAUDE.md` and `.agents/skills.json`, filling in build
 npm --prefix mission ci && npm --prefix mission start
 ```
 
-Open http://127.0.0.1:4178. It's read-only. The top bar switches between **Sessions**, **Tickets**, **Skills**, **Models** and **Advisors**, and each session has Overview and Activity tabs. **Skills** suggests skills from workflows you repeat (or asks your local CLI for ideas); approving one adds it for Claude Code and Codex. **Models** shows light work that ran on a bigger model than it needed, with the estimated saving. **Advisors** sets which provider and model each advisor skill tries, in order, and saves it to `models.json`. **Tickets** gathers every session, PR, advisor call and plan for one ticket key. The **Needs attention** bell lists sessions waiting on your answer or approval, advisor CLIs that need signing in, failed calls and stuck runs. See [mission/README.md](mission/README.md).
+Open http://127.0.0.1:4178. Nothing is written until you press Apply, Save or Approve somewhere. The sidebar has **Report**, **Sessions**, **Skills** and **Models**; each session has Overview, **Plan & decisions** and Activity tabs. **Report** can **Analyze with AI** (your local Claude Code or Codex CLI) and every recommendation, tip and "what to do differently" has **Apply** (a line in CLAUDE.md / AGENTS.md, a new skill or a route change, each with Undo). **Skills** suggests new skills from workflows you repeat, and each skill's page can **Review with AI** and apply the rewrite. **Models** shows light work that ran on a bigger model than it needed, and its **Routing** tab sets which provider and model each advisor role tries, its small-task models, and lets you add any skill to the advisor team. **Settings → Providers & keys** holds the OpenCode provider and key and the paid fallback key. The **Needs attention** bell lists sessions waiting on your answer or approval, advisor CLIs that need signing in, failed calls and stuck runs. T3 Code is optional. See [mission/README.md](mission/README.md).
 
 ### Dispatch log
 

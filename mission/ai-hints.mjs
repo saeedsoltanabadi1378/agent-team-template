@@ -6,7 +6,8 @@ import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { delimiter, join } from "node:path";
+import { basename, delimiter, join } from "node:path";
+import { step as traceStep, chunk as traceChunk } from "./ai-trace.mjs";
 
 const SAFE_NAME = /^[\w.:-]{1,80}$/;
 const SAFE_STAGE = /^[a-z0-9_-]{1,32}$/i;
@@ -27,7 +28,8 @@ const MAX_HINTS = 8;
 const MAX_TITLE = 120;
 const MAX_DETAIL = 400;
 const MAX_DESC = 200;
-const MAX_STDOUT_BYTES = 256 * 1024;
+// Claude Code streams its answer token by token (stream-json), so the raw output is larger than the answer.
+const MAX_STDOUT_BYTES = 4 * 1024 * 1024;
 const MAX_STDERR_BYTES = 64 * 1024;
 
 const SCRUB_EXACT = new Set([
@@ -51,7 +53,7 @@ function aiError(code, message) {
   return err;
 }
 
-function cleanText(text, max) {
+export function cleanText(text, max) {
   if (typeof text !== "string") return "";
   const s = text
     .replace(/[\u0000-\u001f\u007f]+/g, " ")
@@ -287,7 +289,7 @@ function extractMessageText(content) {
   return parts.join("\n").trim();
 }
 
-function unwrapCliOutput(text) {
+export function unwrapCliOutput(text) {
   if (typeof text !== "string" || !text.trim()) {
     throw aiError("bad-output", "Empty AI response");
   }
@@ -337,6 +339,10 @@ function unwrapCliOutput(text) {
     if (!ev || typeof ev !== "object") continue;
     jsonLineCount++;
     if (typeof ev.model === "string" && ev.model) model = ev.model;
+    if (ev.type === "result" && ev.is_error === true) {
+      if (typeof ev.result === "string" && ev.result) errorText = ev.result;
+      continue;
+    }
     if (ev.type === "error" || ev.type === "turn.failed") {
       const msg = ev.message || ev.error?.message || "";
       if (typeof msg === "string" && msg) errorText = msg;
@@ -386,7 +392,7 @@ function unwrapCliOutput(text) {
   return { text: trimmed, model };
 }
 
-function parseJsonPayload(text, key = "hints") {
+export function parseJsonPayload(text, key = "hints") {
   const trimmed = text.trim();
   const candidates = [trimmed];
   const fence = /```(?:json)?\s*([\s\S]*?)```/i.exec(trimmed);
@@ -512,7 +518,9 @@ function cliArgs(provider) {
     return [
       "-p",
       "--output-format",
-      "json",
+      "stream-json",
+      "--verbose",
+      "--include-partial-messages",
       "--tools",
       "",
       "--strict-mcp-config",
@@ -612,7 +620,12 @@ export async function runAiHints({
 
 // Runs one prompt through the local CLI with tools disabled, in an empty temp
 // folder, with API-key env vars scrubbed. One run at a time.
-async function runCliPrompt({ provider, prompt: makePrompt, timeoutMs = 120000, spawnImpl = spawn, resolveBin } = {}) {
+export const aiBusy = () => activeRun;
+
+// How a command line looks in the process view: arguments that are empty or have spaces are quoted.
+const shown = (bin, args) => [basename(bin), ...args.map((a) => (a === "" || /\s/.test(a) ? JSON.stringify(a) : a))].join(" ");
+
+export async function runCliPrompt({ provider, prompt: makePrompt, timeoutMs = 120000, spawnImpl = spawn, resolveBin, trace = null } = {}) {
   if (provider !== "claude" && provider !== "codex") {
     throw aiError("bad-output", "Unsupported AI provider");
   }
@@ -633,6 +646,14 @@ async function runCliPrompt({ provider, prompt: makePrompt, timeoutMs = 120000, 
   const prompt = makePrompt();
   const args = cliArgs(provider);
   const env = scrubEnv(process.env);
+  if (trace) {
+    trace.command = shown(bin, args) + " < prompt";
+    trace.cwd = "a new empty temp folder (deleted afterwards)";
+    trace.envRemoved = Object.keys(process.env).filter((k) => !(k in env)).sort();
+    trace.prompt = prompt;
+    traceStep(trace, `Started the ${provider === "claude" ? "Claude Code" : "Codex"} CLI`, `prompt ${prompt.length.toLocaleString("en-US")} characters, tools disabled`);
+  }
+  const started = Date.now();
 
   try {
     const { stdout, stderr, code } = await new Promise((resolve, reject) => {
@@ -686,10 +707,11 @@ async function runCliPrompt({ provider, prompt: makePrompt, timeoutMs = 120000, 
         if (stdoutBytes > MAX_STDOUT_BYTES) {
           stdoutOverflow = true;
           killTree(child, false);
-          finish(aiError("bad-output", "CLI output exceeded 256 KB limit"));
+          finish(aiError("bad-output", "CLI output exceeded the 4 MB limit"));
           return;
         }
         stdoutChunks.push(chunk);
+        traceChunk(trace, "stdout", chunk.toString("utf8"));
       });
 
       child.stderr?.on("data", (chunk) => {
@@ -699,6 +721,7 @@ async function runCliPrompt({ provider, prompt: makePrompt, timeoutMs = 120000, 
           chunk.length > remaining ? chunk.subarray(0, remaining) : chunk;
         stderrBytes += slice.length;
         stderrChunks.push(slice);
+        traceChunk(trace, "stderr", slice.toString("utf8"));
       });
 
       child.on("error", (err) => {
@@ -724,6 +747,10 @@ async function runCliPrompt({ provider, prompt: makePrompt, timeoutMs = 120000, 
       }
     });
 
+    if (trace) {
+      trace.exit = { code, ms: Date.now() - started };
+      traceStep(trace, `The CLI exited with code ${code}`, `after ${((Date.now() - started) / 1000).toFixed(1)} s`);
+    }
     if (code !== 0) {
       if (AUTH_ERROR_RE.test(stderr) || AUTH_ERROR_RE.test(stdout)) {
         throw aiError("auth", `${provider} CLI is not logged in`);
@@ -794,24 +821,42 @@ export function parseSkillIdeas(text, installed = [], validate = null) {
   const payload = (unwrapped.direct && Array.isArray(unwrapped.direct.skills) && unwrapped.direct) || parseJsonPayload(unwrapped.text, "skills");
   const taken = new Set((Array.isArray(installed) ? installed : []).map((s) => String(typeof s === "string" ? s : s?.name || "").toLowerCase()));
   const ideas = [];
+  const dropped = [];
   for (const raw of payload.skills) {
-    if (ideas.length >= MAX_IDEAS) break;
+    const title = typeof raw?.name === "string" ? raw.name.slice(0, 80) : "(no name)";
+    if (ideas.length >= MAX_IDEAS) {
+      dropped.push({ title, reason: `more than ${MAX_IDEAS} ideas` });
+      continue;
+    }
     if (!raw || typeof raw !== "object") continue;
     const draft = {
       name: typeof raw.name === "string" ? raw.name.trim().toLowerCase() : "",
       description: cleanText(raw.description, 600),
       body: typeof raw.body === "string" ? raw.body.replace(/\r\n/g, "\n").trim().slice(0, MAX_IDEA_BODY) : "",
     };
-    if (!draft.name || taken.has(draft.name)) continue;
-    if (validate && !validate(draft).ok) continue;
+    if (!draft.name) {
+      dropped.push({ title, reason: "no name" });
+      continue;
+    }
+    if (taken.has(draft.name)) {
+      dropped.push({ title, reason: "a skill with this name is already installed or suggested" });
+      continue;
+    }
+    const v = validate ? validate(draft) : { ok: true };
+    if (!v.ok) {
+      dropped.push({ title, reason: v.error || "failed the skill checks" });
+      continue;
+    }
     taken.add(draft.name);
     ideas.push({ id: "ai:" + draft.name, name: draft.name, why: cleanText(raw.why, MAX_WHY), draft });
   }
-  return { ideas, model: unwrapped.model || null };
+  return { ideas, dropped, model: unwrapped.model || null };
 }
 
-export async function runAiSkillIdeas({ provider, summary, installed = [], validate = null, timeoutMs = 180000, spawnImpl = spawn, resolveBin } = {}) {
-  const stdout = await runCliPrompt({ provider, prompt: () => buildSkillIdeasPrompt(summary), timeoutMs, spawnImpl, resolveBin });
+export async function runAiSkillIdeas({ provider, summary, installed = [], validate = null, timeoutMs = 180000, spawnImpl = spawn, resolveBin, trace = null } = {}) {
+  const stdout = await runCliPrompt({ provider, prompt: () => buildSkillIdeasPrompt(summary), timeoutMs, spawnImpl, resolveBin, trace });
+  traceStep(trace, "Checking the ideas", "name, description and instructions must pass the same checks as Create skill");
   const parsed = parseSkillIdeas(stdout, installed, validate);
+  if (trace) trace.result = { kept: parsed.ideas.map((i) => ({ title: i.name, type: "skill" })), dropped: parsed.dropped };
   return { provider, model: parsed.model, ideas: parsed.ideas };
 }

@@ -7,7 +7,7 @@ import { homedir } from "node:os";
 import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { evidence, redact } from "./sources.mjs";
-import { gather } from "./tickets.mjs";
+import { gather } from "./context.mjs";
 
 const TEMPLATE = resolve(dirname(fileURLToPath(import.meta.url)), "..", "skills");
 const NAME = /^[\w.:-]{1,80}$/;
@@ -390,16 +390,22 @@ export async function skills(home = homedir()) {
   return { days, hosts, skills: [...list, ...other], checked: Date.now() };
 }
 
-// One skill's instructions, by id, for the detail page. Secrets are masked.
-export function skillText(id, home = homedir()) {
+// An installed skill by id: { name, description, file } (file is the first install's SKILL.md).
+export function skillFile(id, home = homedir()) {
   const ctx = gather(home);
   const cwds = new Set();
   for (const c of ctx.catalog) if (c.cwd) cwds.add(c.cwd);
   for (const r of ctx.t3.roots) cwds.add(r);
   const s = inventory([...userRoots(home), ...projectRoots([...cwds])]).find((x) => x.id === id);
+  return s?.installs?.[0]?.file ? { name: s.name, description: s.description || "", file: s.installs[0].file, template: !!s.template } : null;
+}
+
+// One skill's instructions, by id, for the detail page. Secrets are masked.
+export function skillText(id, home = homedir()) {
+  const s = skillFile(id, home);
   if (!s) return { error: "skill not found" };
   try {
-    return { id, text: redact(fs.readFileSync(s.installs[0].file, "utf8"), 100000) };
+    return { id, text: redact(fs.readFileSync(s.file, "utf8"), 100000) };
   } catch {
     return { error: "skill unreadable" };
   }

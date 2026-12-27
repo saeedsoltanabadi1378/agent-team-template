@@ -1,0 +1,20 @@
+{
+  "request": {
+    "id": "c_fix_hurting"
+  },
+  "success": {
+    "status": 200,
+    "body": {
+      "ok": true,
+      "changeId": "c_fix_hurting",
+      "keptAt": 1798189200000
+    }
+  },
+  "conflict": {
+    "status": 409,
+    "body": {
+      "error": "That change was already undone.",
+      "code": "undone"
+    }
+  }
+}

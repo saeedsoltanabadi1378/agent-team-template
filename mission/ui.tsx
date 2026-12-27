@@ -1,8 +1,7 @@
 import { useAttention, AttentionBell, AttentionBanner, SessionAttention } from "./attention";
-import { TicketList, TicketView, TicketChips, keysIn } from "./tickets";
+import { PlanPanel } from "./plan";
 import { groupSessions } from "./session-group.mjs";
 import { SkillsPage } from "./skills";
-import { AdvisorsPage } from "./advisors";
 import { SessionTips } from "./tips";
 import { ModelsPage, SessionModelTip } from "./models";
 import { ReportPage } from "./report";
@@ -22,13 +21,13 @@ import {
   Folder,
   X,
   Pencil,
-  Ticket,
   Bot,
   LayoutDashboard,
   ListTree,
   Inbox,
   ChevronRight,
   PanelLeftOpen,
+  ClipboardList,
 } from "lucide-react";
 const COLLAPSED = "mission.sidebarCollapsed";
 // One colour per provider, from the theme tokens.
@@ -145,7 +144,6 @@ const SessionList = React.memo(function SessionList({
         const g = dayGroup(c.t, now);
         const head = g !== group ? (group = g) : null;
         const state = sessionState(c, flags, now);
-        const ticket = keysIn(aliases[c.key] || c.title)[0];
         return (
           <React.Fragment key={c.key}>
             {head && <h3 className="group">{head}</h3>}
@@ -157,7 +155,6 @@ const SessionList = React.memo(function SessionList({
             >
               <i className={"dot " + state} aria-label={STATE_LABEL[state]} title={STATE_LABEL[state]} />
               <b>{title}</b>
-              {ticket && !title.startsWith(ticket) && <code className="chip">{ticket}</code>}
               <small>
                 {[c.name, c.provider].filter(Boolean).join(" / ")}
                 {c.members?.length ? " · With subagents" : ""}
@@ -292,8 +289,16 @@ function RunHistory({ total, rows, lane, pick, limit = 0, more }) {
     </section>
   );
 }
+// Old links keep working: #advisors is now the Routing tab of the Models page.
+const route = () => {
+  const h = location.hash.slice(1);
+  if (h !== "advisors") return h;
+  history.replaceState(null, "", "#models/routing");
+  return "models/routing";
+};
 const TABS = [
   ["overview", "Overview", LayoutDashboard],
+  ["plan", "Plan & decisions", ClipboardList],
   ["activity", "Activity", Activity],
 ];
 function App() {
@@ -304,13 +309,13 @@ function App() {
     [q, search] = useState("");
   // No fragment: open the Report, the home page.
   const [key, choose] = useState(() => {
-    const h = location.hash.slice(1);
+    const h = route();
     if (!h) history.replaceState(null, "", "#report");
     return h || "report";
   });
   const [settingsOpen, showSettings] = useState(false);
-  // The Advisors page needs the team workflow's advisor.py; hide it for everyone else.
-  const [hasAdvisors, setHasAdvisors] = useState(true);
+  // Routing needs the team workflow's advisor.py; null until /settings has answered.
+  const [hasAdvisors, setHasAdvisors] = useState<boolean | null>(null);
   // First visit on a machine without the team workflow: open Setup instead of the Report.
   const [needsSetup, setNeedsSetup] = useState(false);
   useEffect(() => {
@@ -326,7 +331,7 @@ function App() {
   }, []);
   useEffect(() => {
     const change = () => {
-      choose(location.hash.slice(1));
+      choose(route());
       pick("");
       search("");
     };
@@ -388,11 +393,17 @@ function App() {
   const [tab, setTab] = useState(() => localStorage.getItem("mission.tab") || "overview");
   const att = useAttention(false);
   const searchBox = React.useRef(null);
-  const view = key === "setup" ? "setup" : key === "report" ? "report" : key === "models" ? "models" : key === "advisors" ? "advisors" : key === "skills" || key.startsWith("skill:") ? "skills" : key === "tickets" || key.startsWith("ticket:") ? "tickets" : "sessions";
+  const view = key === "setup" ? "setup" : key === "report" ? "report" : key === "models" || key.startsWith("models/") ? "models" : key === "skills" || key.startsWith("skill:") ? "skills" : "sessions";
   useEffect(() => {
     if (view === "sessions" && key) localStorage.setItem("mission.lastSession", key);
-    if (key.startsWith("ticket:")) localStorage.setItem("mission.lastTicket", key);
   }, [key]);
+  const [, modelsTab, changeId] = view === "models" ? key.split("/") : [];
+  useEffect(() => {
+    if (hasAdvisors === false && key === "models/routing") {
+      history.replaceState(null, "", "#models");
+      choose("models");
+    }
+  }, [hasAdvisors, key]);
   const chooseTab = (t) => {
     setTab(t);
     try {
@@ -427,8 +438,6 @@ function App() {
     setFlyout(false);
     window.scrollTo(0, 0);
   }, []);
-  const ticketId = key.startsWith("ticket:") ? key.slice(7) : null;
-  const openTicket = (k) => openSession("ticket:" + k);
   const threads = data.key === key ? data.details?.threads || [] : [];
   const members = new Map(threads.map((t) => [t.id, t]));
   const lane = (e) => e.laneId || e.provider + ":" + (e.agentId || e.sessionId);
@@ -516,9 +525,7 @@ function App() {
     if (v === "report") location.hash = "report";
     else if (v === "setup") location.hash = "setup";
     else if (v === "skills") location.hash = "skills";
-    else if (v === "advisors") location.hash = "advisors";
     else if (v === "models") location.hash = "models";
-    else if (v === "tickets") location.hash = localStorage.getItem("mission.lastTicket") || "tickets";
     else location.hash = localStorage.getItem("mission.lastSession") || catalog[0]?.key || "";
     showList(false);
     setFlyout(false);
@@ -556,13 +563,11 @@ function App() {
     rename(next);
   };
   const title = current ? sessionName(current, aliases) : "Session";
-  const railName = view === "tickets" ? "Tickets" : "Sessions";
-  const hasList = view === "sessions" || view === "tickets";
-  // Below 900px the ticket list sits in the page until a ticket is picked.
-  const ticketsHome = view === "tickets" && !ticketId;
+  const railName = "Sessions";
+  const hasList = view === "sessions";
   const rail = phone || (narrow ? !flyout : collapsed);
   const flyoutOpen = narrow && !phone && flyout;
-  const listOverlay = hasList && drawerList && listOpen && !ticketsHome;
+  const listOverlay = hasList && drawerList && listOpen;
   const model = threads[0]?.model || latest?.model;
   const sidebarRef = React.useRef(null);
   const listRef = React.useRef(null);
@@ -608,20 +613,19 @@ function App() {
   useEffect(() => {
     if (!searchFocus) showList(false);
   }, [key, drawerList]);
-  const listTrigger = hasList && !ticketsHome && (
+  const listTrigger = hasList && (
     <button type="button" className="list-trigger small" aria-expanded={listOpen} onClick={() => showList(!listOpen)}>
       <PanelLeftOpen size={14} aria-hidden="true" /> {railName}
     </button>
   );
   return (
-    <div className={"app" + (rail ? " sidebar-collapsed" : "") + (flyoutOpen ? " sidebar-flyout" : "") + (hasList ? " has-list" : "") + (listOpen ? " list-open" : "") + (ticketsHome ? " tickets-home" : "")}>
+    <div className={"app" + (rail ? " sidebar-collapsed" : "") + (flyoutOpen ? " sidebar-flyout" : "") + (hasList ? " has-list" : "") + (listOpen ? " list-open" : "")}>
       <a
         className="skip"
         href="#content"
         onClick={(e) => {
           e.preventDefault();
-          // On a phone's Tickets home the list is the page, and it sits before #content.
-          (ticketsHome && drawerList ? searchBox.current : document.getElementById("content"))?.focus();
+          document.getElementById("content")?.focus();
         }}
       >
         Skip to content
@@ -633,7 +637,6 @@ function App() {
         canToggle={!phone}
         toggle={toggleSidebar}
         goto={goto}
-        advisors={hasAdvisors || view === "advisors"}
         setup={needsSetup || view === "setup"}
         setupPending={needsSetup}
         online={online}
@@ -651,7 +654,8 @@ function App() {
               <X />
             </button>
           </div>
-          {view === "sessions" && (
+          {/* Only with T3 Code installed: it keeps its own copy of the CLI sessions it drives. */}
+          {view === "sessions" && catalog.some((c) => c.name === "T3") && (
             <div className="seg source-filter" role="group" aria-label="Source">
               {["All", "CLI", "T3"].map((s) => (
                 <button key={s} type="button" aria-pressed={source === s} onClick={() => setSource(s)}>
@@ -665,8 +669,8 @@ function App() {
             <input
               ref={searchBox}
               type="search"
-              aria-label={view === "tickets" ? "Find ticket" : "Find session"}
-              placeholder={view === "tickets" ? "Find ticket key" : "Find name, ID or date"}
+              aria-label="Find session"
+              placeholder="Find name, ID or date"
               value={term}
               onChange={(e) => findSession(e.target.value)}
               onKeyDown={(e) => {
@@ -678,19 +682,15 @@ function App() {
             />
             <kbd>Ctrl K</kbd>
           </label>
-          {view === "tickets" ? (
-            <TicketList open={openTicket} selected={ticketId || ""} term={term} />
-          ) : (
-            <SessionList
-              key={source}
-              entries={matches}
-              selected={key}
-              aliases={aliases}
-              openSession={openSession}
-              flags={flags}
-              minute={Math.floor(now / 60000)}
-            />
-          )}
+          <SessionList
+            key={source}
+            entries={matches}
+            selected={key}
+            aliases={aliases}
+            openSession={openSession}
+            flags={flags}
+            minute={Math.floor(now / 60000)}
+          />
         </nav>
       )}
       <main id="content" tabIndex={-1} className="content" inert={flyoutOpen || listOverlay}>
@@ -701,10 +701,9 @@ function App() {
             openSession={openSession}
             selected={key.startsWith("skill:") ? decodeURIComponent(key.slice(6)) : ""}
             openSkill={(n) => openSession(n ? "skill:" + encodeURIComponent(n) : "skills")}
-            openAdvisors={() => openSession("advisors")}
+            openAdvisors={() => openSession("models/routing")}
           />
         )}
-        {view === "advisors" && <AdvisorsPage />}
         {view === "setup" && (
           <SetupPage
             goto={(v) => {
@@ -714,29 +713,14 @@ function App() {
           />
         )}
         {view === "report" && <ReportPage openSession={openSession} goto={goto} openSettings={openSettings} />}
-        {view === "models" && <ModelsPage openSession={openSession} />}
-        {view === "tickets" &&
-          (ticketId ? (
-            <TicketView id={ticketId} openSession={openSession} />
-          ) : (
-            <>
-              <PageHeader title="Tickets" subtitle="Each ticket gathers its sessions, pull requests and plan folder." />
-              <div className="placeholder tickets-pick">
-                <Ticket size={28} />
-                <h2>Pick a ticket</h2>
-              </div>
-            </>
-          ))}
+        {view === "models" && (
+          <ModelsPage openSession={openSession} tab={(modelsTab as any) || "recommendations"} changeId={changeId ? decodeURIComponent(changeId) : ""} advisors={hasAdvisors} />
+        )}
         {view === "sessions" && (
           <>
             <PageHeader
               title={title}
-              badge={
-                <>
-                  {status && <span className={"badge " + status}>{STATE_LABEL[status]}</span>}
-                  {current && <TicketChips text={aliases[key] || current.title} open={openTicket} />}
-                </>
-              }
+              badge={status && <span className={"badge " + status}>{STATE_LABEL[status]}</span>}
               actions={
                 current && (
                   <button type="button" className="ghost small" onClick={renameSession}>
@@ -822,7 +806,7 @@ function App() {
                       <SessionAttention att={att} session={key} known={known} />
                       <SessionTeam threads={threads} agents={agents} pick={pick} />
                       <div className="tip-pair">
-                        <SessionTips items={data.key === key ? data.details?.hints?.items : undefined} />
+                        <SessionTips items={data.key === key ? data.details?.hints?.items : undefined} session={key} />
                         <SessionModelTip session={key} />
                       </div>
                       <RunHistory total={total} rows={rows} lane={lane} pick={pick} limit={10} more={() => chooseTab("activity")} />
@@ -833,6 +817,7 @@ function App() {
                       )}
                     </>
                   )}
+                  {activeTab === "plan" && <PlanPanel details={data.key === key ? data.details : null} demo={false} />}
                   {activeTab === "activity" && (
                     <section className="card">
                       <h2 className="card-title">

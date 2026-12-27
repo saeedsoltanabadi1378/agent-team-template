@@ -1,0 +1,71 @@
+{
+  "request": {
+    "codex_model": null,
+    "opencode_model": null,
+    "roles": {
+      "review": [
+        {
+          "provider": "claude",
+          "model": "sonnet"
+        },
+        {
+          "provider": "codex",
+          "model": null
+        },
+        {
+          "provider": "antigravity",
+          "model": "gemini-4-neon-high"
+        }
+      ]
+    },
+    "base": "3f5a0c9e1b7d4a2f8c6e0b1d9a7f5c3e2d4b6a8c0e2f4a6b8d0c2e4f6a8b0d2c"
+  },
+  "success": {
+    "status": 200,
+    "body": {
+      "ok": true,
+      "models_file": "~/.config/agent-team/models.json",
+      "changeId": "c_route_set",
+      "routing": {
+        "roles": {
+          "review": {
+            "chain": [
+              [
+                "claude",
+                "sonnet"
+              ],
+              [
+                "codex",
+                null
+              ],
+              [
+                "antigravity",
+                "gemini-4-neon-high"
+              ]
+            ]
+          }
+        },
+        "coordinators": [
+          "antigravity",
+          "claude",
+          "codex",
+          "opencode"
+        ],
+        "warnings": [],
+        "error": null,
+        "models_hash": "9b1d3f5a7c9e0b2d4f6a8c0e1b3d5f7a9c2e4f6b8d0a2c4e6f8b0d2a4c6e8f0b"
+      }
+    }
+  },
+  "conflict": {
+    "status": 409,
+    "body": {
+      "error": "models.json changed since this page loaded. Reload and try again.",
+      "code": "stale",
+      "conflicts": [
+        "models.json"
+      ],
+      "base": "9b1d3f5a7c9e0b2d4f6a8c0e1b3d5f7a9c2e4f6b8d0a2c4e6f8b0d2a4c6e8f0b"
+    }
+  }
+}

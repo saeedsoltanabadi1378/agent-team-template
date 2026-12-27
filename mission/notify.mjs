@@ -14,8 +14,9 @@ export function pickNew(items, seen, settings) {
   const n = settings?.notify || {};
   const out = [];
   for (const x of Array.isArray(items) ? items : []) {
-    if (!x?.id || seen.has(x.id)) continue;
-    const want = x.kind === "limit-forecast" ? n.forecasts : x.severity === "action" ? n.needsYou : x.severity === "warn" ? n.problems : false;
+    if (!x?.id || seen.has(x.id) || x.announced) continue;
+    // Check-ins have their own switch, whatever their severity.
+    const want = x.kind === "check-in" ? n.checkIns : x.kind === "limit-forecast" ? n.forecasts : x.severity === "action" ? n.needsYou : x.severity === "warn" ? n.problems : false;
     if (want) out.push(x);
   }
   return out;
@@ -90,7 +91,7 @@ async function post(url, body, headers) {
 }
 
 export function remoteText(item) {
-  const who = { "limit-forecast": "Usage" }[item.kind] || LABEL[item.severity] || "Mission Control";
+  const who = { "limit-forecast": "Usage", "check-in": "Check-in" }[item.kind] || LABEL[item.severity] || "Mission Control";
   return clip(`${who}: ${item.title}`, 200);
 }
 
@@ -98,7 +99,7 @@ export function remoteText(item) {
 export async function send(item, settings, { runner = run, poster = post } = {}) {
   const n = settings?.notify || {};
   const out = {};
-  const title = `${LABEL[item.severity] || "Mission Control"}: ${clip(item.title, 100)}`;
+  const title = item.kind === "check-in" ? clip(item.title, 100) : `${LABEL[item.severity] || "Mission Control"}: ${clip(item.title, 100)}`;
   if (n.desktop) out.desktop = await runner(desktopCommand(title, item.detail || ""));
   const text = remoteText(item);
   if (n.ntfyUrl) out.ntfy = await poster(n.ntfyUrl, text, { Title: "Mission Control", Tags: item.severity === "action" ? "bell" : "warning" });
@@ -106,8 +107,10 @@ export async function send(item, settings, { runner = run, poster = post } = {})
   return out;
 }
 
-// Polls `getItems` and sends what is new. The first poll only records what is already open.
-export function startNotifier({ getItems, getSettings, intervalMs = 15000, sender = send, log = () => {} }) {
+// Polls `getItems` and sends what is new. The first poll only records what is already open,
+// except check-ins that were never sent (they carry `announced`): a result reached while
+// the server was off is still news. `onSent` lets the caller remember what went out.
+export function startNotifier({ getItems, getSettings, intervalMs = 15000, sender = send, log = () => {}, onSent = () => {} }) {
   const seen = new Set();
   let first = true,
     busy = false;
@@ -118,14 +121,15 @@ export function startNotifier({ getItems, getSettings, intervalMs = 15000, sende
       const items = await getItems();
       const settings = getSettings();
       if (first) {
-        for (const x of items) if (x?.id) seen.add(x.id);
+        for (const x of items) if (x?.id && !(x.kind === "check-in" && x.announced === false)) seen.add(x.id);
         first = false;
-        return;
       }
       for (const x of pickNew(items, seen, settings).slice(0, 5)) {
         seen.add(x.id);
         const r = await sender(x, settings);
-        if (Object.values(r).some((v) => v === false)) log("notification failed for some channels: " + JSON.stringify(r));
+        const results = Object.values(r);
+        if (results.some((v) => v === false)) log("notification failed for some channels: " + JSON.stringify(r));
+        if (!results.length || results.some((v) => v !== false)) onSent(x);
       }
       for (const x of items) if (x?.id) seen.add(x.id);
       if (seen.size > 5000) {

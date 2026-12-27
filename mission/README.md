@@ -1,6 +1,6 @@
 # Agent Mission Control
 
-See how your coding agents are really doing, from the history they already keep on your machine: what shipped and what it cost, which sessions went in circles and why, corrections you keep repeating (turned into rules), usage limits coming up, and a notification when an agent is waiting on you. Works with Claude Code, Codex, Gemini CLI, OpenCode and T3 Code. No setup, no account, nothing uploaded.
+See how your coding agents are really doing, from the history they already keep on your machine: what shipped and what it cost, which sessions went in circles and why, corrections you keep repeating (turned into rules), usage limits coming up, and a notification when an agent is waiting on you. Every analysis comes with **Apply** and **Undo**. Works with Claude Code, Codex, Gemini CLI and OpenCode, and with T3 Code if you use it (it is never required). No setup, no account, nothing uploaded unless you ask for an AI analysis, which runs through your own CLI.
 
 ## Quick start
 
@@ -17,16 +17,17 @@ From a checkout of this repository: `npm --prefix mission ci`, then `npm --prefi
 
 ## Layout
 
-The dashboard is kept deliberately simple: six pages, and two tabs per session.
+The dashboard is kept deliberately simple: four pages, and three tabs per session.
 
-- **Sidebar:** **Monitor** (**Report · Sessions · Tickets**) and **Optimize** (**Skills · Models · Advisors**), then the Live indicator (amber "Reconnecting…" if the local server stops answering), the **Needs attention** bell and **Settings** (gear). **Advisors** only shows when the team workflow's `advisor.py` is installed. The bell shows how many items are open (`2!` when something is waiting on you) and opens a drawer with all of them. A banner also appears above the page while an item is waiting on you. The sidebar collapses to icons (your choice is remembered); below 1100px it is always icons, and between 760px and 1100px its button opens the full one over the page.
-- **Session list (beside the sidebar):** an **All / CLI / T3** source filter, search (Ctrl+K jumps to it) and sessions grouped Today / Yesterday / This week / Older. The dot shows the state: green pulse = activity in the last 2 minutes, orange = waiting on you, red = a problem from Needs attention, grey = idle. ↑/↓ move between sessions. Below 900px the list becomes a drawer opened with the button next to the page title.
-- **Session page:** title, state, ticket chips, project, model and start time, with Rename. A summary strip (tasks, run time, tokens, errors; unknown values are left out) sits above two tabs. ←/→ switch tabs, and the last tab you chose is remembered.
+- **Sidebar:** **Monitor** (**Report · Sessions**) and **Optimize** (**Skills · Models**), then the Live indicator (amber "Reconnecting…" if the local server stops answering), the **Needs attention** bell and **Settings** (gear). The bell shows how many items are open (`2!` when something is waiting on you) and opens a drawer with all of them. A banner also appears above the page while an item is waiting on you. The sidebar collapses to icons (your choice is remembered); below 1100px it is always icons, and between 760px and 1100px its button opens the full one over the page.
+- **Session list (beside the sidebar):** an **All / CLI / T3** source filter (only when T3 Code sessions exist), search (Ctrl+K jumps to it) and sessions grouped Today / Yesterday / This week / Older. The dot shows the state: green pulse = activity in the last 2 minutes, orange = waiting on you, red = a problem from Needs attention, grey = idle. ↑/↓ move between sessions. Below 900px the list becomes a drawer opened with the button next to the page title.
+- **Session page:** title, state, project, model and start time, with Rename. A summary strip (tasks, run time, tokens, errors; unknown values are left out) sits above three tabs. ←/→ switch tabs, and the last tab you chose is remembered.
   - **Overview:** this session's attention items, its subagents, **Skill tips** (see [Skill tips](#skill-tips)), a **Model tip** when the session did light work on a big model (see [Model right-sizing](#model-right-sizing)) and the latest 10 runs. Select a run for its details.
+  - **Plan & decisions:** see [Plans and decisions](#plans-and-decisions).
   - **Activity:** the event stream with search. Selecting the Errors count opens it filtered to errors.
-- **Skills page:** see [Skill suggestions](#skill-suggestions) and [Skill tips](#skill-tips). **Your skills** lists installed skills once each, with search and usage counts (skill calls plus advisor calls). Select one for its page (`#skill:<name>`): the instructions rendered (or the raw `SKILL.md`), extra frontmatter fields, related tips, usage over 90 days with links to recent sessions, its advisor models when it is an advisor skill, and where it is installed for each host with copyable paths. A newly added skill is pinned to the top and marked New.
-- **Models page:** see [Model right-sizing](#model-right-sizing).
-- **Advisors page:** for each advisor skill (`team-qa`, `team-scout`, …) the ordered list of provider + model that `advisor.py` tries. Number 1 is tried first; the rest are fallbacks when it fails or hits a usage limit. Change a provider or model (empty = the provider's default), reorder with ↑/↓, add or remove fallbacks, then **Save**. This writes `~/.config/agent-team/models.json` (or `TEAM_MODELS_FILE`), which new advisor calls use straight away; **Reset to defaults** deletes it. **Default models** sets the Codex model used when a step leaves it empty and the OpenCode model for small tasks.
+- **Skills page:** see [Skill suggestions](#skill-suggestions) and [Skill tips](#skill-tips). **Your skills** lists installed skills once each, with search and usage counts (skill calls plus advisor calls). Select one for its page (`#skill:<name>`): the instructions rendered (or the raw `SKILL.md`), extra frontmatter fields, related tips, usage over 90 days with links to recent sessions, its advisor models when it is an advisor skill (or **Add to advisor team** when it isn't), **Review with AI** (see [Analyze with AI](#analyze-with-ai-and-apply)), and where it is installed for each host with copyable paths. A newly added skill is pinned to the top and marked New.
+- **Models page:** three tabs. **Recommendations** (see [Model right-sizing](#model-right-sizing)), **Routing** and **Changes** (see [Changes and their results](#changes-and-their-results)). The tabs have their own links (`#models`, `#models/routing`, `#models/changes`).
+- **Routing tab** (only when the team workflow's `advisor.py` is installed; old `#advisors` links open it): for each advisor skill (`team-qa`, `team-scout`, …) the ordered list of provider + model that `advisor.py` tries. Number 1 is tried first; the rest are fallbacks when it fails or hits a usage limit. Change a provider or model (empty = the provider's default), reorder with ↑/↓, add or remove fallbacks, then **Save**. This writes `~/.config/agent-team/models.json` (or `TEAM_MODELS_FILE`), which new advisor calls use straight away; **Reset to defaults** deletes it. **Small tasks** (on each role card) sets when the role uses its small-task chain: Never, When the call passes `--small`, or Always (the role's default is marked). By default that chain is OpenCode, then the role's chain; **Pick models for small tasks** gives the role its own ordered list, which may include OpenCode. **Add a skill to the advisor team** turns any installed skill into a new advisor role (skill, role name, one-line task, then its chain); custom roles have **Remove this role**. **Default models** sets the Codex model used when a step leaves it empty, the OpenCode model and the OpenCode provider (its API key is under Settings → Providers & keys). Saving is refused if the file changed since the page loaded it. Each role also shows how it is doing over the chosen 7, 30 or 90 days (first try, quota hits, errors, fallbacks, median time, and the same by provider; `advisor.py` calls only), and **Route history** lists earlier changes with what differs and **Undo this change**. An unsaved edit stays while you switch tabs.
 - **Set up page** (`#setup`; `npm --prefix mission run setup` opens it). This is the first-run page. It is opened automatically on a machine where the team skills aren't installed yet, and is listed in the sidebar until setup is finished; after that, Settings → **Open setup** brings it back. Its steps:
   1. **This computer** checks for Python, Git and Node.
   2. **Agent CLIs** finds Claude Code, Codex, Antigravity (`agy`) and OpenCode, with their version and sign-in state: `claude auth status`, `codex login status`, `agy usage`, `opencode auth list`. Only yes/no and the sign-in method are kept, never the account. A missing CLI gets its install command. **Sign in** asks first, then opens a terminal window running that CLI's own login and re-checks every 3 seconds until it's signed in.
@@ -38,13 +39,14 @@ The dashboard is kept deliberately simple: six pages, and two tabs per session.
   All commands are fixed programs with fixed arguments.
 - Colours, type sizes and spacing come from CSS variables at the top of `style.css`.
 
-The initial view is the **Report** (`#report`). **Sessions** opens the last session you looked at, else the most recently started T3 conversation, falling back to the newest local record. The URL fragment keeps the selection across reloads and can be bookmarked (`#report`, `#skills`, `#skill:<name>`, `#models`, `#advisors`, `#ticket:KEY` or a session key). Rename saves a browser-local nickname, leaving the provider record untouched. CLI files and T3 conversations may represent the same work and are kept separate. The server keeps polling while the page is connected.
+The initial view is the **Report** (`#report`). **Sessions** opens the last session you looked at, else the most recently started T3 conversation, falling back to the newest local record. The URL fragment keeps the selection across reloads and can be bookmarked (`#report`, `#skills`, `#skill:<name>`, `#models`, `#models/routing`, `#models/changes/<id>` or a session key). Rename saves a browser-local nickname, leaving the provider record untouched. CLI files and T3 conversations may represent the same work and are kept separate. The server keeps polling while the page is connected.
 
 ## Report
 
 The home page answers one question: is the time and money you put into coding agents turning into shipped work? Pick 7, 30 or 90 days. A session counts when its last real activity falls in the window (log files touched later, for example by a title update, don't count).
 
 - **Summary:** share of code-changing sessions that shipped, cost per shipped session, sessions that went sideways (and roughly what they spent after things went wrong), and what smaller models could have saved (from [Model right-sizing](#model-right-sizing)).
+- **Since your last changes:** up to three recent changes with their result, hurting ones first. Each opens its entry on the [Changes tab](#changes-and-their-results). It always looks at the last 90 days and is hidden when there is nothing to show.
 - **Outcomes:** every session gets one outcome. Sessions without code changes (questions, research, reviews) are left out of the rates.
 
 | Outcome | Means |
@@ -60,7 +62,8 @@ The home page answers one question: is the time and money you put into coding ag
 - **Usage limits:** see [Usage limits](#usage-limits).
 - **Sessions that went sideways:** see below.
 - **Learned rules:** see [Learned rules](#learned-rules).
-- **Skill tips:** the top three from the Skills page.
+- **Skill tips:** the top three from the Skills page, each with **Apply…**.
+- **Analyze with AI:** see below.
 
 `npx agent-mission-control report` prints the same report card in a terminal. `GET /report?days=30` returns it as JSON.
 
@@ -100,7 +103,7 @@ So you don't have to watch the dashboard: while Mission Control is running, new 
 - **Desktop:** on by default. Windows toast (PowerShell), macOS Notification Center (`osascript`), Linux `notify-send`.
 - **Phone:** paste an [ntfy](https://ntfy.sh) topic URL (pick a hard-to-guess topic name) and install the ntfy app.
 - **Slack or Discord:** paste an incoming-webhook URL.
-- **What:** an agent is waiting on you (on), usage limit ahead (on), problems such as failed runs (off).
+- **What:** an agent is waiting on you (on), usage limit ahead (on), results of your changes (on), problems such as failed runs (off).
 
 Phone and webhook messages carry only the item's title, for example "Needs you: Waiting for your answer", never question text, session names or paths. **Send a test** in Settings checks every channel. Settings live in `~/.config/agent-team/mission-settings.json` (or `MISSION_SETTINGS_FILE`); the browser never sees the full webhook URLs. `MISSION_BACKGROUND=0` turns off notifications, forecasts and auto-restore for that run.
 
@@ -160,21 +163,47 @@ The **Models** page finds work that a smaller model could have done, over the la
 
 Costs are API-equivalent estimates at the list prices in `usage.mjs` (plus `~/.config/agent-team/prices.json`); on a subscription the gain is usage limits and speed. `GET /models/rightsize?days=30` returns the data as JSON. Numbers grow while the first log pass is still running.
 
-## Ticket view
+**Routing suggestions** (Recommendations tab, below the recommended changes) appear when a role's first choice keeps hitting its quota or failing over the last 7 days. Each shows the old and new order; **Apply…** asks first, **Not now** hides it in this browser.
 
-Open **Tickets** in the sidebar, use a ticket button in a session header, or go to `#ticket:KEY` to see everything recorded for one ticket:
+## Changes and their results
 
-- **Sessions:** a session matches when its title names the key, its T3 branch names it, an advisor call filed under it came from that session, or one of its linked PRs names it.
-- **Pull requests:** PRs T3 linked, PRs named in the plan folder, and PRs mentioned in matching Claude Code sessions, with state, title and branch when T3 has them. PRs that were only mentioned and whose title and branch don't name the ticket go under "Also mentioned".
-- **Advisors:** every `advisor.py` attempt with `--ticket KEY`, by role and model.
-- **Timeline:** sessions, advisor attempts, linked PRs and plan file updates, newest first.
-- **Plan folder:** `.agents/plans/KEY/` (`progress.md`, `plan.md`, `decisions.md`). It's looked up in T3 workspaces, Claude Code session folders and their parent folders.
+The **Changes** tab of the Models page lists everything you changed (model fixes, routes, temporary auto-routing, learned rules, created skills), newest first, with filters by kind. Where there is enough data, each shows a before and after comparison and a verdict: **Helping**, **Hurting**, **No clear change yet**, **Not enough history** or **Waiting for logs**. It takes 8 comparable sessions (or 8 advisor calls for a route change) on each side. These are comparisons, not proof: task mix and model releases can explain a difference too. **Keep** marks a result as seen; **Undo…** asks first and takes back only that change, and is offered only while the file still holds what the change wrote.
 
-Keys look like `ABC-123`. Look-alikes such as `UTF-8` or `SHA-256` are ignored; set `MISSION_NOT_TICKETS` to change that list. `GET /tickets` and `GET /ticket?key=KEY` return the data as JSON.
+## Plans and decisions
+
+Each session's **Plan & decisions** tab gathers what was planned and decided in it, with no ticket system needed:
+
+- **Plan:** plans proposed in plan mode (Claude Code `ExitPlanMode`, with approved / revised), the latest checklist (`TodoWrite`, Codex `update_plan`) and the `plan.md` of a plan folder the session worked in.
+- **Decisions:** every question the agent asked you (`AskUserQuestion`, Codex `request_user_input`) with the options and the answer you picked (or "Pending"), plus the folder's `decisions.md`.
+- **Progress:** the folder's `progress.md`.
+
+Plan folders are `.agents/plans/<id>/` (the team-planner layout). A folder counts when the session edited or referenced it, when an advisor call from the session used its id, or when the session title names the id. When several match, pick one above the tabs. Text is shown as written, with anything that looks like a secret masked; it is read on this machine only.
+
+## Analyze with AI and Apply
+
+Every analysis can be applied, and undone:
+
+- **Skill tips**, the Report's skill tips and **Sessions that went sideways** have **Apply…** next to their instruction: edit the line, pick where it goes (`~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, or the session's project `CLAUDE.md` / `AGENTS.md`) and press **Apply**. The line goes into a marked "Suggested by analysis (added by Mission Control)" block; **Undo** removes exactly that line.
+- **Analyze with AI** (Report) runs your local `claude` or `codex` CLI once over the selected window. It sends only numbers and names: outcomes, cost and ship rate by model, agent, task kind and skill; the kinds of trouble in sessions that went sideways with the fix Mission Control suggests; skill-tip titles; installed skill names and descriptions; advisor roles with their chains and health; and, only with **Learn from my corrections** on, the drafted correction rules. Never session titles, messages, project names, paths, commands or file names. It returns up to 6 recommendations, each one action: a **rule** for Claude Code and/or Codex, a **new skill**, or an **advisor route** change (chain and/or small-task mode). Each has **Apply** and, for rules and routes, **Undo**. Anything that fails the same checks as hand edits (one-line rules, valid skill names and bodies, known roles and providers) is dropped. The last result is kept in `~/.config/agent-team/mission-analysis.json`.
+- **Review with AI** (a skill's page) sends that skill's `SKILL.md` and its usage counts to the CLI and gets back a clearer description and instructions. **Apply to SKILL.md** keeps the other frontmatter fields; **Undo** puts the old file back if it wasn't edited since. A file changed after the review is never overwritten.
+- **Model** recommendations (Models page) and **Routing suggestions** already apply and undo as described above; **Learned rules** too.
+
+**Watch the process.** Every AI run (Analyze with AI, Review with AI, Ask AI for better ideas) shows **Working…** while it runs and **How this was made** afterwards: each step with its time (reading logs, building the summary, starting the CLI, first output, answer complete with turns and API-equivalent cost or token counts, exit code), the exact command and what was removed from its environment, the **prompt sent**, the model's **thinking** and **answer** streaming in as they are written (Claude Code runs with `--output-format stream-json --include-partial-messages`; Codex shows its reasoning and answer items as they complete), the **checks** (which suggestions were kept, and why each dropped one was dropped), the raw CLI output and any stderr. Each part can be copied. A run that was going when you reloaded keeps updating. `GET /ai/trace?key=sessions|skill-ideas|skill-review:<id>` returns it; the last run per key is kept in `~/.config/agent-team/mission-ai-traces.json` (local only).
+
+The CLI runs with tools disabled, in an empty temp folder, with API keys scrubbed from its environment, one run at a time. Applied rules and route changes are listed on the Changes tab ("Rule from analysis"). Set `MISSION_AI_HINTS=0` to hide the AI buttons.
+
+## Providers & keys
+
+Settings → **Providers & keys**:
+
+- **OpenCode (small advisor tasks):** the provider (default `nvidia`; any OpenCode provider such as `openrouter` or `groq`), the model and the provider's API key. The key is written into OpenCode's own `auth.json` (`$XDG_DATA_HOME/opencode/auth.json`, default `~/.local/share/opencode/auth.json`), the provider and model into `models.json`. The page only ever learns which providers have a key, never the key; each can be removed.
+- **Paid fallback (Anthropic API key):** saved with `setup_paid_key.py` (Windows DPAPI, macOS Keychain or a 0600 file) and never shown again.
+
+Agent CLI sign-in (Claude Code, Codex, Antigravity, OpenCode) is on the Set up page.
 
 ## Needs attention
 
-**Needs attention** in the sidebar lists things, across all sessions, that are waiting on you or look broken. It checks every 10 seconds, and the tab title shows the count (with `!` when something is waiting on you).
+**Needs attention** in the sidebar lists things, across all sessions, that are waiting on you, look broken or have a result for you. It checks every 10 seconds, and the tab title shows the count (with `!` when something is waiting on you).
 
 | Severity | What triggers it | Source |
 |---|---|---|
@@ -186,8 +215,72 @@ Keys look like `ABC-123`. Look-alikes such as `UTF-8` or `SHA-256` are ignored; 
 | **Problem** | A T3 thread whose latest run failed in the last 24 hours | T3 runs |
 | **Check** | A T3 run still running after 45 minutes | T3 runs |
 | **Check** | A Claude Code background command with no result after 30 minutes | Claude Code session files |
+| **Result** | A change of yours has enough data to judge. **Review** opens it; **Keep** or **Undo** closes the item | Change history and session or dispatch logs |
 
 Questions T3 already reports aren't repeated from the Claude Code files. **Open** selects the session when it's in the catalog. **Dismiss** hides an item in this browser until something new happens (a new item has a new id). Question text is redacted and shortened. "Check" items are hints: a long run may just be a long task, and a background command may have ended with its session. `GET /attention` returns the same list as JSON.
+
+## Changes API
+
+Every change made here is appended to `~/.config/agent-team/mission-changes.jsonl` (names, ids, route chains, custom roles' one-line tasks and times only; never rule text, prompts or full paths). Undo still uses the state files; the history never blocks a change. `MISSION_READONLY=1` stops reads from writing anything. One example body per endpoint is in [`fixtures/`](fixtures) (`changes.json` mixes verdicts that would not normally appear together).
+
+POSTs take `Content-Type: application/json` and the page's own Origin, like the other writes. Times are epoch ms.
+
+| Endpoint | Body | 200 |
+|---|---|---|
+| `GET /changes`, `?scan=0` | | `{ scan: { complete, left }, changes: [change] }`, newest first. `scan=0` answers from cached figures and never reads session logs (use it for the Report strip) |
+| `POST /changes/keep` | `{ id }` | `{ ok, changeId, keptAt }` |
+| `POST /changes/undo` | `{ id, base? }` (`base` for route changes) | `{ ok, changeId, undoId, routing? }` |
+| `POST /models/fixes/apply`, `/undo` | `{ id, days }` | `{ ok, changeId, fixes }`; each fix has `changeId` (null unless applied). `changeId` is null if the history could not be written |
+| `GET /team` | | `routing.models_hash`: send it back as `base` (`"none"` = no file) |
+| `PUT /team/models` | routes plus `base?` | `{ ok, models_file, routing, changeId }` |
+| `DELETE /team/models?base=` | | same |
+| `GET /advisors/health?days=7\|30\|90` | | `{ days, from, status, base, route, roles, suggestions }` |
+| `POST /advisors/suggestions/apply` | `{ id, base }` | `{ ok, changeId, routing }` |
+| `GET /analysis` | | `{ analysis: { at, provider, model, days, items } \| null, ai }` |
+| `POST /analysis/run` | `{ provider: "claude"\|"codex", days }` | `{ analysis }` |
+| `POST /analysis/apply`, `/undo` | `{ id, targets? }` (`targets`: rule target ids) | `{ analysis }`; each item has `applied` (null when not applied) |
+| `GET /instructions?session=` | | `{ targets, applied }` (instructions applied from analyses) |
+| `POST /instructions/apply` | `{ text, target, session? }` | `{ id, applied }` |
+| `POST /instructions/undo` | `{ id }` | `{ applied }` |
+| `GET /skills/review?id=` | | `{ review \| null }` |
+| `POST /skills/review`, `/apply`, `/undo` | `{ id, provider? }` | `{ review }` |
+| `GET /providers` | | `{ opencode: { provider, model, connected, authFile }, paidKey: { saved }, modelsFile }` (never a key) |
+| `POST /providers/opencode` | `{ provider, model, key? }` | same as `GET /providers` |
+| `POST /providers/opencode/remove-key` | `{ provider }` | same |
+
+**change**: `id, at, kind, action, source, ref, canUndo, why?, keptAt?, undoneAt?, undoOf?, of?, impact`, plus what applies to the kind: `fixKind, group, agentType, host, target, skill, hosts, provider, until, alias{from,to}, model{from,to}, roles, diff, defaults`; auto-route moves add `active` (show Restore now), `restore` (`restored` or `skipped`) and `restoredAt`. No titles are served: build them from these names.
+
+- `kind`: `fix` `route` `auto` `rule` `skill`
+- `action`: `apply` (fix, rule, auto) `undo` `set` `reset` (route) `restore` `restore-skipped` (auto) `create` (skill)
+- `source`: `mission` `auto` `external` `setup` `backfill` `suggestion`
+- `diff`: `[{ role, before, after, meta? }]`, each side a chain `[{ provider, model }]` or null (not known); `meta: { before, after }` is set when a role's custom-role or small-task settings changed (`{ custom: { skill, task }, options: { small, small_chain } }` or null); `defaults`: `[{ key: "codex_model"|"opencode_model"|"opencode_provider", from, to }]`
+
+**impact**: `{ verdict, unit: "sessions"|"calls"|null, scope, note, need, before: {n,from,to}|null, after, coverageFrom, measures, flags: { mixed, pooled, active, otherChanges }, adoption: {onTarget,total}|null, duringMove: {requests,worked,quota,errors}|null }`
+
+- `verdict`: `helping` `hurting` `unclear` `no-baseline` `scanning` `none`
+- `measures[]`: `{ key, unit, before, after, delta, material, good }` plus `beforeCount`/`afterCount` `{k,n}` on ratios with few samples. `delta` is after − before in the same unit (ratios are 0..1, so ×100 = points; for cost, percent = delta / before); null when not compared. `good` is null when there is no direction.
+- cost measures also carry `beforePriced`/`afterPriced`: sessions with a known price, the only ones the cost figure uses
+- `key` (unit): `cost_per_shipped` `cost_per_run` (`usd`); `ship_rate` `sideways_rate` `compliance` `first_try_rate` (`ratio`); `errors_per_session` `interrupts_per_session` `failed_attempts_per_call` `uses` (`count`); `median_ms` (`ms`)
+
+**health**: `roles.<role>` = `{ requests, firstTry, quota, errors, fallbackUsed, medianMs, providers: [{ provider, model, tried, worked, quota, errors, medianMs }] }` (counts, not rates). `suggestions[]` = `{ id, role, reason, days, calls, before, after, evidence: { kind: "quota"|"failures", provider, count, requests, coordinators } }`. `route` is the active temporary move `{ provider, until, auto }` or null.
+
+**How impact is judged.** Sessions that started after a change are compared with earlier ones of the same kind of task (8 or more code-changing sessions each side; kinds are pooled only if none has enough), leaving out sessions that ended under a day ago. The windows stop at the previous and next change to the same thing. A rate must move 15 points and 3 sessions, cost per shipped 20% with 4 priced, shipped sessions each side (and not merely because of a smaller ship-rate gap); disagreeing headline measures are "Mixed" (`flags.mixed`, also set when another change came the same day). Route changes compare advisor requests (8 each side, not the last hour, not calls made during a temporary move); failed attempts count only when 3 more or fewer requests had one. The question-session rule and skills only report use, never helping or hurting. Figures come from a session scan refreshed at most every 10 minutes; a closed or kept change keeps a snapshot.
+
+**Suggestions** appear when a role's first choice hit its quota 4 times in 7 days (or failed 4 times and half its tries), and moving the next healthy provider ahead changes what is tried first for the coordinators seen.
+
+**Check-ins** are `GET /attention` items with `kind: "check-in"` (see `fixtures/attention-check-in.json`): raised for helping, hurting, or unclear with 8 on both sides, until kept or undone. `change` is the change id and `changeKind` its `kind`. Setting: `notify.checkIns` (default on). Phone and webhook messages carry only the title.
+
+**Errors** are `{ error, code, conflicts? }`:
+
+| Status | `code` | Meaning |
+|---|---|---|
+| 409 | `stale` | `models.json` differs from `base`; the body has the current `base` |
+| 409 | `conflict` | what the change wrote has changed since; `conflicts` lists roles / default keys, or `file`. Nothing was touched |
+| 409 | `auto-route` | temporary routing is active; restore first |
+| 409 | `undone`, `not-undoable`, `not-keepable`, `exists` | |
+| 404 | `missing` | no such change |
+| 400 / 413 | `invalid` / `too-large` | |
+| 503 | `unavailable` | the history could not be written (Keep) |
 
 ## Coverage
 
@@ -197,7 +290,7 @@ Questions T3 already reports aren't repeated from the Claude Code files. **Open*
 - OpenCode 2.5.1 reads ~/.local/share/opencode/opencode.db session_message and session_v2 in read-only mode. Input plus output tokens and cost come from session totals. No calls to its generation API.
 - T3 reads ~/.t3/userdata/statev2.sqlite v2 projections for recent runs, items, workspace basename and explicit handoffs. T3 thread IDs identify sessions and run IDs identify tasks. Schemas may change across versions.
 
-GET /events returns the session catalog. GET /events?session=KEY streams snapshots over SSE every two seconds when changed. Events include provider, agentId, sessionId, timestamp (epoch ms), type, status, nullable taskId and parentAgentId, payload and optional usage or links. History comes directly from local stores. No new activity database, hooks or provider configuration changes. The dashboard writes files only when you approve a skill suggestion, save advisor routes, apply a recommended model change, add a learned rule, route around a usage limit (and restore it), or change Settings. It runs a CLI only when you press **Suggest with AI**, plus the read-only `advisor.py --routing-json` for the Advisors page, read-only `git log` / `git rev-list` for outcomes, and the system notifier for desktop notifications. It sends something off the machine only to the ntfy or webhook URL you set. Keep the listener local. Host and origin checks restrict browser access, but other processes on your machine can read it. Message and reasoning bodies, raw command lines, arguments and outputs are withheld, except your own correction messages once you turn on **Learn from my corrections**. Identifiers, tool/model names and file/project basenames are filtered metadata and may still be sensitive.
+GET /events returns the session catalog. GET /events?session=KEY streams snapshots over SSE every two seconds when changed. Events include provider, agentId, sessionId, timestamp (epoch ms), type, status, nullable taskId and parentAgentId, payload and optional usage or links. History comes directly from local stores. No new activity database, hooks or provider configuration changes. The dashboard writes files only when you approve a skill suggestion, save advisor routes, apply a recommended model change, add a learned rule, apply an instruction or AI recommendation, apply a skill review, save a provider key, route around a usage limit (and restore it), or change Settings. It runs a CLI only when you press **Ask AI for better ideas**, **Analyze with AI** or **Review with AI**, plus the read-only `advisor.py --routing-json` for the Routing tab, read-only `git log` / `git rev-list` for outcomes, and the system notifier for desktop notifications. It sends something off the machine only to the ntfy or webhook URL you set. Keep the listener local. Host and origin checks restrict browser access, but other processes on your machine can read it. Message and reasoning bodies, raw command lines, arguments and outputs are withheld, except your own correction messages once you turn on **Learn from my corrections**. Identifiers, tool/model names and file/project basenames are filtered metadata and may still be sensitive.
 
 ## Interpretation
 
@@ -205,8 +298,8 @@ Only agents observed in the selected session appear. Activity is inferred from t
 
 The selected window includes one CLI file (last 2 MB and 90 normalized events), up to 180 OpenCode messages, or up to 100 T3 runs and 600 items, capped at 1,200 observations. Partial lines are ignored. Large single-document JSON files may be unavailable. CLI and T3 can both report the same work. Counts are scoped to the selected session. Tasks require IDs. Token counts are the latest available report for the latest provider in this session. Codex duration starts at the first visible turn record. Warnings include unreadable sources.
 
-Run `npm --prefix mission test` for isolated fixtures. With Chrome installed and the server running, `node mission/verify.mjs` checks the navigation, tabs, search, run details, the Skills approve and AI flows (mocked, so no files are written and no CLI runs), a skill detail page, the Models page, Advisors edit/discard (never saved) and the narrow layout. Set BROWSER_CHANNEL=msedge for Edge.
+Run `npm --prefix mission test` for isolated fixtures. With Chrome installed and a server started with `MISSION_READONLY=1` (or with a temporary home folder; without either, the check's unmocked steps can write change history into your own), `node mission/verify.mjs` checks the navigation, tabs, search, run details, the Skills approve and AI flows (mocked, so no files are written and no CLI runs), a skill detail page, the Plan & decisions tab, a tip's Apply box (cancelled), the Models page and its tabs (Routing edit/discard, small-task mode and adding a role, never saved; Changes, suggestions, check-ins and the Report strip from the example bodies in `fixtures/`, so nothing is written) and the narrow layout. Set BROWSER_CHANNEL=msedge for Edge.
 
 ## Releasing
 
-`npm publish` from `mission/`. The `prepack` script (`build.mjs`) bundles the dashboard into `dist/ui.js`, so the published package has no runtime dependencies; a checkout keeps building from `ui.tsx` on start. Run `npm test`, and `node verify.mjs` against a running server (`MISSION_PORT=4199 MISSION_BACKGROUND=0 npm start`), first.
+`npm publish` from `mission/`. The `prepack` script (`build.mjs`) bundles the dashboard into `dist/ui.js`, so the published package has no runtime dependencies; a checkout keeps building from `ui.tsx` on start. Run `npm test`, and `node verify.mjs` against a running server (`MISSION_PORT=4199 MISSION_BACKGROUND=0 MISSION_READONLY=1 npm start`), first.

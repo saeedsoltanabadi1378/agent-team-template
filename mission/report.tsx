@@ -17,7 +17,9 @@ import {
   Inbox,
   ShieldCheck,
 } from "lucide-react";
+import { ApplyInstruction, AiAnalysis } from "./apply";
 import { PageHeader } from "./shell";
+import { ReportStrip, emitChanged, useChanged, useChanges } from "./changes";
 
 // The Report (GET /report?days=N): what came of your agent sessions, what went
 // sideways, corrections you keep repeating, and usage limits ahead.
@@ -220,6 +222,7 @@ function Sideways({ items, openSession, total }: { items: any[]; openSession: (k
                   <Lightbulb size={14} aria-hidden="true" /> {x.prevent}
                 </p>
                 <div className="tip-actions">
+                  {x.prevent && <ApplyInstruction text={x.prevent} session={x.key} label="Apply as a rule…" />}
                   <button type="button" className="ghost small" aria-expanded={isOpen} onClick={() => setOpen(isOpen ? null : x.key)}>
                     <ChevronDown size={14} className={isOpen ? "turn" : ""} aria-hidden="true" /> What happened
                   </button>
@@ -251,17 +254,23 @@ function Sideways({ items, openSession, total }: { items: any[]; openSession: (k
 function Limits({ data, setData }: { data: any; setData: (f: any) => void }) {
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
+  const [skipped, setSkipped] = useState("");
   const list = (data.forecasts || []) as any[];
   const route = data.route;
   const act = (path: string, body: any) => {
     setBusy(path);
     setError("");
+    setSkipped("");
     post(path, body)
-      .then((d) => setData((x: any) => ({ ...x, forecasts: d.forecasts, route: d.route, plans: d.plans })))
+      .then((d) => {
+        if (d.restored === false) setSkipped(d.reason || "nothing was restored");
+        setData((x: any) => ({ ...x, forecasts: d.forecasts, route: d.route, plans: d.plans }));
+        emitChanged("route", "report");
+      })
       .catch((e) => setError(e.message))
       .finally(() => setBusy(""));
   };
-  if (!list.length && !route) return null;
+  if (!list.length && !route && !skipped) return null;
   return (
     <section className="card">
       <h2 className="card-title">
@@ -320,6 +329,11 @@ function Limits({ data, setData }: { data: any; setData: (f: any) => void }) {
           </button>
         </p>
       )}
+      {skipped && (
+        <p className="notice" role="status">
+          Restore skipped: {skipped}.
+        </p>
+      )}
       {error && <p className="notice">{error}</p>}
     </section>
   );
@@ -336,7 +350,10 @@ function Rule({ t, days, onApplied }: { t: any; days: number; onApplied: (applie
     setBusy(true);
     setError("");
     post(path, body)
-      .then((d) => onApplied(d.applied))
+      .then((d) => {
+        onApplied(d.applied);
+        emitChanged("rule", "report");
+      })
       .catch((e) => setError(e.message))
       .finally(() => setBusy(false));
   };
@@ -472,6 +489,10 @@ export function ReportPage({ openSession, goto, openSettings }: { openSession: (
     } catch {}
   };
   const s = data?.summary;
+  // Read as the Report mounts (cached figures only, never a scan), not after /report.
+  const changes = useChanges(true, false);
+  // A rule undone from the drawer while this page is open.
+  useChanged((d) => d.kind === "rule" && d.from !== "report" && reload());
   const enableCorrections = () => post("/settings", { readMessages: true }).then(reload, () => {});
   return (
     <div className="models-page report-page">
@@ -509,6 +530,8 @@ export function ReportPage({ openSession, goto, openSettings }: { openSession: (
             <Stat Icon={TriangleAlert} label="Went sideways" value={s.sideways} sub={s.sidewaysCost ? `≈${usd(s.sidewaysCost)} after things went wrong` : "sessions"} tone={s.sideways ? "warn" : ""} />
             {s.savings != null && <Stat Icon={Gauge} label="Could save" value={usd(s.savings)} sub="with smaller models for light work" onClick={() => goto("models")} />}
           </div>
+          <ReportStrip changes={changes} />
+          <AiAnalysis days={days} />
           <section className="card">
             <h2 className="card-title">
               <LayoutDashboard size={16} /> Outcomes <small>{s.sessions} sessions</small>
@@ -546,6 +569,11 @@ export function ReportPage({ openSession, goto, openSettings }: { openSession: (
                       <b>{t.title}</b>
                       {t.sessions ? <span className="muted"> · {t.sessions} sessions</span> : null}
                       <p className="muted">{t.detail}</p>
+                      {t.instruction && (
+                        <div className="tip-actions">
+                          <ApplyInstruction text={t.instruction} />
+                        </div>
+                      )}
                     </li>
                   ))}
                 </ul>

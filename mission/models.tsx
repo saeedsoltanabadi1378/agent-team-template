@@ -1,6 +1,10 @@
-import React, { useEffect, useState } from "react";
-import { Gauge, ChevronDown, Copy, Check, Bot, Terminal, Info, Wrench, Undo2, Loader2, FileCode } from "lucide-react";
+import React, { useEffect, useRef, useState } from "react";
+import { Gauge, ChevronDown, Copy, Check, Bot, Terminal, Info, Wrench, Undo2, Loader2, FileCode, Route } from "lucide-react";
 import { PageHeader } from "./shell";
+import { RoutingPanel, RouteDiff, useHealth, movedText, type Health } from "./advisors";
+import { ChangesPanel, useChanges, useChanged, useConfirm, emitChanged, postJson, providerName, modelName } from "./changes";
+
+// The Models page: one hub with Recommendations, Routing and Changes tabs.
 
 // Model right-sizing (GET /models/rightsize): light work done on a top-tier
 // model, and what one tier down would have cost.
@@ -109,17 +113,26 @@ function Group({ g, kind, openSession }: { g: any; kind: "main" | "subagent"; op
 function useFixes(days: number) {
   const [fixes, setFixes] = useState<any[] | null>(null);
   const [error, setError] = useState("");
+  const [n, setN] = useState(0);
+  const shownDays = useRef(0);
+  useChanged((d) => d.kind === "fix" && d.from !== "fixes" && setN((x) => x + 1));
   useEffect(() => {
     let live = true;
-    setFixes(null);
+    // A reload keeps the list on screen; a new time window starts over.
+    if (shownDays.current !== days) setFixes(null);
+    shownDays.current = days;
     fetch("/models/fixes?days=" + days)
       .then((r) => (r.ok ? r.json() : Promise.reject()))
-      .then((d) => live && setFixes(d.fixes || []))
+      .then((d) => {
+        if (!live) return;
+        setError("");
+        setFixes(d.fixes || []);
+      })
       .catch(() => live && setError("Could not load recommended changes."));
     return () => {
       live = false;
     };
-  }, [days]);
+  }, [days, n]);
   return { fixes, setFixes, error };
 }
 
@@ -144,7 +157,29 @@ function ChangePreview({ f }: { f: any }) {
   );
 }
 
-function FixItem({ f, days, update }: { f: any; days: number; update: (fixes: any[]) => void }) {
+function Applied({ changeId, after }: { changeId?: string | null; after: string }) {
+  return (
+    <p className="notice ok" role="status">
+      <Check size={14} aria-hidden="true" />
+      Applied. We'll check back after {after}.{" "}
+      <a href={"#models/changes" + (changeId ? "/" + encodeURIComponent(changeId) : "")}>See it in Changes</a>
+    </p>
+  );
+}
+
+// What applying a fix should do, said before it is applied.
+function expected(f: any, days: number) {
+  if (f.kind === "codex-profile")
+    return (
+      <>
+        Only sessions started with <code>codex -p light</code> change.
+      </>
+    );
+  if (f.saving > 0) return <>Expected effect: about ${f.saving.toFixed(2)} less per {days} days on these runs.</>;
+  return f.alias ? <>Expected effect: these runs move to {modelName(f.alias)}.</> : null;
+}
+
+function FixItem({ f, days, update, onApplied }: { f: any; days: number; update: (fixes: any[]) => void; onApplied: (changeId: string | null | undefined, applied: boolean) => void }) {
   const [confirm, setConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -155,7 +190,11 @@ function FixItem({ f, days, update }: { f: any; days: number; update: (fixes: an
       const r = await fetch("/models/fixes/" + action, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: f.id, days }) });
       const body = await r.json().catch(() => null);
       if (!r.ok) setError(body?.error || `Failed (${r.status}).`);
-      else update(body.fixes || []);
+      else {
+        update(body.fixes || []);
+        onApplied(body.changeId, action === "apply");
+        emitChanged("fix", "fixes");
+      }
     } catch {
       setError("Could not reach the local server.");
     }
@@ -181,6 +220,11 @@ function FixItem({ f, days, update }: { f: any; days: number; update: (fixes: an
         <span className="fix-done">
           <Check size={14} aria-hidden="true" /> Applied{f.appliedAt ? " " + new Date(f.appliedAt).toLocaleDateString() : ""}
         </span>
+        {f.changeId && (
+          <a className="link" href={"#models/changes/" + encodeURIComponent(f.changeId)} aria-label={"See effect: " + f.title}>
+            See effect
+          </a>
+        )}
         <button type="button" className="ghost small" disabled={busy} aria-label={"Undo: " + f.title} onClick={() => send("undo")}>
           {busy ? <Loader2 size={14} className="spin" aria-hidden="true" /> : <Undo2 size={14} aria-hidden="true" />} Undo
         </button>
@@ -198,6 +242,11 @@ function FixItem({ f, days, update }: { f: any; days: number; update: (fixes: an
       </p>
       <ChangePreview f={f} />
       {f.note && <p className="muted small-print">{f.note}</p>}
+      {!f.blocked && expected(f, days) && (
+        <p className="muted small-print">
+          {expected(f, days)} We'll check back after 8 similar sessions.
+        </p>
+      )}
       {failed}
       <div className="fix-actions">
         {f.blocked ? (
@@ -207,7 +256,7 @@ function FixItem({ f, days, update }: { f: any; days: number; update: (fixes: an
             <span>
               Change <code>{f.path}</code>?
             </span>
-            <button type="button" className="small approve" disabled={busy} onClick={() => send("apply")}>
+            <button type="button" className="small approve" disabled={busy} aria-label={"Yes, apply: " + f.title} onClick={() => send("apply")}>
               {busy ? <Loader2 size={14} className="spin" aria-hidden="true" /> : <Check size={14} aria-hidden="true" />} Yes, apply
             </button>
             <button type="button" className="ghost small" disabled={busy} onClick={() => setConfirm(false)}>
@@ -215,7 +264,7 @@ function FixItem({ f, days, update }: { f: any; days: number; update: (fixes: an
             </button>
           </>
         ) : (
-          <button type="button" className="small approve" onClick={() => setConfirm(true)}>
+          <button type="button" className="small approve" aria-label={"Apply…: " + f.title} onClick={() => setConfirm(true)}>
             <Wrench size={14} aria-hidden="true" /> Apply…
           </button>
         )}
@@ -226,12 +275,13 @@ function FixItem({ f, days, update }: { f: any; days: number; update: (fixes: an
 
 function Fixes({ days }: { days: number }) {
   const { fixes, setFixes, error } = useFixes(days);
+  const [done, setDone] = useState<{ changeId?: string | null } | null>(null);
   if (error) return <p className="notice">{error}</p>;
   if (!fixes) return <p className="empty-line">Working out recommended changes…</p>;
   // Changes that can be made come first; blocked ones after them.
   const todo = fixes.filter((f) => !f.applied).sort((a, b) => Number(!!a.blocked) - Number(!!b.blocked));
   const applied = fixes.filter((f) => f.applied);
-  const item = (f: any) => <FixItem key={f.id} f={f} days={days} update={setFixes} />;
+  const item = (f: any) => <FixItem key={f.id} f={f} days={days} update={setFixes} onApplied={(changeId, applied) => setDone(applied ? { changeId } : null)} />;
   return (
     <section className="card fixes" aria-label="Recommended changes">
       <h2 className="card-title">
@@ -241,6 +291,7 @@ function Fixes({ days }: { days: number }) {
         Each change is one small edit to one file, shown exactly below. Nothing is written until you confirm, and Undo removes only what was added. Changes apply to new
         sessions.
       </p>
+      {done && <Applied changeId={done.changeId} after="8 similar sessions" />}
       {todo.length ? (
         <ul className="fix-list">{todo.map(item)}</ul>
       ) : (
@@ -256,25 +307,134 @@ function Fixes({ days }: { days: number }) {
   );
 }
 
-export function ModelsPage({ openSession }: { openSession: (k: string) => void }) {
-  const [days, setDays] = useState(30);
+// ---- Routing suggestions (from GET /advisors/health) ----
+const DISMISSED = "mission.dismissedSuggestions";
+const loadDismissed = (): string[] => {
+  try {
+    const v = JSON.parse(localStorage.getItem(DISMISSED) || "[]");
+    return Array.isArray(v) ? v : [];
+  } catch {
+    return [];
+  }
+};
+
+function Suggestion({ s, blocked, base, onApplied, onStale, dismiss }: { s: any; blocked: string; base: string; onApplied: (changeId: string) => void; onStale: () => void; dismiss: () => void }) {
+  const { confirm, trigger, open, close } = useConfirm();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const first = s.after?.[0];
+  const apply = async () => {
+    setBusy(true);
+    setError("");
+    const r = await postJson("/advisors/suggestions/apply", { id: s.id, base });
+    setBusy(false);
+    close(!r.ok);
+    if (r.ok) onApplied(r.body?.changeId);
+    else if (r.body?.code === "stale") onStale();
+    else setError(r.error);
+  };
+  return (
+    <li className="fix">
+      <div className="fix-head">
+        <b>{s.reason}</b>
+        <span className="badge">
+          Last {s.days} days · {s.calls} calls
+        </span>
+      </div>
+      {first && (
+        <p>
+          Move {providerName(first.provider)} {modelName(first.model)} to first place for {s.role}.
+        </p>
+      )}
+      <RouteDiff diff={[{ role: s.role, before: s.before, after: s.after }]} />
+      <p className="muted small-print">Expected effect: fewer failed first tries. We'll check back after 8 {s.role} calls.</p>
+      {blocked && <p className="notice">{blocked}</p>}
+      {error && (
+        <p className="idea-error" role="alert">
+          {error}
+        </p>
+      )}
+      <div className="fix-actions">
+        {confirm ? (
+          <>
+            <span>Change the {s.role} route?</span>
+            <button type="button" className="small approve" autoFocus disabled={busy || !!blocked} aria-label={"Yes, apply: " + s.reason} onClick={apply}>
+              {busy ? <Loader2 size={14} className="spin" aria-hidden="true" /> : <Check size={14} aria-hidden="true" />} Yes, apply
+            </button>
+            <button type="button" className="ghost small" disabled={busy} onClick={() => close()}>
+              Cancel
+            </button>
+          </>
+        ) : (
+          <>
+            <button ref={trigger} type="button" className="small approve" disabled={!!blocked} aria-label={"Apply…: " + s.reason} onClick={open}>
+              <Wrench size={14} aria-hidden="true" /> Apply…
+            </button>
+            <button type="button" className="ghost small" aria-label={"Not now: " + s.reason} onClick={dismiss}>
+              Not now
+            </button>
+          </>
+        )}
+      </div>
+    </li>
+  );
+}
+
+function Suggestions({ health, dirty }: { health: Health; dirty: boolean }) {
+  const [dismissed, setDismissed] = useState(loadDismissed);
+  const [applied, setApplied] = useState<{ changeId?: string; role: string } | null>(null);
+  const [changed, setChanged] = useState("");
+  const list: any[] = (health.data?.suggestions || []).filter((s: any) => !dismissed.includes(s.id)).slice(0, 3);
+  if (!list.length && !applied && !changed) return null;
+  const blocked = dirty ? "Save or discard your route edits first." : movedText(health.data?.route);
+  const dismiss = (id: string) => {
+    const next = [...dismissed, id].slice(-50);
+    setDismissed(next);
+    try {
+      localStorage.setItem(DISMISSED, JSON.stringify(next));
+    } catch {}
+  };
+  return (
+    <section className="card fixes" aria-label="Routing suggestions">
+      <h2 className="card-title">
+        <Route size={16} aria-hidden="true" /> Routing suggestions <small>{list.length || ""}</small>
+      </h2>
+      <p className="muted small-print">Based on the last 7 days of advisor calls, whatever time window is picked above.</p>
+      {applied && <Applied changeId={applied.changeId} after={`8 ${applied.role} calls`} />}
+      {changed && (
+        <p className="notice" role="status">
+          {changed}
+        </p>
+      )}
+      <ul className="fix-list">
+        {list.map((s) => (
+          <Suggestion
+            key={s.id}
+            s={s}
+            blocked={blocked}
+            base={health.data.base}
+            dismiss={() => dismiss(s.id)}
+            onStale={() => {
+              setChanged(`The ${s.role} route changed. Showing the new suggestion.`);
+              health.reload();
+            }}
+            onApplied={(changeId) => {
+              setChanged("");
+              setApplied({ changeId, role: s.role });
+              emitChanged("route", "suggestions");
+            }}
+          />
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+function Recommendations({ days, health, advisors, dirty, openSession }: { days: number; health: Health; advisors: boolean; dirty: boolean; openSession: (k: string) => void }) {
   const data = useRightsize(days);
   const t = data?.totals;
   return (
-    <div className="models-page">
-      <PageHeader
-        title="Models"
-        actions={
-          <span className="seg" role="group" aria-label="Time window">
-            {[7, 30, 90].map((d) => (
-              <button key={d} type="button" aria-pressed={days === d} onClick={() => setDays(d)}>
-                {d} days
-              </button>
-            ))}
-          </span>
-        }
-        subtitle="Work that a smaller model could have done: quick questions, reading, searching and one-file fixes that ran on a top-tier model."
-      />
+    <>
       {!data ? (
         <p className="empty-line">Reading your session logs… the first pass can take a minute.</p>
       ) : data.error ? (
@@ -320,6 +480,7 @@ export function ModelsPage({ openSession }: { openSession: (k: string) => void }
             </div>
           </div>
           <Fixes days={days} />
+          {advisors && <Suggestions health={health} dirty={dirty} />}
           <h2 className="section-h">Details</h2>
           <div className="rs-pair">
             <section className="card" aria-label="Subagents">
@@ -384,6 +545,94 @@ export function ModelsPage({ openSession }: { openSession: (k: string) => void }
           </details>
         </>
       )}
+    </>
+  );
+}
+
+const TABS = [
+  ["recommendations", "Recommendations", "What to change so work runs on a model that fits it."],
+  ["routing", "Routing", "Which models each advisor tries, in order, and how that is going."],
+  ["changes", "Changes", "Everything you changed, and what happened afterwards."],
+] as const;
+export type ModelsTab = (typeof TABS)[number][0];
+export const modelsHash = (tab: ModelsTab) => (tab === "recommendations" ? "models" : "models/" + tab);
+
+// `advisors` is null until /settings has answered.
+export function ModelsPage({ openSession, tab, changeId, advisors }: { openSession: (k: string) => void; tab: ModelsTab; changeId: string; advisors: boolean | null }) {
+  const [days, setDays] = useState(30);
+  const [dirty, setDirty] = useState(false);
+  const tabs = TABS.filter(([id]) => id !== "routing" || advisors !== false);
+  const active = tabs.some(([id]) => id === tab) ? tab : "recommendations";
+  // A panel mounts on its first visit and stays, so an unsaved route draft survives tab switches.
+  const visited = useRef(new Set<ModelsTab>());
+  visited.current.add(active);
+  const health = useHealth(days, advisors !== false);
+  const changes = useChanges(visited.current.has("routing") || visited.current.has("changes"));
+  // The list can be out of date (changed in another tab, by hand or by auto-route):
+  // read it again on every return to it and on every deep link. The first visit loads by itself.
+  const loaded = useRef(false);
+  useEffect(() => {
+    if (active === "recommendations") return;
+    if (loaded.current) changes.reload();
+    loaded.current = true;
+  }, [active, changeId]);
+  const select = (next: ModelsTab) => (location.hash = modelsHash(next));
+  const keys = (e: React.KeyboardEvent) => {
+    const rtl = getComputedStyle(e.currentTarget).direction === "rtl";
+    const i = tabs.findIndex(([id]) => id === active);
+    const step = e.key === "ArrowRight" ? (rtl ? -1 : 1) : e.key === "ArrowLeft" ? (rtl ? 1 : -1) : 0;
+    const j = step ? i + step : e.key === "Home" ? 0 : e.key === "End" ? tabs.length - 1 : null;
+    if (j === null) return;
+    e.preventDefault();
+    const next = tabs[(j + tabs.length) % tabs.length][0];
+    select(next);
+    setTimeout(() => document.getElementById("mtab-" + next)?.focus(), 0);
+  };
+  const panel = (id: ModelsTab, content: () => React.ReactNode) =>
+    tabs.some(([t]) => t === id) && (
+      <div className="tabpanel" id={"mpanel-" + id} role="tabpanel" aria-labelledby={"mtab-" + id} hidden={active !== id}>
+        {visited.current.has(id) && content()}
+      </div>
+    );
+  return (
+    <div className="models-page models-hub">
+      <PageHeader
+        title="Models"
+        actions={
+          active !== "changes" && (
+            <span className="seg" role="group" aria-label="Time window">
+              {[7, 30, 90].map((d) => (
+                <button key={d} type="button" aria-pressed={days === d} onClick={() => setDays(d)}>
+                  {d} days
+                </button>
+              ))}
+            </span>
+          )
+        }
+        subtitle={TABS.find(([id]) => id === active)![2]}
+      />
+      <div className="tabbar" role="tablist" aria-label="Model sections" onKeyDown={keys}>
+        {tabs.map(([id, name]) => (
+          <button key={id} id={"mtab-" + id} type="button" role="tab" aria-selected={active === id} aria-controls={"mpanel-" + id} tabIndex={active === id ? 0 : -1} onClick={() => select(id)}>
+            {name}
+            {id === "routing" && dirty && (
+              <>
+                <i className="tab-dot accent" aria-hidden="true" />
+                <span className="sr-only">unsaved changes</span>
+              </>
+            )}
+          </button>
+        ))}
+      </div>
+      {panel("recommendations", () => (
+        <Recommendations days={days} health={health} advisors={advisors !== false} dirty={dirty} openSession={openSession} />
+      ))}
+      {panel("routing", () => (
+        <RoutingPanel health={health} changes={changes} onDirty={setDirty} />
+      ))}
+      {panel("changes", () => (
+        <ChangesPanel changes={changes} focus={active === "changes" ? changeId : ""} routing={advisors !== false} seeRecommendations={() => select("recommendations")} />
+      ))}
     </div>
   );
 }

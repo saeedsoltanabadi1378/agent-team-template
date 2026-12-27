@@ -1,0 +1,14 @@
+{
+  "id": "change:c_fix_hurting:hurting",
+  "kind": "check-in",
+  "changeKind": "fix",
+  "severity": "warn",
+  "change": "c_fix_hurting",
+  "canUndo": true,
+  "source": "Mission Control",
+  "t": 1798189200000,
+  "title": "A recent change may be hurting",
+  "detail": "haiku for reviewer subagents: ship rate 83% → 58% over 12 sessions.",
+  "session": null,
+  "announced": false
+}

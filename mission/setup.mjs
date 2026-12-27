@@ -131,7 +131,7 @@ export function run(bin, args, { timeout = 20000, input = null, cwd } = {}) {
 
 // ---- Sign-in status. Only yes/no and the method are kept: never an email or account name. ----
 const AUTH_NO = /not logged in|not signed in|no credentials|please (?:log ?in|sign in)|unauthori[sz]ed|login required|logged out/i;
-export function readStatus(id, { code, out, error }) {
+export function readStatus(id, { code, out, error }, { opencodeProvider = "nvidia" } = {}) {
   if (error) return { state: "unknown", detail: "Could not run the status check." };
   const text = String(out || "");
   if (id === "claude") {
@@ -143,9 +143,11 @@ export function readStatus(id, { code, out, error }) {
     } catch {}
   }
   if (id === "opencode") {
-    if (code === 0 && /nvidia/i.test(text)) return { state: "ok", detail: "NVIDIA provider connected" };
-    if (code === 0) return { state: "signin", detail: "No NVIDIA provider yet" };
-    return { state: "unknown", detail: "OpenCode didn't report its providers. Open OpenCode and check the NVIDIA provider is added." };
+    const name = opencodeProvider === "nvidia" ? "NVIDIA" : opencodeProvider;
+    const listed = new RegExp("\\b" + opencodeProvider.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "\\b", "i");
+    if (code === 0 && listed.test(text)) return { state: "ok", detail: `${name} provider connected` };
+    if (code === 0) return { state: "signin", detail: `No ${name} provider yet. Add its API key in Settings → Providers & keys.` };
+    return { state: "unknown", detail: `OpenCode didn't report its providers. Add the ${name} key in Settings → Providers & keys.` };
   }
   if (AUTH_NO.test(text)) return { state: "signin", detail: "Not signed in" };
   if (code === 0) return { state: "ok", detail: id === "codex" ? (/chatgpt/i.test(text) ? "Signed in (ChatGPT)" : /api key/i.test(text) ? "Signed in (API key)" : "Signed in") : "Signed in" };
@@ -159,7 +161,12 @@ export async function checkCli(cli, home = homedir(), { find = which, exec = run
   if (!bin) return { ...base, state: "missing", detail: "Not installed", path: null, version: null };
   const [ver, status] = await Promise.all([exec(bin, ["--version"], { timeout: 10000 }), exec(bin, cli.status, { timeout: 20000 })]);
   const version = ver.code === 0 ? (String(ver.out).match(/\d+\.\d+[\w.+-]*/) || [null])[0] : null;
-  return { ...base, path: tilde(bin, home), version, ...readStatus(cli.id, status) };
+  let opencodeProvider = "nvidia";
+  try {
+    const v = JSON.parse(fs.readFileSync(modelsPath(home), "utf8"))?.opencode_provider;
+    if (typeof v === "string" && /^[\w.-]{1,60}$/.test(v)) opencodeProvider = v;
+  } catch {}
+  return { ...base, path: tilde(bin, home), version, ...readStatus(cli.id, status, { opencodeProvider }) };
 }
 
 // ---- Prerequisites ----
@@ -331,7 +338,7 @@ export function writeRoutes(home, signedIn, { route = routing, save = saveModels
     existing = JSON.parse(fs.readFileSync(file, "utf8"));
     fs.copyFileSync(file, file + ".bak");
   } catch {}
-  return save({ codex_model: existing.codex_model ?? null, opencode_model: existing.opencode_model ?? null, roles: p.roles }, home);
+  return save({ codex_model: existing.codex_model ?? null, opencode_model: existing.opencode_model ?? null, roles: p.roles }, home, undefined, { source: "setup" });
 }
 
 // ---- Coordinator check: a dry run, then (only when asked) one real advisor call ----

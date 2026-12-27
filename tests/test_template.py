@@ -5,6 +5,7 @@ import io
 import json
 from pathlib import Path
 import re
+import subprocess
 import sqlite3
 import tempfile
 import unittest
@@ -32,7 +33,15 @@ class TemplateHygieneTests(unittest.TestCase):
             re.compile(("nv" + "api-") + r"[a-zA-Z0-9_-]{12,}"),
         ]
         skip_parts = {"node_modules", ".git", "__pycache__"}
-        for path in REPO_ROOT.rglob("*"):
+        # Everything git would publish: tracked files plus new files that aren't ignored. Ignored local
+        # folders (.agents/plans, build output) never leave the machine. Without git, scan the tree.
+        try:
+            listed = subprocess.run(["git", "-C", str(REPO_ROOT), "ls-files", "-co", "--exclude-standard", "-z"],
+                                    capture_output=True, check=True, timeout=60).stdout.decode("utf-8").split("\0")
+            paths = [REPO_ROOT / p for p in listed if p]
+        except (OSError, subprocess.SubprocessError):
+            paths = list(REPO_ROOT.rglob("*"))
+        for path in paths:
             if any(p in skip_parts for p in path.parts) or not path.is_file():
                 continue
             if path.resolve() == Path(__file__).resolve():
@@ -174,6 +183,58 @@ class AdvisorRoutingTests(unittest.TestCase):
         with contextlib.redirect_stderr(io.StringIO()):
             with self.assertRaises(SystemExit):
                 self.adv.main(["--coordinator", "claude"])
+
+    def test_custom_roles_and_small_task_settings_from_models_json(self):
+        skills = Path(self._tmp.name) / "skills"
+        (skills / "my-security-review").mkdir(parents=True)
+        (skills / "my-security-review" / "SKILL.md").write_text(
+            "---\nname: my-security-review\ndescription: x\n---\nCheck for injection.", encoding="utf-8")
+        self.models_file.write_text(json.dumps({
+            "opencode_provider": "openrouter",
+            "opencode_model": "qwen/qwen3-coder",
+            "custom_roles": {"security": {"skill": "my-security-review", "task": "Find security issues."},
+                             "review": {"skill": "evil", "task": "built-in names can't be replaced"},
+                             "bad name!": {"skill": "x"}},
+            "roles": {"security": [{"provider": "codex", "model": None}, {"provider": "claude", "model": "opus"}]},
+            "role_options": {"security": {"small": "small", "small_chain": [{"provider": "opencode", "model": None},
+                                                                             {"provider": "claude", "model": "haiku"}]},
+                             "research": {"small": "never"}, "qa": {"small": "never"}},
+        }), encoding="utf-8")
+        self.assertEqual(self.adv.all_roles()[-1], "security")
+        self.assertNotIn("bad name!", self.adv.all_roles())
+        self.assertEqual(self.adv.role_skill_dir("review"), "team-reviewer")
+        self.assertEqual(self.adv.plan_candidates("security", "antigravity"), [("codex", self.adv.codex_model()), ("claude", "opus")])
+        self.assertEqual(self.adv.plan_candidates("security", "codex", small=True),
+                         [("opencode", "qwen/qwen3-coder"), ("claude", "haiku")])
+        self.assertEqual(self.adv.plan_candidates("research", "antigravity", small=True), [("claude", "sonnet"), ("codex", self.adv.codex_model())])
+        self.assertEqual(self.adv.plan_candidates("qa", "antigravity")[0][0], "claude")
+
+        calls, prompts = [], []
+        orig = self.adv.consult
+        self.adv.consult = lambda p, m, pr: calls.append((p, m)) or prompts.append(pr) or (0, "ok", "")
+        try:
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                rc = self.adv.route("security", "brief", "codex", small=True, skills_dir=str(skills))
+        finally:
+            self.adv.consult = orig
+        self.assertEqual((rc, calls), (0, [("opencode", "qwen/qwen3-coder")]))
+        self.assertIn("Check for injection.", prompts[0])
+        self.assertIn("Find security issues.", prompts[0])
+        rows = [json.loads(l) for l in self.dispatch_log.read_text(encoding="utf-8").splitlines()]
+        self.assertEqual((rows[-1]["role"], rows[-1]["model"]), ("security", "openrouter/qwen/qwen3-coder"))
+
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            self.adv.main(["--routing-json"])
+        data = json.loads(out.getvalue())
+        self.assertEqual(data["opencode_provider"], "openrouter")
+        sec = data["roles"]["security"]
+        self.assertEqual((sec["custom"], sec["skill"], sec["light"], sec["light_default"]), (True, "my-security-review", "small", None))
+        self.assertEqual(sec["small_chain"], [["opencode", None], ["claude", "haiku"]])
+        self.assertIsNone(data["roles"]["research"]["light"])
+        # A custom role is a valid CLI choice, also next to a project's allowed_roles.
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(self.adv.main(["security", "--coordinator", "claude", "--dry-run"], allowed_roles=("qa",)), 0)
 
     def test_qa_auto_opencode_first_then_failover(self):
         rc, calls, _, _ = self._run_case("qa", "antigravity", responses={"opencode": (429, "", "rate limit")})

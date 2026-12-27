@@ -7,6 +7,8 @@ Works across Windows/macOS/Linux, any repository, and any coordinator
   automatically fall back to the subscription providers on any failure.
 - Heavy roles (design, review, architecture, and standard research/implement/backend/frontend) stay on
   Antigravity / Claude Code / Codex subscriptions.
+models.json (TEAM_MODELS_FILE) can change every chain, add custom roles backed by any installed skill
+("custom_roles"), and set per role when small tasks apply and which providers/models they use ("role_options").
 """
 import argparse
 import base64
@@ -85,22 +87,96 @@ def load_models():
     return data
 
 
-def role_candidates(role, models=None):
-    """Ordered (provider, model) subscription chain for a role: models.json "roles" entry or the built-in one."""
-    chain = ((load_models() if models is None else models).get("roles") or {}).get(role)
-    if chain is None:
-        return list(roles[role][0])
+ROLE_NAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,40}")
+SKILL_NAME = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
+LIGHT_MODES = ("never", "small", "always")
+DEFAULT_CUSTOM_CHAIN = [("claude", "sonnet"), ("codex", None)]
+
+
+def custom_roles(models=None):
+    """User-added advisor roles from models.json "custom_roles": {role: {skill, task}}.
+
+    The skill is the full folder name of an installed skill (e.g. "my-security-review"). Built-in names
+    can't be replaced here; change their chain under "roles" instead."""
+    raw = (load_models() if models is None else models).get("custom_roles")
+    out = {}
+    for role, info in (raw.items() if isinstance(raw, dict) else ()):
+        if role in roles or not ROLE_NAME.fullmatch(str(role)) or not isinstance(info, dict):
+            continue
+        skill = str(info.get("skill") or "").strip()
+        if not SKILL_NAME.fullmatch(skill) or len(skill) > 64:
+            print(f"warning: models.json custom role {role!r} needs a valid skill folder name; ignored",
+                  file=sys.stderr)
+            continue
+        task = str(info.get("task") or "").strip()[:400] or "Give concise, concrete advice for this task."
+        out[role] = {"skill": skill, "task": task}
+    return out
+
+
+def all_roles(models=None):
+    """Built-in role names, then custom ones."""
+    return list(roles) + [r for r in custom_roles(models) if r not in roles]
+
+
+def role_task(role, models=None):
+    return roles[role][1] if role in roles else custom_roles(models)[role]["task"]
+
+
+def role_skill_dir(role, skill_map=None, skill_prefix="team-", models=None):
+    """Folder name of the skill whose instructions brief this role."""
+    if role in roles or (skill_map and role in skill_map):
+        return skill_prefix + (skill_map or SKILLS)[role]
+    return custom_roles(models)[role]["skill"]
+
+
+def _options(role, models=None):
+    opts = ((load_models() if models is None else models).get("role_options") or {})
+    opts = opts.get(role) if isinstance(opts, dict) else None
+    return opts if isinstance(opts, dict) else {}
+
+
+def light_mode(role, models=None):
+    """When a role tries its small-task chain first: never, with --small, or always."""
+    mode = _options(role, models).get("small")
+    if mode in LIGHT_MODES:
+        return mode
+    return "always" if role in LIGHT_ROLES_ALWAYS else "small" if role in LIGHT_ROLES_SMALL else "never"
+
+
+def _chain(role, chain, allowed, label):
     out = []
     for item in chain if isinstance(chain, list) else [None]:
         name = ALIASES.get(str(item.get("provider", "")).lower(), str(item.get("provider", "")).lower()) \
             if isinstance(item, dict) else None
         model = item.get("model") if isinstance(item, dict) else None
-        if name not in SUBSCRIPTIONS or not (model is None or (isinstance(model, str) and model.strip())):
-            print(f"warning: models.json role {role!r} has an invalid entry {item!r}; using the built-in chain",
+        if name not in allowed or not (model is None or (isinstance(model, str) and model.strip())):
+            print(f"warning: models.json {label} {role!r} has an invalid entry {item!r}; using the default",
                   file=sys.stderr)
-            return list(roles[role][0])
+            return None
         out.append((name, model.strip() if model else None))
-    return out or list(roles[role][0])
+    return out or None
+
+
+def role_candidates(role, models=None):
+    """Ordered (provider, model) subscription chain for a role: models.json "roles" entry or the built-in one."""
+    models = load_models() if models is None else models
+    default = list(roles[role][0]) if role in roles else list(DEFAULT_CUSTOM_CHAIN)
+    chain = (models.get("roles") or {}).get(role)
+    if chain is None:
+        return default
+    return _chain(role, chain, SUBSCRIPTIONS, "role") or default
+
+
+def small_candidates(role, models=None):
+    """The small-task chain: role_options.<role>.small_chain (may include opencode), else OpenCode then the
+    role's normal chain."""
+    models = load_models() if models is None else models
+    custom = _options(role, models).get("small_chain")
+    if custom is not None:
+        chain = _chain(role, custom, set(PROVIDERS), "small chain of role")
+        if chain:
+            return chain
+    return [("opencode", None)] + role_candidates(role, models)
 
 
 def plan_candidates(role, coordinator, provider="auto", small=False):
@@ -108,11 +184,13 @@ def plan_candidates(role, coordinator, provider="auto", small=False):
     if provider == "opencode":
         candidates = [("opencode", None)]
     else:
-        candidates = role_candidates(role)
+        mode = light_mode(role)
         if provider == "auto" and coordinator != "opencode" and (
-            role in LIGHT_ROLES_ALWAYS or (small and role in LIGHT_ROLES_SMALL)
+            mode == "always" or (small and mode == "small")
         ):
-            candidates.insert(0, ("opencode", None))
+            candidates = small_candidates(role)
+        else:
+            candidates = role_candidates(role)
     planned = []
     for name, model in candidates:
         if provider == "auto" and name == coordinator:
@@ -130,15 +208,24 @@ def plan_candidates(role, coordinator, provider="auto", small=False):
 def routing_matrix(role_names=None, skill_map=None, skill_prefix="team-"):
     """Effective routing for dashboards: per role, the chain and the attempts for each coordinator."""
     path = models_file()
+    models = load_models()
     out = {"models_file": str(path) if path.is_file() else None, "coordinators": list(PROVIDERS),
-           "codex_model": codex_model(), "opencode_model": opencode_model(), "roles": {}}
-    for role in role_names or roles:
-        light = "always" if role in LIGHT_ROLES_ALWAYS else "small" if role in LIGHT_ROLES_SMALL else None
+           "codex_model": codex_model(), "opencode_model": opencode_model(),
+           "opencode_provider": opencode_provider(), "roles": {}}
+    names = list(role_names or roles)
+    names += [r for r in custom_roles(models) if r not in names]
+    for role in names:
+        mode = light_mode(role, models)
+        light = None if mode == "never" else mode
+        small_chain = _options(role, models).get("small_chain")
         out["roles"][role] = {
-            "skill": skill_prefix + (skill_map or SKILLS)[role],
-            "task": roles[role][1],
+            "skill": role_skill_dir(role, skill_map, skill_prefix, models),
+            "task": role_task(role, models),
+            "custom": role not in roles,
             "light": light,
-            "chain": [[n, m] for n, m in role_candidates(role)],
+            "light_default": "always" if role in LIGHT_ROLES_ALWAYS else "small" if role in LIGHT_ROLES_SMALL else None,
+            "chain": [[n, m] for n, m in role_candidates(role, models)],
+            "small_chain": [[n, m] for n, m in small_candidates(role, models)] if small_chain is not None else None,
             "plans": {c: {"normal": [[n, m] for n, m in plan_candidates(role, c)],
                           "small": [[n, m] for n, m in plan_candidates(role, c, small=True)] if light == "small" else None}
                       for c in PROVIDERS},
@@ -239,6 +326,14 @@ def opencode_cli():
     return which("opencode-cli", "opencode", Path.home() / ".local/bin/opencode-cli", Path.home() / ".local/bin/opencode")
 
 
+def opencode_provider():
+    """OpenCode provider id the light model is called through (models.json "opencode_provider", default nvidia)."""
+    configured = load_models().get("opencode_provider")
+    configured = configured.strip() if isinstance(configured, str) else ""
+    value = os.environ.get("TEAM_OPENCODE_PROVIDER") or configured or "nvidia"
+    return value if re.fullmatch(r"[\w.-]{1,60}", value) else "nvidia"
+
+
 def opencode_model():
     configured = load_models().get("opencode_model")
     configured = configured.strip() if isinstance(configured, str) else ""
@@ -276,7 +371,7 @@ def consult_opencode(model, prompt):
     svc = _read_opencode_service() or _wake_opencode_service()
     if not svc:
         return 1, "", "OpenCode service state missing; check opencode-cli"
-    body = json.dumps({"prompt": prompt, "model": {"providerID": "nvidia", "id": model}}).encode("utf-8")
+    body = json.dumps({"prompt": prompt, "model": {"providerID": opencode_provider(), "id": model}}).encode("utf-8")
     for attempt in range(2):
         url, password = svc
         token = base64.b64encode(f"opencode:{password}".encode("utf-8")).decode("ascii")
@@ -378,24 +473,30 @@ def _iso(t):
 
 def route(role, brief, coordinator, provider="auto", ticket="UNTICKETED", coordinator_exhausted=False,
           small=False, skills_dir=None, skill_prefix="team-", skill_map=None):
-    task = roles[role][1]
+    task = role_task(role)
     candidates = plan_candidates(role, coordinator, provider, small)
 
     skills_root = Path(skills_dir) if skills_dir else Path(__file__).resolve().parents[2]
-    skill_name = (skill_map or SKILLS)[role]
-    path = skills_root / (skill_prefix + skill_name) / "SKILL.md"
+    path = skills_root / role_skill_dir(role, skill_map, skill_prefix) / "SKILL.md"
+    if not path.is_file() and role not in roles:
+        # Custom roles may point at a skill installed for one host only.
+        for root in (Path.home() / ".agents" / "skills", Path.home() / ".claude" / "skills",
+                     Path.home() / ".codex" / "skills"):
+            if (root / role_skill_dir(role) / "SKILL.md").is_file():
+                path = root / role_skill_dir(role) / "SKILL.md"
+                break
     instructions = path.read_text(encoding="utf-8").split("---", 2)[2].strip()
     prompt = instructions + "\n" + task + " Use only supplied data. No tools, files or actions. Be concise. Data:\n" + brief
 
     sub_exhausted = 0
     for name, model in candidates:
         if name == "opencode":
-            print(f"{role}: opencode nvidia/{model} [coordinator={coordinator}]", file=sys.stderr)
+            print(f"{role}: opencode {opencode_provider()}/{model} [coordinator={coordinator}]", file=sys.stderr)
         else:
             print(f"{role}: {name} {model or '(default model)'} [coordinator={coordinator}]", file=sys.stderr)
 
         started = time.time()
-        shown = f"nvidia/{model}" if name == "opencode" else model
+        shown = f"{opencode_provider()}/{model}" if name == "opencode" else model
 
         def note(outcome, exit_code=None, _name=name, _model=shown, _start=started):
             record_dispatch(role=role, provider=_name, model=_model, coordinator=coordinator,
@@ -436,14 +537,14 @@ def route(role, brief, coordinator, provider="auto", ticket="UNTICKETED", coordi
                 if provider == "auto":
                     print("opencode: unavailable/not signed in; falling back", file=sys.stderr)
                     continue
-                print("opencode: not signed in / NVIDIA key missing in OpenCode", file=sys.stderr)
+                print(f"opencode: not signed in / {opencode_provider()} key missing in OpenCode", file=sys.stderr)
                 return 1
             if code or not reply:
                 detail = f"exit {code}" if code else "empty reply"
                 if provider == "auto":
                     print(f"opencode: unavailable/failed ({detail}); falling back", file=sys.stderr)
                     continue
-                print(f"opencode: failed ({detail}); check OpenCode/NVIDIA provider", file=sys.stderr)
+                print(f"opencode: failed ({detail}); check the OpenCode {opencode_provider()} provider", file=sys.stderr)
                 return 1
             print(reply)
             return 0
@@ -489,7 +590,8 @@ def main(argv=None, default_skills_dir=None, default_skill_prefix="team-",
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("role", nargs="?", choices=allowed_roles or roles)
+    parser.add_argument("role", nargs="?", choices=(list(allowed_roles) + [r for r in custom_roles() if r not in allowed_roles])
+                        if allowed_roles else all_roles())
     parser.add_argument("--coordinator", type=str.lower, choices=PROVIDERS + tuple(ALIASES),
                         help="host running this workflow; default: $TEAM_COORDINATOR or auto-detect")
     parser.add_argument("--provider", type=str.lower, choices=("auto",) + PROVIDERS + tuple(ALIASES),
@@ -500,7 +602,7 @@ def main(argv=None, default_skills_dir=None, default_skill_prefix="team-",
                         action="store_true",
                         help="coordinator's own subscription has no worker left (enables paid Sonnet fallback)")
     parser.add_argument("--small", action="store_true",
-                        help="Route light research/implement/backend/frontend drafts to OpenCode (NVIDIA) first; qa always tries it first in auto mode")
+                        help="Use the role's small-task chain (default: OpenCode first) when its small mode allows it; qa always does in auto mode")
     parser.add_argument("--routing-json", action="store_true",
                         help="Print every role's effective routing for every coordinator as JSON, then exit (no calls)")
     parser.add_argument("--dry-run", action="store_true",
@@ -511,7 +613,7 @@ def main(argv=None, default_skills_dir=None, default_skill_prefix="team-",
                         help="Override role skill directory prefix (e.g. team-)")
     args = parser.parse_args(argv)
     if args.routing_json:
-        print(json.dumps(routing_matrix(allowed_roles or tuple(roles), skill_map, args.skill_prefix)))
+        print(json.dumps(routing_matrix(allowed_roles or tuple(roles), skill_map, args.skill_prefix)))  # custom roles added inside
         return 0
     if not args.role:
         parser.error("the following arguments are required: role")
@@ -526,7 +628,7 @@ def main(argv=None, default_skills_dir=None, default_skill_prefix="team-",
         print(f"{args.role} [coordinator={coordinator}, provider={provider}, small={args.small}] models: {source}")
         planned = plan_candidates(args.role, coordinator, provider, args.small)
         for n, (name, model) in enumerate(planned, 1):
-            shown = f"nvidia/{model}" if name == "opencode" else (model or "(host default model)")
+            shown = f"{opencode_provider()}/{model}" if name == "opencode" else (model or "(host default model)")
             print(f"  {n}. {name} {shown}")
         if not planned:
             print("  (none: no external advisor for this role; the coordinator uses its native workers)")

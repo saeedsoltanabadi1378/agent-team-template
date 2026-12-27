@@ -1,7 +1,10 @@
-// Browser smoke check for the dashboard. Start the server first (npm start),
-// then run: node verify.mjs  (BROWSER_CHANNEL=msedge to use Edge).
+// Browser smoke check for the dashboard. Start the server first, with
+// MISSION_READONLY=1 (or a temporary home) so nothing is written, then run: node verify.mjs  (BROWSER_CHANNEL=msedge to use Edge).
 import { chromium } from "playwright";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+// The API contract's example bodies double as mock responses.
+const fixture = (name) => JSON.parse(readFileSync(new URL("./fixtures/" + name + ".json", import.meta.url), "utf8"));
 const port = process.env.MISSION_PORT || 4178;
 const base = "http://127.0.0.1:" + port;
 const b = await chromium.launch({
@@ -15,9 +18,12 @@ try {
   // The Report is the home page.
   await p.waitForFunction(() => location.hash === "#report");
   const nav = p.locator(".sidebar-nav"); // "Set up", the brand and the footer sit outside it
-  assert.deepEqual((await nav.locator("button").allInnerTexts()).map((t) => t.trim()), ["Report", "Sessions", "Tickets", "Skills", "Models", "Advisors"]);
+  assert.deepEqual((await nav.locator("button").allInnerTexts()).map((t) => t.trim()), ["Report", "Sessions", "Skills", "Models"]);
   await p.locator(".report-page h1").waitFor({ timeout: 8000 });
   await p.locator('.report-page [aria-label="Report summary"], .report-page .onboarding').first().waitFor({ timeout: 120000 });
+  // AI analysis sits on the Report when the AI CLIs are enabled (it only runs on request).
+  if (await p.locator('.report-page [aria-label="Report summary"]').count())
+    assert((await p.getByRole("region", { name: "AI analysis" }).count()) <= 1);
   if (await p.locator(".report-page .report-table, .report-page .outcome-bar").count()) {
     await p.getByRole("button", { name: "Kind of task" }).click();
     assert.equal(await p.locator(".report-table thead th").first().innerText(), "Kind of task");
@@ -25,13 +31,13 @@ try {
   // Settings opens, shows its sections, and closes.
   await p.locator(".sidebar").getByRole("button", { name: "Settings" }).click();
   await p.locator("dialog.settings h3").first().waitFor({ timeout: 8000 });
-  assert.deepEqual((await p.locator("dialog.settings h3").allInnerTexts()).map((t) => t.trim()), ["Notifications", "Privacy", "Usage limits", "Setup"]);
+  assert.deepEqual((await p.locator("dialog.settings h3").allInnerTexts()).map((t) => t.trim()), ["Notifications", "Providers & keys", "Privacy", "Usage limits", "Setup"]);
   await p.keyboard.press("Escape");
   await nav.getByRole("button", { name: "Sessions" }).click();
   const sessions = p.locator(".session-list");
   await sessions.locator("button").first().waitFor({ timeout: 8000 });
   await p.locator(".tabbar").waitFor({ timeout: 8000 });
-  assert.deepEqual((await p.locator(".tabbar [role=tab]").allInnerTexts()).map((t) => t.trim()), ["Overview", "Activity"]);
+  assert.deepEqual((await p.locator(".tabbar [role=tab]").allInnerTexts()).map((t) => t.trim()), ["Overview", "Plan & decisions", "Activity"]);
   // Search filters the session list.
   const initial = await sessions.locator('[aria-current="page"]').getAttribute("data-session");
   await p.getByLabel("Find session").fill(initial);
@@ -43,10 +49,10 @@ try {
     assert.equal(await p.locator("dialog h3").innerText(), "Run history");
     await p.keyboard.press("Escape");
   }
+  await p.getByRole("tab", { name: "Plan & decisions" }).click();
+  await p.locator(".plan-panel, .tabpanel .empty-line").first().waitFor({ timeout: 10000 });
   await p.getByRole("tab", { name: "Activity" }).click();
   await p.locator(".rows").waitFor();
-  await nav.getByRole("button", { name: "Tickets" }).click();
-  await p.waitForFunction(() => location.hash.startsWith("#ticket"));
   // Skills: approving a suggestion posts it (mocked here so no files are written).
   await nav.getByRole("button", { name: "Skills" }).click();
   await p.waitForFunction(() => location.hash === "#skills");
@@ -55,7 +61,14 @@ try {
   // Existing-skill tips are listed with copyable instructions.
   await p.getByRole("region", { name: "Tips for your skills" }).waitFor();
   const tips = p.locator('[aria-label="Tips for your skills"] .tip');
-  if (await tips.count()) assert(await tips.first().getByRole("button", { name: "Copy instruction" }).count());
+  if (await tips.count()) {
+    assert(await tips.first().getByRole("button", { name: "Copy instruction" }).count());
+    // Apply… opens an editable instruction with a target file; Cancel closes it (nothing is written).
+    await tips.first().getByRole("button", { name: "Apply…" }).click();
+    await tips.first().locator(".apply-box select option").first().waitFor({ state: "attached", timeout: 8000 });
+    await tips.first().locator(".apply-box").getByRole("button", { name: "Cancel" }).click();
+    assert.equal(await tips.first().locator(".apply-box").count(), 0);
+  }
   const approve = p.getByRole("button", { name: "Approve & add" }).first();
   if (await approve.count()) {
     let posted = null;
@@ -116,9 +129,10 @@ try {
     await fixes.getByRole("button", { name: "Undo" }).first().waitFor();
     await p.unroute("**/models/fixes/apply");
   }
-  // Advisors: editing a model enables Save; Discard restores it (nothing is saved here).
-  await nav.getByRole("button", { name: "Advisors" }).click();
-  await p.waitForFunction(() => location.hash === "#advisors");
+  // Routing: a tab of Models. Editing a model enables Save; Discard restores it (nothing is saved here).
+  const tab = (name) => p.getByRole("tab", { name });
+  await tab("Routing").click();
+  await p.waitForFunction(() => location.hash === "#models/routing");
   const model = p.locator(".route-card .model-input").first();
   await model.waitFor({ timeout: 20000 });
   const before = await model.inputValue();
@@ -127,6 +141,115 @@ try {
   await p.getByRole("button", { name: "Discard" }).click();
   assert.equal(await model.inputValue(), before);
   assert(!(await p.getByRole("button", { name: "Save" }).isEnabled()));
+  // The draft survives switching tabs.
+  await model.fill("verify-model");
+  await tab("Recommendations").click();
+  await p.waitForFunction(() => location.hash === "#models");
+  await fixes.waitFor();
+  await tab("Routing").click();
+  assert.equal(await model.inputValue(), "verify-model");
+  assert(await p.getByRole("button", { name: "Save" }).isEnabled());
+  await p.getByRole("button", { name: "Discard" }).click();
+  // Small tasks: each role has a mode; picking models for small tasks makes the draft dirty.
+  const small = p.locator(".route-card .route-small select").first();
+  await small.waitFor();
+  await small.selectOption((await small.inputValue()) === "always" ? "never" : "always");
+  assert(await p.getByRole("button", { name: "Save" }).isEnabled());
+  // Adding a skill to the advisor team adds a role card to the draft (Discard drops it).
+  await p.getByRole("button", { name: "Add a skill to the advisor team" }).click();
+  const addRole = p.getByRole("region", { name: "Add advisor role" });
+  await addRole.locator("select option").nth(1).waitFor({ state: "attached", timeout: 20000 });
+  const cards = await p.locator(".route-card").count();
+  await addRole.locator("select").selectOption({ index: 1 });
+  await addRole.getByLabel("Role name").fill("verify-role");
+  await addRole.getByRole("button", { name: "Add role" }).click();
+  assert.equal(await p.locator(".route-card").count(), cards);
+  await p.getByRole("region", { name: "verify-role" }).or(p.locator('.route-card:has(small:text-is("verify-role"))')).first().waitFor();
+  await p.getByRole("button", { name: "Discard" }).click();
+  assert.equal(await p.locator('.route-card:has(small:text-is("verify-role"))').count(), 0);
+  // The old Advisors link lands on the Routing tab.
+  await p.evaluate(() => (location.hash = "report"));
+  await p.locator(".report-page h1").waitFor();
+  await p.evaluate(() => (location.hash = "advisors"));
+  await p.waitForFunction(() => location.hash === "#models/routing");
+  await model.waitFor({ timeout: 20000 });
+  assert(await model.isVisible());
+
+  // From here the history, health and check-ins are mocked, and every other write is aborted.
+  const posted = {};
+  const unexpected = [];
+  const reply = (body) => ({ status: 200, contentType: "application/json", body: JSON.stringify(body) });
+  await p.route("**/*", (route) => {
+    const request = route.request();
+    // The Set up page previews routes with a POST that writes nothing.
+    const preview = request.url().endsWith("/setup/routes") && !request.postDataJSON()?.write;
+    if (request.method() === "GET" || preview) return route.fallback();
+    unexpected.push(request.url());
+    return route.abort();
+  });
+  const history = fixture("changes");
+  await p.route(/\/changes(\?scan=0)?$/, (route) => route.fulfill(reply(history)));
+  for (const what of ["keep", "undo"])
+    await p.route("**/changes/" + what, (route) => {
+      posted[what] = route.request().postDataJSON();
+      route.fulfill(reply(fixture("changes-" + what).success.body));
+    });
+  await p.route("**/advisors/health*", (route) => route.fulfill(reply(fixture("advisors-health"))));
+  await p.route("**/attention", (route) =>
+    route.fulfill(
+      reply({
+        checked: Date.now(),
+        warnings: [],
+        items: [fixture("attention-check-in")],
+      }),
+    ),
+  );
+  await p.evaluate(() => (location.hash = "models"));
+  await p.reload();
+  // Routing suggestions: Apply asks first.
+  const suggestions = p.getByRole("region", { name: "Routing suggestions" });
+  await suggestions.getByRole("button", { name: "Apply…" }).first().click({ timeout: 180000 });
+  await suggestions.getByRole("button", { name: "Yes, apply" }).waitFor();
+  await suggestions.getByRole("button", { name: "Cancel" }).click();
+  await tab("Routing").click();
+  await p.locator(".route-health").first().waitFor({ timeout: 20000 });
+  // Changes: verdicts, the confirm before Undo, Keep and Undo post the id.
+  await tab("Changes").click();
+  await p.waitForFunction(() => location.hash === "#models/changes");
+  const changes = p.getByRole("region", { name: "Changes", exact: true });
+  await changes.locator(".change").first().waitFor();
+  assert.equal(await changes.locator(".change").count(), history.changes.length);
+  for (const verdict of ["Helping", "Hurting", "No clear change yet"]) assert(await changes.getByText(verdict, { exact: true }).count(), "no badge " + verdict);
+  await p.evaluate(() => (location.hash = "models/changes/c_fix_hurting"));
+  await p.waitForFunction(() => document.activeElement?.id === "change-head-c_fix_hurting");
+  const hurting = changes.locator("#change-body-c_fix_hurting");
+  await hurting.getByRole("button", { name: "Undo…" }).click();
+  await hurting.getByRole("button", { name: "Cancel" }).click();
+  assert.equal(posted.undo, undefined);
+  await hurting.getByRole("button", { name: "Keep" }).click();
+  await p.waitForFunction(() => document.querySelector(".changes [role=status]")?.textContent === "Change kept");
+  assert.deepEqual(posted.keep, { id: "c_fix_hurting" });
+  await changes.locator("#change-head-c_route_suggestion").click();
+  const route = changes.locator("#change-body-c_route_suggestion");
+  await route.getByRole("button", { name: "Undo…" }).click();
+  await route.getByRole("button", { name: "Yes, undo" }).click();
+  await p.waitForFunction(() => document.querySelector(".changes [role=status]")?.textContent === "Change undone");
+  assert.equal(posted.undo.id, "c_route_suggestion");
+  await changes.getByRole("button", { name: /^Routes \d/ }).click();
+  assert.equal(await changes.locator(".change").count(), history.changes.filter((c) => c.kind === "route").length);
+  // The Report lists at most three of the latest results.
+  await p.evaluate(() => (location.hash = "report"));
+  const strip = p.getByRole("region", { name: "Since your last changes" });
+  await strip.waitFor({ timeout: 120000 });
+  const links = await strip.locator("li a").count();
+  assert(links >= 1 && links <= 3, "strip has " + links + " links");
+  // A check-in in the drawer opens its change.
+  await p.locator(".sidebar").getByRole("button", { name: "Needs attention" }).click();
+  const drawer = p.locator(".attention-drawer");
+  await drawer.getByText("Result", { exact: true }).waitFor({ timeout: 20000 });
+  await drawer.getByRole("button", { name: /^Review:/ }).click();
+  await p.waitForFunction(() => location.hash === "#models/changes/c_fix_hurting");
+  await drawer.waitFor({ state: "detached" });
   // No horizontal scroll on a phone, on any page or overlay.
   await p.setViewportSize({ width: 390, height: 840 });
   const noOverflow = async (where) => {
@@ -145,7 +268,7 @@ try {
         page: document.documentElement.scrollWidth,
         outside: [...document.querySelectorAll("body *")].filter((el) => el.getBoundingClientRect().right > 391 && !clipped(el)).slice(0, 5).map((el) => el.tagName + "." + el.className),
         // These scroll vertically; they must not scroll sideways too.
-        panels: [...document.querySelectorAll(".modal-body, .session-list, .list-pane .ticket-list, .rows")].filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => el.className),
+        panels: [...document.querySelectorAll(".modal-body, .session-list, .rows")].filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => el.className),
       };
     });
     assert(wide.page <= 390 && !wide.outside.length && !wide.panels.length, "horizontal scroll on a phone at " + where + ": " + JSON.stringify(wide));
@@ -155,7 +278,7 @@ try {
     await p.locator(ready).first().waitFor({ timeout });
     await noOverflow("#" + hash);
   };
-  await visit("advisors", ".route-card .model-input");
+  await visit("models/routing", ".route-card .model-input");
   await visit("report", '.report-page [aria-label="Report summary"], .report-page .onboarding');
   await visit(initial, ".tabbar");
   await p.getByRole("tab", { name: "Overview" }).click();
@@ -175,14 +298,12 @@ try {
   await p.getByRole("tab", { name: "Activity" }).click();
   await p.locator(".rows").waitFor();
   await noOverflow("session activity");
-  await visit("tickets", ".ticket-list button, .ticket-list .empty");
-  const tickets = (await (await p.request.get(base + "/tickets")).json()).tickets || [];
-  if (tickets.length) await visit("ticket:" + tickets[0].key, ".ticket-grid");
   await visit("skills", ".skill-rows .skill-row");
   await p.locator(".skill-rows .skill-row button").first().click();
   await p.locator(".skill-instructions .markdown, .skill-instructions .notice").first().waitFor({ timeout: 10000 });
   await noOverflow("skill detail");
   await visit("models", '[aria-label="Recommended changes"]', 180000);
+  await visit("models/changes", '[aria-label="Changes"] .change');
   await visit("setup", ".setup-steps");
   await p.locator(".sidebar").getByRole("button", { name: "Settings" }).click();
   await p.locator("dialog.settings h3").first().waitFor({ timeout: 8000 });
@@ -194,6 +315,7 @@ try {
   await p.keyboard.press("Escape");
   await p.locator(".attention-drawer").waitFor({ state: "detached" });
   assert.deepEqual(errors, []);
+  assert.deepEqual(unexpected, []);
   console.log("verify passed");
 } finally {
   await b.close();

@@ -1,18 +1,25 @@
 ﻿import { createServer } from "node:http";
 import { snapshot, providers } from "./sources.mjs";
-import { team, saveModels, resetModels, advisorPath } from "./team.mjs";
+import { team, saveModels, resetModels, advisorPath, modelsHash, recordExternalModels } from "./team.mjs";
+import { listChanges, undoChange, keepChange, backfill, markAnnounced } from "./changes.mjs";
+import { activeRow, readOnly, readRows } from "./ledger.mjs";
+import { needsSessions, refreshSessions } from "./impact.mjs";
+import { advisorHealth, applySuggestion } from "./advisor-health.mjs";
 import { attention } from "./attention.mjs";
-import { ticketList, ticket } from "./tickets.mjs";
-import { skills, skillText, inventory, userRoots, projectRoots } from "./skills.mjs";
+import { skills, skillText, skillFile, inventory, userRoots, projectRoots } from "./skills.mjs";
 import { insights } from "./insights-data.mjs";
 import { skillHints, installedSkills, modelRightsize } from "./hints-data.mjs";
-import { aiStatus, checkJsonPost, summarize, runAiHints, skillIdeasSummary, runAiSkillIdeas } from "./ai-hints.mjs";
+import { aiStatus, aiBusy, checkJsonPost, summarize, runAiHints, skillIdeasSummary, runAiSkillIdeas } from "./ai-hints.mjs";
+import { startTrace, finishTrace, getTrace, activeTrace, step as traceStep } from "./ai-trace.mjs";
 import { createSkill, validateSkill } from "./skill-create.mjs";
 import { buildFixes, applyFix, undoFix, appliedAt } from "./model-fixes.mjs";
 import { report, forecast, correctionTheme, isWindow } from "./report-data.mjs";
 import { loadSettings, saveSettings, publicSettings } from "./settings.mjs";
 import { send as sendNotification, startNotifier } from "./notify.mjs";
-import { applyRule, undoRule, ruleTargets } from "./rules.mjs";
+import { applyRule, undoRule, ruleTargets, adviceId, learnedState } from "./rules.mjs";
+import { cleanRule } from "./corrections.mjs";
+import { analyzeSessions, publicAnalysis, applyItem, undoItem, reviewSkill, publicSkillReview, applySkillReview, undoSkillReview } from "./analysis.mjs";
+import { providersState, saveOpencode, removeOpencodeKey } from "./providers.mjs";
 import { routeState, previewRoute, applyRoute, restoreRoute, restoreIfDue } from "./routes.mjs";
 import { forecastAttention } from "./limits.mjs";
 import { setupState, cliStatus, startLogin, runInstall, previewRoutes, writeRoutes, checkCoordinator, savePaidKey, initProject, setupNeeded } from "./setup.mjs";
@@ -85,7 +92,7 @@ const json = (res, status, body) => {
   res.writeHead(status, { "Content-Type": "application/json; charset=utf-8" });
   res.end(JSON.stringify(body));
 };
-const statusOf = (e) => ({ invalid: 400, missing: 404, exists: 409, unavailable: 503 })[e?.code] || 500;
+const statusOf = (e) => ({ invalid: 400, missing: 404, exists: 409, conflict: 409, unavailable: 503 })[e?.code] || 500;
 
 async function forecastView(home) {
   const { forecasts } = await forecast(home).catch(() => ({ forecasts: [] }));
@@ -146,6 +153,142 @@ async function reportRoutes(req, res, path, home, getForecastItems) {
   } catch (e) {
     if (e?.code === "too-large") return json(res, 413, { error: e.message });
     return json(res, statusOf(e), { error: e?.message || "Request failed" });
+  }
+}
+
+// ---- Changes (history, impact, Keep, Undo) and advisor health ----
+const CHANGE_POSTS = new Set(["/changes/undo", "/changes/keep", "/advisors/suggestions/apply"]);
+const CHANGE_GETS = new Set(["/changes", "/advisors/health"]);
+const CONFLICTS = new Set(["conflict", "stale", "auto-route", "undone", "not-undoable", "not-keepable", "exists"]);
+const changeStatus = (e) => (CONFLICTS.has(e?.code) ? 409 : e?.code === "too-large" ? 413 : statusOf(e));
+const errorBody = (e, fallback) => ({ error: e?.message || fallback, ...(typeof e?.code === "string" ? { code: e.code } : {}), ...(e?.conflicts ? { conflicts: e.conflicts } : {}) });
+async function changeRoutes(req, res, path, home) {
+  const q = new URLSearchParams(req.url.split("?")[1] || "");
+  try {
+    // ?scan=0 answers from cached figures, without reading any session log.
+    if (req.method === "GET" && path === "/changes") return json(res, 200, listChanges(home, { scan: q.get("scan") !== "0" }));
+    if (req.method === "GET" && path === "/advisors/health") return json(res, 200, advisorHealth(home, { days: isWindow(q.get("days")) }));
+    if (req.method !== "POST") return json(res, 404, { error: "not found" });
+    const body = (await readJsonBody(req, 4096)) || {};
+    const id = typeof body.id === "string" ? body.id : "";
+    const base = typeof body.base === "string" ? body.base : undefined;
+    if (path === "/changes/undo") return json(res, 200, undoChange(home, { id, base }));
+    if (path === "/advisors/suggestions/apply") return json(res, 200, applySuggestion(home, { id, base }));
+    return json(res, 200, keepChange(home, { id }));
+  } catch (e) {
+    const status = changeStatus(e);
+    return json(res, status, { ...errorBody(e, "Request failed"), ...(e?.code === "stale" ? { base: modelsHash(home) } : {}) });
+  }
+}
+
+// ---- AI analysis with Apply, applied instructions, skill reviews and provider keys ----
+const ANALYSIS_POSTS = new Set([
+  "/analysis/run",
+  "/analysis/apply",
+  "/analysis/undo",
+  "/instructions/apply",
+  "/instructions/undo",
+  "/skills/review",
+  "/skills/review/apply",
+  "/skills/review/undo",
+  "/providers/opencode",
+  "/providers/opencode/remove-key",
+]);
+const ANALYSIS_GETS = new Set(["/analysis", "/instructions", "/skills/review", "/providers", "/ai/trace"]);
+const TRACE_KEY = /^(sessions|skill-ideas|skill-review:[\w-]{1,80})$/;
+// Runs one traced AI job: the page can watch it live (GET /ai/trace) and look at it afterwards.
+async function traced(home, opts, job) {
+  if (aiBusy() || activeTrace()) throw Object.assign(new Error("Another AI request is still running. Try again in a moment."), { code: "busy" });
+  const trace = startTrace({ home, ...opts });
+  try {
+    const out = await job(trace);
+    finishTrace(trace, { result: trace.result });
+    return out;
+  } catch (e) {
+    finishTrace(trace, { error: e, result: trace.result });
+    throw e;
+  }
+}
+const AI_STATUS = { busy: 409, timeout: 504, "missing-cli": 502, auth: 502, "bad-output": 502, disabled: 403 };
+// The project folder of a session, so its rules can go to that project's CLAUDE.md / AGENTS.md.
+function sessionCwd(home, session) {
+  if (typeof session !== "string" || !session) return null;
+  try {
+    return snapshot(home, session).catalog.find((c) => c.key === session)?.cwd || null;
+  } catch {
+    return null;
+  }
+}
+const adviceApplied = (home) => Object.fromEntries(Object.entries(learnedState(home)).filter(([, v]) => v.block === "advice"));
+async function analysisRoutes(req, res, path, home) {
+  const q = new URLSearchParams(req.url.split("?")[1] || "");
+  try {
+    if (req.method === "GET") {
+      if (path === "/analysis") return json(res, 200, { ...publicAnalysis(home), ai: aiStatus() });
+      if (path === "/instructions") return json(res, 200, { targets: ruleTargets(home, sessionCwd(home, q.get("session"))).map(({ file, ...t }) => t), applied: adviceApplied(home) });
+      if (path === "/skills/review") return json(res, 200, publicSkillReview(home, q.get("id") || ""));
+      if (path === "/ai/trace") {
+        const key = q.get("key") || "";
+        if (!TRACE_KEY.test(key)) return json(res, 400, { error: "Unknown trace", code: "invalid" });
+        return json(res, 200, { trace: getTrace(home, key) });
+      }
+      return json(res, 200, providersState(home));
+    }
+    const body = (await readJsonBody(req, 16384)) || {};
+    const provider = body.provider;
+    const needsAi = path === "/analysis/run" || path === "/skills/review";
+    if (needsAi) {
+      if (!aiStatus().enabled) return json(res, 403, { error: "AI suggestions are disabled (MISSION_AI_HINTS=0).", code: "disabled" });
+      if (provider !== "claude" && provider !== "codex") return json(res, 400, { error: "Pick Claude Code or Codex.", code: "invalid" });
+    }
+    if (path === "/analysis/run") {
+      const days = isWindow(body.days);
+      const settings = loadSettings(home);
+      const out = await traced(home, { key: "sessions", kind: "sessions", provider, title: `Analyze the last ${days} days` }, async (trace) => {
+        traceStep(trace, `Reading the last ${days} days of session logs`, settings.readMessages ? "corrections included (Learn from my corrections is on)" : "no message text");
+        const [r, installed, health] = await Promise.all([
+          report(home, days, { readMessages: settings.readMessages }),
+          Promise.resolve(installedSkills(home)),
+          Promise.resolve().then(() => advisorHealth(home, { days })).catch(() => null),
+        ]);
+        return analyzeSessions(home, { provider, days, report: r, installed, health, trace });
+      });
+      return json(res, 200, out);
+    }
+    if (path === "/analysis/apply") return json(res, 200, await applyItem(home, { id: body.id, targets: body.targets }));
+    if (path === "/analysis/undo") return json(res, 200, undoItem(home, { id: body.id }));
+    if (path === "/instructions/apply") {
+      const line = cleanRule(body.text);
+      if (!line) return json(res, 400, { error: "An instruction is one line of 4 to 300 characters.", code: "invalid" });
+      const targets = ruleTargets(home, sessionCwd(home, body.session));
+      const id = adviceId(String(body.target || ""), line);
+      applyRule(home, { id, target: body.target, text: body.text, block: "advice", source: "analysis" }, targets);
+      return json(res, 200, { id, applied: adviceApplied(home) });
+    }
+    if (path === "/instructions/undo") {
+      undoRule(home, typeof body.id === "string" ? body.id : "");
+      return json(res, 200, { applied: adviceApplied(home) });
+    }
+    if (path.startsWith("/skills/review")) {
+      const skill = skillFile(typeof body.id === "string" ? body.id : "", home);
+      if (!skill) return json(res, 404, { error: "That skill is no longer installed.", code: "missing" });
+      skill.id = body.id;
+      if (path === "/skills/review/apply") return json(res, 200, applySkillReview(home, body.id, skill));
+      if (path === "/skills/review/undo") return json(res, 200, undoSkillReview(home, body.id, skill));
+      const out = await traced(home, { key: "skill-review:" + body.id, kind: "skill-review", provider, title: `Review ${skill.name}` }, async (trace) => {
+        traceStep(trace, "Counting how the skill was used");
+        const usage = (await skills(home)).skills.find((x) => x.id === body.id)?.usage || {};
+        return reviewSkill(home, { provider, skill, trace, usage: { invoked: usage.invoked || 0, read_as_file: usage.read || 0, advisor_calls: usage.advisor || 0, sessions: usage.sessionCount || 0 } });
+      });
+      return json(res, 200, out);
+    }
+    if (path === "/providers/opencode") return json(res, 200, saveOpencode(home, body));
+    if (path === "/providers/opencode/remove-key") return json(res, 200, removeOpencodeKey(home, body));
+    return json(res, 404, { error: "not found" });
+  } catch (e) {
+    if (e?.code === "too-large") return json(res, 413, { error: e.message });
+    const status = AI_STATUS[e?.code] || (e?.code === "stale" ? 409 : changeStatus(e));
+    return json(res, status, errorBody(e, "Request failed"));
   }
 }
 
@@ -218,20 +361,25 @@ export function createHandler({ host, home, js = "", css = "", clients = null, u
     const isModelFix = (path === "/models/fixes/apply" || path === "/models/fixes/undo") && req.method === "POST";
     const isReportPost = REPORT_POSTS.has(path) && req.method === "POST";
     const isSetupPost = SETUP_POSTS.has(path) && req.method === "POST";
+    const isChangePost = CHANGE_POSTS.has(path) && req.method === "POST";
+    const isAnalysisPost = ANALYSIS_POSTS.has(path) && req.method === "POST";
+    const userHome = home || homedir();
     if (
-      (!isModelWrite && !isAiHints && !isSkillCreate && !isSkillIdeas && !isModelFix && !isReportPost && !isSetupPost && req.method !== "GET") ||
+      (!isModelWrite && !isAiHints && !isSkillCreate && !isSkillIdeas && !isModelFix && !isReportPost && !isSetupPost && !isChangePost && !isAnalysisPost && req.method !== "GET") ||
       req.headers.host !== expectedHost ||
       (req.headers.origin && req.headers.origin !== "http://" + expectedHost) ||
       req.headers["sec-fetch-site"] === "cross-site" ||
       (isModelWrite &&
         req.headers.origin !== "http://" + expectedHost &&
         req.headers["sec-fetch-site"] !== "same-origin") ||
-      ((isAiHints || isSkillCreate || isSkillIdeas || isModelFix || isReportPost || isSetupPost) && !checkJsonPost(req, expectedHost))
+      ((isAiHints || isSkillCreate || isSkillIdeas || isModelFix || isReportPost || isSetupPost || isChangePost || isAnalysisPost) && !checkJsonPost(req, expectedHost))
     ) {
       res.writeHead(403);
       return res.end();
     }
-    if (isSetupPost || path === "/setup" || path === "/setup/cli") return setupRoutes(req, res, path, home || homedir());
+    if (isSetupPost || path === "/setup" || path === "/setup/cli") return setupRoutes(req, res, path, userHome);
+    if (isChangePost || CHANGE_GETS.has(path)) return changeRoutes(req, res, path, userHome);
+    if (isAnalysisPost || (req.method === "GET" && ANALYSIS_GETS.has(path))) return analysisRoutes(req, res, path, userHome);
     if (isReportPost || path === "/report" || path === "/settings" || path === "/forecast")
       return reportRoutes(req, res, path, home || homedir(), getForecastItems);
     if (isSkillCreate) {
@@ -275,9 +423,14 @@ export function createHandler({ host, home, js = "", css = "", clients = null, u
             return res.end(JSON.stringify({ error: "Invalid provider" }));
           }
           try {
-            const [hints, installed] = await Promise.all([skillHints(home), Promise.resolve(installedSkills(home))]);
-            const summary = skillIdeasSummary(hints.patterns, installed);
-            res.end(JSON.stringify(await runAiSkillIdeas({ provider, summary, installed, validate: validateSkill })));
+            const result = await traced(userHome, { key: "skill-ideas", kind: "skill-ideas", provider, title: "New skill ideas" }, async (trace) => {
+              traceStep(trace, "Finding step sequences your agents repeat");
+              const [hints, installed] = await Promise.all([skillHints(home), Promise.resolve(installedSkills(home))]);
+              const summary = skillIdeasSummary(hints.patterns, installed);
+              traceStep(trace, "Built the summary the model sees", `${summary.patterns?.length ?? summary.steps?.length ?? 0} repeated patterns, ${installed.length} installed skills`);
+              return runAiSkillIdeas({ provider, summary, installed, validate: validateSkill, trace });
+            });
+            res.end(JSON.stringify(result));
           } catch (e) {
             const code = e?.code || "bad-output";
             const status = code === "busy" ? 409 : code === "timeout" ? 504 : 502;
@@ -337,27 +490,29 @@ export function createHandler({ host, home, js = "", css = "", clients = null, u
     }
     if (isModelWrite) {
       res.setHeader("Content-Type", "application/json; charset=utf-8");
+      // `base` is the models_hash the editor loaded; a different file on disk is a 409.
+      const refuse = (e, status, fallback) => {
+        res.writeHead(e?.code === "stale" ? 409 : status);
+        res.end(JSON.stringify(e?.code === "stale" ? { ...errorBody(e), base: modelsHash(userHome) } : { error: e?.message || fallback }));
+      };
       if (req.method === "DELETE") {
         try {
-          return res.end(JSON.stringify(resetModels()));
+          const base = new URLSearchParams(req.url.split("?")[1] || "").get("base") || undefined;
+          return res.end(JSON.stringify(resetModels(userHome, undefined, { base })));
         } catch (e) {
-          res.writeHead(500);
-          return res.end(JSON.stringify({ error: e?.message || "Could not reset models config" }));
+          return refuse(e, 500, "Could not reset models config");
         }
       }
       return readJsonBody(req).then(
         (payload) => {
           try {
-            res.end(JSON.stringify(saveModels(payload)));
+            const base = typeof payload?.base === "string" ? payload.base : undefined;
+            res.end(JSON.stringify(saveModels(payload, userHome, undefined, { base })));
           } catch (e) {
-            res.writeHead(400);
-            res.end(JSON.stringify({ error: e?.message || "Invalid models config" }));
+            refuse(e, 400, "Invalid models config");
           }
         },
-        (e) => {
-          res.writeHead(400);
-          res.end(JSON.stringify({ error: e?.message || "Invalid request" }));
-        },
+        (e) => refuse(e, 400, "Invalid request"),
       );
     }
     if (path === "/events" && clients) {
@@ -367,20 +522,6 @@ export function createHandler({ host, home, js = "", css = "", clients = null, u
       res.on("close", () => clients.delete(res));
       update();
       return;
-    }
-    if (path === "/tickets" || path === "/ticket") {
-      let body;
-      try {
-        body = JSON.stringify(
-          path === "/tickets"
-            ? { tickets: ticketList(home) }
-            : ticket(new URLSearchParams(req.url.split("?")[1] || "").get("key") || "", home),
-        );
-      } catch {
-        body = JSON.stringify({ error: "ticket data unavailable" });
-      }
-      res.setHeader("Content-Type", "application/json; charset=utf-8");
-      return res.end(body);
     }
     if (path === "/skills/hints") {
       res.setHeader("Content-Type", "application/json; charset=utf-8");
@@ -394,8 +535,11 @@ export function createHandler({ host, home, js = "", css = "", clients = null, u
     }
     // Fixes for right-sizing findings: listed with GET, written only on an explicit POST for one id.
     const fixList = async (days) => {
-      const at = appliedAt(home);
-      return buildFixes(await modelRightsize(home, days), home).map(({ file, ...f }) => ({ ...f, appliedAt: at[f.id] || null }));
+      const built = buildFixes(await modelRightsize(userHome, days), userHome);
+      backfill(userHome);
+      const at = appliedAt(userHome);
+      const rows = readRows(userHome);
+      return built.map(({ file, ...f }) => ({ ...f, appliedAt: at[f.id] || null, changeId: f.applied ? activeRow(rows, "fix", f.id)?.id ?? null : null }));
     };
     const daysOf = (v) => ([7, 30, 90].includes(Number(v)) ? Number(v) : 30);
     if (path === "/models/fixes" && req.method === "GET") {
@@ -415,17 +559,16 @@ export function createHandler({ host, home, js = "", css = "", clients = null, u
           const days = daysOf(payload?.days);
           const fixId = typeof payload?.id === "string" ? payload.id : "";
           try {
-            const fix = buildFixes(await modelRightsize(home, days), home).find((f) => f.id === fixId);
+            const fix = buildFixes(await modelRightsize(userHome, days), userHome).find((f) => f.id === fixId);
             if (!fix) {
               res.writeHead(404);
               return res.end(JSON.stringify({ error: "That change is no longer suggested. Reload the page." }));
             }
-            if (path.endsWith("/apply")) applyFix(home, fix);
-            else undoFix(home, fix);
-            res.end(JSON.stringify({ ok: true, fixes: await fixList(days) }));
+            const done = path.endsWith("/apply") ? applyFix(userHome, fix) : undoFix(userHome, fix);
+            res.end(JSON.stringify({ ok: true, changeId: done.changeId, fixes: await fixList(days) }));
           } catch (e) {
-            res.writeHead(e?.code === "exists" ? 409 : e?.code === "invalid" ? 400 : 500);
-            res.end(JSON.stringify({ error: e?.message || "Could not change the file" }));
+            res.writeHead(e?.code === "exists" || e?.code === "conflict" ? 409 : e?.code === "invalid" ? 400 : 500);
+            res.end(JSON.stringify(errorBody(e, "Could not change the file")));
           }
         },
         () => {
@@ -489,7 +632,8 @@ export function createHandler({ host, home, js = "", css = "", clients = null, u
     if (req.url === "/team") {
       let body;
       try {
-        body = JSON.stringify(team(home));
+        recordExternalModels(userHome);
+        body = JSON.stringify(team(userHome));
       } catch {
         body = JSON.stringify({ error: "team data unavailable" });
       }
@@ -529,9 +673,18 @@ const isMain =
 export function startBackground(home = homedir(), { log = console.log } = {}) {
   let forecastItems = [];
   const loop = async () => {
+    // History: changes made before it was kept, hand edits to models.json, and the session
+    // figures behind each result (only when there is a change to measure).
+    try {
+      backfill(home);
+      recordExternalModels(home);
+      if (needsSessions(readRows(home))) refreshSessions(home);
+    } catch {}
     try {
       const { forecasts } = await forecast(home);
       forecastItems = forecastAttention(forecasts);
+      // Read-only runs never move or restore routes.
+      if (readOnly()) return;
       const restored = restoreIfDue(home);
       if (restored?.restored) log("Advisor routes restored after the usage limit reset.");
       const settings = loadSettings(home);
@@ -553,6 +706,7 @@ export function startBackground(home = homedir(), { log = console.log } = {}) {
     getItems: async () => attentionWith(home, forecastItems).items,
     getSettings: () => loadSettings(home),
     log: (m) => log("Notifications: " + m),
+    onSent: (item) => item.kind === "check-in" && markAnnounced(home, item),
   });
   return { getForecastItems: () => forecastItems, stop: () => (clearInterval(timer), notifier.stop()) };
 }

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { X, Bell, ShieldCheck, Route, Send, Loader2, Check, Wrench } from "lucide-react";
+import { X, Bell, ShieldCheck, Route, Send, Loader2, Check, Wrench, KeyRound } from "lucide-react";
 import { Modal } from "./shell";
 
 // Settings (GET/POST /settings): notifications, reading your messages for learned
@@ -60,6 +60,138 @@ function UrlField({ label, help, current, onSave }: { label: string; help: strin
   );
 }
 
+async function postJson(path: string, body: any) {
+  const r = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(d.error || `Request failed (${r.status})`);
+  return d;
+}
+
+// API keys and the OpenCode set-up. Keys go straight to their store and are never shown again.
+function ProvidersSection() {
+  const [p, setP] = useState<any>(null);
+  const [provider, setProvider] = useState("");
+  const [model, setModel] = useState("");
+  const [key, setKey] = useState("");
+  const [paid, setPaid] = useState("");
+  const [busy, setBusy] = useState("");
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const show = (d: any) => {
+    setP(d);
+    setProvider(d.opencode.provider || "nvidia");
+    setModel(d.opencode.model || "");
+  };
+  useEffect(() => {
+    fetch("/providers")
+      .then((r) => r.json())
+      .then(show, () => setMsg({ ok: false, text: "Could not load providers." }));
+  }, []);
+  const run = (what: string, fn: () => Promise<any>, done: string) => {
+    setBusy(what);
+    setMsg(null);
+    fn()
+      .then(
+        (d) => {
+          if (d?.opencode) show(d);
+          setMsg({ ok: true, text: done });
+        },
+        (e) => setMsg({ ok: false, text: e.message }),
+      )
+      .finally(() => setBusy(""));
+  };
+  if (!p) return <p className="empty-line">{msg?.text || "Loading…"}</p>;
+  const o = p.opencode;
+  return (
+    <>
+      <div className="url-field">
+        <b>OpenCode (small advisor tasks)</b>
+        <small className="muted">
+          Small tasks can go to any OpenCode provider, such as nvidia (free tier), openrouter or groq. The key is written to OpenCode's own <code>{o.authFile}</code>; the provider and model to <code>{p.modelsFile}</code>. Per-role small-task models are on Models → Routing.
+        </small>
+        {o.routingError && <p className="notice">{o.routingError}</p>}
+        {o.authError && <p className="notice">{o.authError}</p>}
+        <div className="provider-grid">
+          <label>
+            Provider
+            <input value={provider} placeholder="nvidia" spellCheck={false} onChange={(e) => setProvider(e.target.value.trim())} />
+          </label>
+          <label>
+            Model
+            <input value={model} placeholder="nvidia/nemotron-3-ultra-550b-a55b" spellCheck={false} onChange={(e) => setModel(e.target.value.trim())} />
+          </label>
+          <label>
+            API key {o.connected.includes(provider) ? "(saved; enter a new one to replace it)" : ""}
+            <input type="password" autoComplete="off" value={key} placeholder={o.connected.includes(provider) ? "••••••••" : "Paste the provider's API key"} onChange={(e) => setKey(e.target.value)} />
+          </label>
+        </div>
+        <div className="tip-actions">
+          <button
+            type="button"
+            className="small"
+            disabled={!!busy || !provider}
+            onClick={() =>
+              run(
+                "opencode",
+                () => postJson("/providers/opencode", { provider, model, key: key || undefined }).finally(() => setKey("")),
+                key ? "Saved. The key went to OpenCode and the model to models.json." : "Saved the OpenCode provider and model.",
+              )
+            }
+          >
+            {busy === "opencode" ? <Loader2 size={14} className="spin" /> : <Check size={14} />} Save
+          </button>
+        </div>
+        {o.connected.length > 0 && (
+          <p className="muted small-print">
+            Keys saved in OpenCode:{" "}
+            {o.connected.map((c: string) => (
+              <span key={c} className="skill-chip">
+                {c}
+                <button type="button" aria-label={"Remove the " + c + " key"} title="Remove key" disabled={!!busy} onClick={() => run("rm", () => postJson("/providers/opencode/remove-key", { provider: c }), `Removed the ${c} key.`)}>
+                  <X size={11} />
+                </button>
+              </span>
+            ))}
+          </p>
+        )}
+      </div>
+      <div className="url-field">
+        <b>Paid fallback (Anthropic API key)</b>
+        <small className="muted">Used only when every subscription has hit its limit and the coordinator allows it. Stored encrypted on this machine (Windows DPAPI, macOS Keychain, or a 0600 file).</small>
+        {p.paidKey.saved && (
+          <p className="notice ok">
+            <Check size={14} /> Saved{p.paidKey.where ? ` (${p.paidKey.where})` : ""}
+          </p>
+        )}
+        <div className="rule-edit">
+          <input type="password" autoComplete="off" placeholder="sk-ant-…" value={paid} onChange={(e) => setPaid(e.target.value)} aria-label="Anthropic API key" />
+          <button
+            type="button"
+            className="small"
+            disabled={!!busy || !paid.trim()}
+            onClick={() =>
+              run(
+                "paid",
+                () =>
+                  postJson("/setup/paid-key", { key: paid })
+                    .then(() => fetch("/providers").then((r) => r.json()))
+                    .finally(() => setPaid("")),
+                "Paid fallback key saved.",
+              )
+            }
+          >
+            {busy === "paid" ? <Loader2 size={14} className="spin" /> : null} {p.paidKey.saved ? "Replace key" : "Save key"}
+          </button>
+        </div>
+      </div>
+      {msg && (
+        <p className={"notice" + (msg.ok ? " ok" : "")} role={msg.ok ? "status" : "alert"}>
+          {msg.text}
+        </p>
+      )}
+    </>
+  );
+}
+
 export function SettingsDialog({ onClose, openSetup }: { onClose: () => void; openSetup?: () => void }) {
   const [s, setS] = useState<any>(null);
   const [error, setError] = useState("");
@@ -108,6 +240,9 @@ export function SettingsDialog({ onClose, openSetup }: { onClose: () => void; op
               <Toggle label="An agent is waiting on you" help="A question or a plan to approve." checked={n.needsYou} onChange={(v: boolean) => set({ notify: { needsYou: v } })} />
               <Toggle label="Usage limit ahead" help="A provider is expected to hit its limit before it resets." checked={n.forecasts} onChange={(v: boolean) => set({ notify: { forecasts: v } })} />
               <Toggle label="Problems" help="Failed runs, advisors with no answer." checked={n.problems} onChange={(v: boolean) => set({ notify: { problems: v } })} />
+              {"checkIns" in n && (
+                <Toggle label="Results of your changes" help="When there is enough data to compare before and after." checked={n.checkIns} onChange={(v: boolean) => set({ notify: { checkIns: v } })} />
+              )}
             </div>
             <UrlField
               label="Phone (ntfy)"
@@ -137,6 +272,12 @@ export function SettingsDialog({ onClose, openSetup }: { onClose: () => void; op
                 </span>
               )}
             </div>
+          </section>
+          <section>
+            <h3>
+              <KeyRound size={15} /> Providers &amp; keys
+            </h3>
+            <ProvidersSection />
           </section>
           <section>
             <h3>

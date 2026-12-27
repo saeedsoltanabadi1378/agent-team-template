@@ -1,7 +1,8 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Bell, BellRing, CheckCircle2, X, RotateCcw, ExternalLink } from "lucide-react";
+import { Bell, BellRing, CheckCircle2, X, RotateCcw, ExternalLink, Check, Undo2, Loader2 } from "lucide-react";
 import { Modal } from "./shell";
+import { postJson, emitChanged, useChanged, useConfirm, routingHash } from "./changes";
 
 const STORE = "mission.dismissed";
 const ago = (t: number, now: number) => {
@@ -27,6 +28,10 @@ export function useAttention(demo: boolean) {
   const [data, setData] = useState<any>(null);
   const [failed, setFailed] = useState(false);
   const [dismissed, setDismissed] = useState(loadDismissed);
+  const [n, setN] = useState(0);
+  const reload = () => setN((x) => x + 1);
+  // Keeping or undoing a change clears its check-in without waiting for the next poll.
+  useChanged(reload);
   useEffect(() => {
     if (demo) return;
     let live = true;
@@ -41,7 +46,7 @@ export function useAttention(demo: boolean) {
       live = false;
       clearInterval(id);
     };
-  }, [demo]);
+  }, [demo, n]);
   const items: any[] = demo ? [] : data?.items || [];
   const open = items.filter((x) => !dismissed[x.id]);
   const urgent = open.filter((x) => x.severity === "action").length;
@@ -63,9 +68,69 @@ export function useAttention(demo: boolean) {
   const rank: Record<string, number> = { action: 3, warn: 2, info: 1 };
   for (const x of open)
     if (x.session && (rank[x.severity] || 0) > (rank[bySession[x.session]] || 0)) bySession[x.session] = x.severity;
-  return { data, failed, items, open, urgent, dismissed, save, bySession, demo };
+  return { data, failed, items, open, urgent, dismissed, save, bySession, demo, reload };
 }
 type Attention = ReturnType<typeof useAttention>;
+
+// A check-in ("Result"): what a change led to. Review opens it; Keep or Undo close it.
+function CheckIn({ x, review }: { x: any; review: () => void }) {
+  const { confirm, trigger, open, close } = useConfirm();
+  const [busy, setBusy] = useState("");
+  const [error, setError] = useState("");
+  // A route undo is checked against the models.json seen when the confirm opened.
+  const base = useRef<Promise<string | undefined> | undefined>(undefined);
+  const name = x.detail || x.title;
+  const run = async (what: "keep" | "undo") => {
+    setBusy(what);
+    setError("");
+    const r = await postJson("/changes/" + what, { id: x.change, ...(what === "undo" ? { base: await base.current } : {}) });
+    setBusy("");
+    close(!r.ok);
+    if (!r.ok) return setError(r.error);
+    // Reload whatever this kind of change shows; without a kind, all of them.
+    for (const kind of x.changeKind ? [x.changeKind] : ["fix", "route", "rule"]) emitChanged(kind, "drawer");
+    emitChanged("check-in", "drawer");
+  };
+  const ask = () => {
+    base.current = x.changeKind === "route" ? routingHash() : undefined;
+    open();
+  };
+  const spin = <Loader2 size={14} className="spin" aria-hidden="true" />;
+  return (
+    <>
+      {confirm ? (
+        <>
+          <span>Undo this change?</span>
+          <button type="button" autoFocus disabled={!!busy} aria-label={"Yes, undo: " + name} onClick={() => run("undo")}>
+            {busy ? spin : <Check size={14} aria-hidden="true" />} Yes, undo
+          </button>
+          <button type="button" disabled={!!busy} onClick={() => close()}>
+            Cancel
+          </button>
+        </>
+      ) : (
+        <>
+          <button type="button" aria-label={"Review: " + name} onClick={review}>
+            <ExternalLink size={14} aria-hidden="true" /> Review
+          </button>
+          <button type="button" disabled={!!busy} aria-label={"Keep: " + name} onClick={() => run("keep")}>
+            {busy === "keep" ? spin : <Check size={14} aria-hidden="true" />} Keep
+          </button>
+          {x.canUndo && (
+            <button ref={trigger} type="button" disabled={!!busy} aria-label={"Undo: " + name} onClick={ask}>
+              <Undo2 size={14} aria-hidden="true" /> Undo
+            </button>
+          )}
+        </>
+      )}
+      {error && (
+        <span className="idea-error" role="alert">
+          {error}
+        </span>
+      )}
+    </>
+  );
+}
 
 function AttentionList({
   att,
@@ -86,8 +151,8 @@ function AttentionList({
   return (
     <ul className="attention-list">
       {visible.map((x) => (
-        <li key={x.id} className={x.severity + (dismissed[x.id] ? " dismissed" : "")}>
-          <em>{label[x.severity]}</em>
+        <li key={x.id} className={x.severity + (x.kind === "check-in" ? " check-in" : "") + (dismissed[x.id] ? " dismissed" : "")}>
+          <em>{x.kind === "check-in" ? "Result" : label[x.severity]}</em>
           <div>
             <b>{x.title}</b>
             <p>{rich(x.detail || "")}</p>
@@ -96,6 +161,7 @@ function AttentionList({
             </small>
           </div>
           <span className="att-actions">
+            {x.kind === "check-in" && <CheckIn x={x} review={() => openSession("models/changes/" + encodeURIComponent(x.change))} />}
             {x.session && known.has(x.session) && !only && (
               <button onClick={() => openSession(x.session)} title="Open this session">
                 <ExternalLink size={14} /> Open

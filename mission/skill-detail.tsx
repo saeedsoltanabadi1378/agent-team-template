@@ -2,6 +2,9 @@ import React, { useEffect, useState } from "react";
 import { ArrowLeft, FolderOpen, Activity, Route, FileText, Lightbulb, Link2, Copy as CopyIcon, Check, ExternalLink } from "lucide-react";
 import { Markdown } from "./plan";
 import { PageHeader } from "./shell";
+import { SkillReview } from "./apply";
+import { addToAdvisorTeam } from "./advisors";
+import { useChanged } from "./changes";
 
 // Full view of one skill: rendered instructions, where it is installed,
 // how it was used, related tips, and its advisor models when it is an advisor role.
@@ -34,6 +37,9 @@ export const builtIn = (s: any) => s.scope === "plugin" || !s.installs?.length;
 function useSkillText(id: string | null) {
   const [text, setText] = useState<string | null>(null);
   const [error, setError] = useState("");
+  const [n, setN] = useState(0);
+  // An applied or undone AI review rewrote the file.
+  useChanged((d) => d.kind === "skill" && d.from === "review" && setN((x) => x + 1));
   useEffect(() => {
     setText(null);
     setError("");
@@ -42,22 +48,26 @@ function useSkillText(id: string | null) {
       .then((r) => r.json())
       .then((d) => (d.text != null ? setText(d.text) : setError(d.error || "SKILL.md unavailable")))
       .catch(() => setError("Could not reach the local server."));
-  }, [id]);
+  }, [id, n]);
   return { text, error };
 }
 
+// The advisor role briefed with this skill, and whether the team workflow (advisor.py) is installed.
 function useAdvisorChain(name: string) {
   const [chain, setChain] = useState<{ role: string; steps: [string, string | null][] } | null>(null);
+  const [team, setTeam] = useState(false);
   useEffect(() => {
     fetch("/team")
       .then((r) => r.json())
       .then((d) => {
-        const entry = Object.entries<any>(d?.routing?.roles || {}).find(([, v]) => v.skill === name);
+        const roles = d?.routing?.roles || {};
+        setTeam(!d?.routing?.error && Object.keys(roles).length > 0);
+        const entry = Object.entries<any>(roles).find(([, v]) => v.skill === name);
         setChain(entry ? { role: entry[0], steps: entry[1].chain || [] } : null);
       })
       .catch(() => setChain(null));
   }, [name]);
-  return chain;
+  return { chain, team };
 }
 
 function CopyPath({ text }: { text: string }) {
@@ -95,7 +105,7 @@ export function SkillDetail({
 }) {
   const shipped = builtIn(s);
   const { text, error } = useSkillText(shipped ? null : s.id);
-  const chain = useAdvisorChain(s.name);
+  const { chain, team } = useAdvisorChain(s.name);
   const [raw, setRaw] = useState(false);
   const { fields, body } = splitFrontmatter(text || "");
   const extra = fields.filter(([k]) => k !== "name" && k !== "description");
@@ -240,10 +250,22 @@ export function SkillDetail({
                 ))}
               </ol>
               <button type="button" className="link" onClick={openAdvisors}>
-                <ExternalLink size={12} aria-hidden="true" /> Change on the Advisors page
+                <ExternalLink size={12} aria-hidden="true" /> Change on the Routing tab
               </button>
             </section>
           )}
+          {!shipped && !chain && team && (
+            <section className="card" aria-label="Advisor team">
+              <h2 className="card-title">
+                <Route size={16} aria-hidden="true" /> Advisor team
+              </h2>
+              <p className="muted small-print">Make this skill an advisor role, so <code>advisor.py</code> can consult other models with its instructions. You pick the models next.</p>
+              <button type="button" className="small" onClick={() => addToAdvisorTeam(s.name)}>
+                Add to advisor team
+              </button>
+            </section>
+          )}
+          {!shipped && s.installs?.length > 0 && <SkillReview id={s.id} template={s.template} />}
           {!shipped && <section className="card" aria-label="Installed">
             <h2 className="card-title">
               <FolderOpen size={16} aria-hidden="true" /> Installed for <small>{hosts.join(" · ")}</small>
