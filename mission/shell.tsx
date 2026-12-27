@@ -1,5 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import { Radar, BarChart3, Terminal, Sparkles, Gauge, Wrench, Settings, PanelLeftClose, PanelLeftOpen } from "lucide-react";
+import { InfoTip } from "./kit";
 
 // The app shell pieces: sidebar, page header, modal dialogs and overlay focus handling.
 
@@ -95,10 +96,10 @@ export function PageHeader({
       <div className="page-header-top">
         {lead}
         <h1 title={typeof title === "string" ? title : undefined}>{title}</h1>
+        {subtitle && <InfoTip label={typeof title === "string" ? title : "Page"}>{subtitle}</InfoTip>}
         {badge}
         {actions && <div className="page-actions">{actions}</div>}
       </div>
-      {subtitle && <p className="page-subtitle">{subtitle}</p>}
       {meta && <div className="meta-strip">{meta}</div>}
     </header>
   );

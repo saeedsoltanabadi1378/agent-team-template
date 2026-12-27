@@ -6,6 +6,7 @@ import { SessionTips } from "./tips";
 import { ModelsPage, SessionModelTip } from "./models";
 import { ReportPage } from "./report";
 import { SettingsDialog } from "./settings";
+import { KpiTile } from "./kit";
 import { SetupPage } from "./setup";
 import { Sidebar, PageHeader, ShellLead, Modal, useMedia, useOverlay } from "./shell";
 import React, { useEffect, useState } from "react";
@@ -753,33 +754,7 @@ function App() {
               <>
                 <div className="stat-bar" role="region" aria-label="Session summary">
                   {shownMetrics.map(({ Icon, name, value, progress, danger, onClick, ariaLabel }) => {
-                    const inner = (
-                      <>
-                        <div className="stat-top">
-                          <span className="stat-label">
-                            <Icon size={14} /> {name}
-                          </span>
-                        </div>
-                        <div className="stat-val">
-                          <b>{value}</b>
-                          {progress !== undefined && (
-                            <span className="stat-progress" aria-hidden="true">
-                              <i style={{ width: Math.round(Math.max(0, Math.min(1, progress)) * 100) + "%" }} />
-                            </span>
-                          )}
-                          {onClick && <ChevronRight size={14} className="stat-chev" aria-hidden="true" />}
-                        </div>
-                      </>
-                    );
-                    return onClick ? (
-                      <button key={name} type="button" className={"stat-cell interactive" + (danger ? " danger" : "")} onClick={onClick} aria-label={ariaLabel}>
-                        {inner}
-                      </button>
-                    ) : (
-                      <div key={name} className={"stat-cell" + (danger ? " danger" : "")}>
-                        {inner}
-                      </div>
-                    );
+                    return <KpiTile key={name} label={<><Icon size={14} aria-hidden="true" /> {name}</>} value={value} className={danger ? "danger" : ""} onClick={onClick} ariaLabel={ariaLabel} sparkline={progress !== undefined ? <span className="stat-progress" aria-hidden="true"><i style={{ width: Math.round(Math.max(0, Math.min(1, progress)) * 100) + "%" }} /></span> : undefined} />;
                   })}
                 </div>
                 <div className="tabbar" role="tablist" aria-label="Session sections" onKeyDown={tabKeys}>
