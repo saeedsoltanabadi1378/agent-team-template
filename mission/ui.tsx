@@ -157,7 +157,7 @@ const SessionList = React.memo(function SessionList({
               <b>{title}</b>
               <small>
                 {[c.name, c.provider].filter(Boolean).join(" / ")}
-                {c.members?.length ? " · With subagents" : ""}
+                {c.members?.length ? `, ${c.members.length} subagents` : ""}
                 {aliases[c.key] && c.title ? " · " + c.title : ""}
               </small>
               <time dateTime={Number.isFinite(c.t) ? new Date(c.t).toISOString() : undefined} title={new Date(c.t).toLocaleString()}>

@@ -1433,6 +1433,28 @@ dialog.settings p {
   color: var(--text-muted);
 }
 
+/* Analytics shell: compact, instrument-like navigation and session rows. */
+.sidebar { gap: 16px; padding: 16px 10px; }
+.brand-btn { font-family: var(--font-display); font-size: 16px; }
+.brand-btn svg { color: var(--text); }
+.sidebar-group-label { font-weight: 500; letter-spacing: 0; text-transform: none; }
+.sidebar .sidebar-item { min-height: 36px; border-radius: var(--radius-md); }
+.sidebar .sidebar-item[aria-current="page"],
+.sidebar .sidebar-item[aria-current="page"]:hover { background: var(--selected); }
+.sidebar-item[aria-current="page"]::before { inset-block: 5px; width: 3px; background: var(--text); }
+.sidebar-item[aria-current="page"] > svg { color: var(--text); }
+.session-list .group { letter-spacing: 0; text-transform: none; font-weight: 500; }
+.session-list button { min-height: 52px; grid-template-columns: 12px minmax(0, 1fr) auto; gap: 2px 8px; border-radius: var(--radius-md); }
+.session-list button[aria-current="page"] { background: var(--selected); border-color: transparent; }
+.session-list small { color: var(--text-muted); }
+.session-list .dot { width: 9px; height: 9px; }
+.session-list .dot.running { background: var(--ok); animation: pulse 2s infinite; }
+.session-list .dot.waiting { background: linear-gradient(90deg, var(--warn) 50%, transparent 50%); border: 1px solid var(--warn); }
+.session-list .dot.failed { width: 0; height: 0; background: transparent; border-radius: 0; border-inline: 5px solid transparent; border-block-end: 9px solid var(--danger); }
+.session-list .dot.idle { background: transparent; border: 1px solid var(--text-muted); }
+.live.on i { box-shadow: none; }
+@media (prefers-reduced-motion: reduce) { .session-list .dot.running { animation: none; } }
+
 
 
 
