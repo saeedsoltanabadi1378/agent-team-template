@@ -221,7 +221,7 @@ Agent CLI sign-in (Claude Code, Codex, Antigravity, OpenCode) is on the Set up p
 | **Check** | A Claude Code background command with no result after 30 minutes | Claude Code session files |
 | **Result** | A change of yours has enough data to judge. **Review** opens it; **Keep** or **Undo** closes the item | Change history and session or dispatch logs |
 
-Questions T3 already reports aren't repeated from the Claude Code files. **Open** selects the session when it's in the catalog. **Dismiss** hides an item in this browser until something new happens (a new item has a new id). Question text is redacted and shortened. "Check" items are hints: a long run may just be a long task, and a background command may have ended with its session. `GET /attention` returns the same list as JSON.
+Questions T3 already reports aren't repeated from the Claude Code files. **Open** selects the session when it's in the catalog. **Dismiss** hides an item in this browser until something new happens (a new item has a new id). Question text is redacted and shortened. "Check" items are hints: a long run may just be a long task, and a background command may have ended with its session. `GET /attention` returns the same list as JSON; advisor sign-in and quota items also carry `provider`.
 
 ## Changes API
 
@@ -238,7 +238,7 @@ POSTs take `Content-Type: application/json` and the page's own Origin, like the 
 | `GET /team` | | `routing.models_hash`: send it back as `base` (`"none"` = no file) |
 | `PUT /team/models` | routes plus `base?` | `{ ok, models_file, routing, changeId }` |
 | `DELETE /team/models?base=` | | same |
-| `GET /advisors/health?days=7\|30\|90` | | `{ days, from, status, base, route, roles, suggestions }` |
+| `GET /advisors/health?days=7\|30\|90` | | `{ days, from, status, base, route, total, roles, suggestions }`; `total` is `{ requests, firstTry, fallbackUsed, quota, errors, medianMs }` over all roles, or `null` with no calls |
 | `POST /advisors/suggestions/apply` | `{ id, base }` | `{ ok, changeId, routing }` |
 | `GET /analysis` | | `{ analysis: { at, provider, model, days, items } \| null, ai }` |
 | `POST /analysis/run` | `{ provider: "claude"\|"codex", days }` | `{ analysis }` |

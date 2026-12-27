@@ -71,6 +71,11 @@ test("Advisor log: sign-in and quota stay until that provider succeeds; failed c
   const items = dispatchAttention(rows, { now: NOW, sessionFor: (r) => "S:" + r.parents.claude });
   const kinds = items.map((i) => i.kind + ":" + (i.title.match(/^(\w+)/) || [])[1]);
   assert.deepEqual(kinds.sort(), ["advisor-failed:research", "quota:Antigravity", "sign-in:Claude"].sort());
+  for (const [kind, id, provider] of [["quota", "advisor-quota:antigravity:", "antigravity"], ["sign-in", "advisor-auth:claude:", "claude"]]) {
+    const item = items.find((i) => i.kind === kind);
+    assert.ok(item.id.startsWith(id), item.id);
+    assert.equal(item.provider, provider);
+  }
   const signIn = items.find((i) => i.kind === "sign-in");
   assert.equal(signIn.severity, "action");
   assert.match(signIn.detail, /claude auth login/);

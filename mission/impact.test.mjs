@@ -202,6 +202,27 @@ const dispatches = (home, rows) => fs.writeFileSync(join(home, ".config/agent-te
 const load = (home, sessions, complete = true, now) => refreshSessions(home, { pass: async () => ({ sessions, scan: { complete, pending: complete ? 0 : 2 } }), now });
 const files = (home) => fs.readdirSync(join(home, ".config/agent-team")).sort().map((f) => f + ":" + fs.readFileSync(join(home, ".config/agent-team", f), "utf8"));
 
+test(
+  "advisor health totals all roles, with the median over every call",
+  withHome(async (home) => {
+    assert.equal(advisorHealth(home).total, null);
+    const t = Date.now() - 5 * HOUR;
+    const at = (min, role, provider, outcome, ms, session) => call(t + min * 60000, role, provider, outcome, { session, coordinator: "claude", ms });
+    dispatches(home, [
+      at(0, "review", "codex", "quota", 500, "a"),
+      at(1, "review", "antigravity", "success", 1000, "a"),
+      at(2, "review", "codex", "success", 2000, "b"),
+      at(3, "review", "codex", "success", 3000, "c"),
+      at(4, "qa", "codex", "error", 500, "d"),
+      at(5, "qa", "antigravity", "success", 100000, "d"),
+      at(-40 * 24 * 60, "qa", "codex", "success", 1, "old"), // outside the window
+    ]);
+    const h = advisorHealth(home, { days: 30 });
+    assert.deepEqual([h.roles.review.medianMs, h.roles.qa.medianMs], [2000, 100000]);
+    assert.deepEqual(h.total, { requests: 4, firstTry: 2, fallbackUsed: 2, quota: 1, errors: 1, medianMs: 2500 });
+  }),
+);
+
 // Codex ran out of quota four times on review; Claude took over each time.
 const trouble = (coordinator = "claude", role = "review", now = Date.now()) =>
   Array.from({ length: 5 }, (_, i) => {
