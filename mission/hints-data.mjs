@@ -17,7 +17,7 @@ import { normalizeModel, tokens, add, emptyUsage } from "./usage.mjs";
 import { isCorrection } from "./corrections.mjs";
 
 const TTL_MS = 60 * 1000;
-const MAX_SESSIONS = 300;
+export const MAX_SESSIONS = 300;
 const BYTE_CAP = 64 * 1024 * 1024;
 const hash = (x) => createHash("sha256").update(x).digest("hex").slice(0, 20);
 const parse = (line) => {
@@ -328,7 +328,7 @@ export function readCodexTitles(home) {
   return out;
 }
 
-export function discoverSessions(home, since) {
+export function discoverSessions(home, since, max = MAX_SESSIONS) {
   const claudeRoot = join(process.env.CLAUDE_CONFIG_DIR || join(home, ".claude"), "projects");
   const codexRoot = join(process.env.CODEX_HOME || join(home, ".codex"), "sessions");
   const sessions = [];
@@ -425,7 +425,7 @@ export function discoverSessions(home, since) {
   walkCodex(codexRoot, 0);
 
   sessions.sort((a, b) => b.mtimeMs - a.mtimeMs);
-  return sessions.slice(0, MAX_SESSIONS);
+  return sessions.slice(0, max);
 }
 
 function advisorUsedInWindow(home, since) {

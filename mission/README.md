@@ -65,7 +65,9 @@ The home page answers one question: is the time and money you put into coding ag
 - **Skill tips:** the top three from the Skills page, each with **Apply…**.
 - **Analyze with AI:** see below.
 
-`npx agent-team-mission-control report` prints the same report card in a terminal. `GET /report?days=30` returns it as JSON.
+`npx agent-team-mission-control report` prints the same report card in a terminal. `GET /report?days=30` returns it as JSON (`report --json` prints it without the dashboard's route and settings fields). Its `ledger` has one entry per session in the window, oldest first: `{ key, title, t, cost, outcome, sideways }`, where `t` is when the session ended (epoch ms), `cost` is API-equivalent USD (0 when unpriced) and `outcome` is `merged`, `shipped`, `reverted`, `tested`, `unfinished` or `no-code`. Ledger titles are never sent to an AI CLI.
+
+`GET /report/previous?days=7` (or `30`) returns `{ days, previous }` for the window right before the current one: `previous` is `{ shipRate, costPerShipped, cost, sideways, codeSessions }`, defined as in the report summary. It is `null` with fewer than 5 code-changing sessions, when the logs don't reach back to the start of that window (Claude Code deletes transcripts after about 30 days by default), when that window can't be read in full, and for any other `days`. It is read only when asked for.
 
 ### Sessions that went sideways
 
@@ -121,6 +123,8 @@ Before showing them, the list is cleaned up, and the hidden counts are shown und
 Each suggestion has **Approve & add** (creates `~/.agents/skills/<name>/SKILL.md` from the draft and links it for Claude Code and Codex where installed), **Edit first** (change name, description and instructions before approving) and **Dismiss** (hidden in this browser). The drafts are templates with `<fill in arguments>` placeholders, so editing first is usually worth it.
 
 **Ask AI for better ideas** runs your local `claude` or `codex` CLI once (tools disabled, empty temp folder, API keys scrubbed from its environment). It sends only the top step patterns with their counts and your installed skill names and descriptions — no file paths, command arguments, messages or session titles — and asks for up to 3 new skills with full instructions. Ideas that fail the same checks as **Create** or reuse an installed name are dropped. Approve them the same way. Set `MISSION_AI_HINTS=0` to hide the button. `GET /skills/hints` and `POST /skills/ai` return the same data as JSON.
+
+`GET /skills` lists the installed skills with their usage. Each skill has `weekly` (also at `usage.weekly`): 13 counts of invocations (called or typed, not read as a file) in 7-day buckets ending now, oldest first.
 
 ## Skill tips
 

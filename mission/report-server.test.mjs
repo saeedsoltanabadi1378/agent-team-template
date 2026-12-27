@@ -67,6 +67,13 @@ test("Report, settings and learned rules over HTTP", async () => {
     assert.equal(r.summary.counts.unfinished, 1);
     assert.equal(r.summary.counts["no-code"], 1);
     assert.ok(r.summary.cost > 0);
+    assert.equal(r.ledger.length, 4);
+    assert.deepEqual(Object.keys(r.ledger[0]), ["key", "title", "t", "cost", "outcome", "sideways"]);
+    assert.deepEqual(r.ledger.map((x) => x.t), r.ledger.map((x) => x.t).sort((a, b) => a - b));
+    assert.ok(Math.abs(r.ledger.reduce((s, x) => s + x.cost, 0) - r.summary.cost) < 0.005);
+    // Logs that only go back an hour give nothing to compare with.
+    assert.deepEqual((await call("/report/previous?days=7")).json, { days: 7, previous: null });
+    assert.deepEqual((await call("/report/previous?days=90")).json, { days: 90, previous: null });
     // Message text is not served until the user turns it on.
     assert.equal(r.corrections.enabled, false);
     assert.equal(r.corrections.found, 1);
@@ -115,6 +122,52 @@ test("Report, settings and learned rules over HTTP", async () => {
   } finally {
     server?.close();
     for (const [k, v] of [["CLAUDE_CONFIG_DIR", saved.c], ["CODEX_HOME", saved.x], ["MISSION_SETTINGS_FILE", saved.s]]) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("GET /report/previous compares the window before and leaves the report's figures alone", async () => {
+  const home = fs.mkdtempSync(join(tmpdir(), "mission-previous-"));
+  const saved = { c: process.env.CLAUDE_CONFIG_DIR, x: process.env.CODEX_HOME };
+  delete process.env.CLAUDE_CONFIG_DIR;
+  delete process.env.CODEX_HOME;
+  let server;
+  try {
+    const proj = join(home, ".claude", "projects", "C--work-app");
+    fs.mkdirSync(proj, { recursive: true });
+    const DAY = 864e5;
+    const add = (id, daysAgo, opts) => {
+      const t = Date.now() - daysAgo * DAY;
+      const file = join(proj, id + ".jsonl");
+      fs.writeFileSync(file, session(join(home, "work", "app"), id, t, opts));
+      fs.utimesSync(file, new Date(t + 60e3), new Date(t + 60e3));
+    };
+    add("old", 20, {}); // older than both windows: the history reaches back far enough
+    for (let i = 0; i < 4; i++) add("p" + i, 10, {});
+    add("p4", 9, { commit: false });
+    add("now", 1, {});
+
+    let host = "";
+    server = http.createServer(createHandler({ host: () => host, home }));
+    await new Promise((r) => server.listen(0, "127.0.0.1", r));
+    host = "127.0.0.1:" + server.address().port;
+    const get = async (path) => (await fetch("http://" + host + path)).json();
+
+    const { days, previous } = await get("/report/previous?days=7");
+    assert.equal(days, 7);
+    assert.equal(previous.codeSessions, 5);
+    assert.equal(previous.shipRate, 0.8);
+    assert.equal(previous.sideways, 0);
+    assert.ok(previous.cost > 0 && previous.costPerShipped > 0);
+    assert.equal((await get("/report?days=7")).summary.sessions, 1);
+    // 30 days: the logs don't reach back 60.
+    assert.deepEqual(await get("/report/previous?days=30"), { days: 30, previous: null });
+  } finally {
+    server?.close();
+    for (const [k, v] of [["CLAUDE_CONFIG_DIR", saved.c], ["CODEX_HOME", saved.x]]) {
       if (v === undefined) delete process.env[k];
       else process.env[k] = v;
     }

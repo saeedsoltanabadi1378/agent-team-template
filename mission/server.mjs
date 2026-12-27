@@ -13,7 +13,7 @@ import { aiStatus, aiBusy, checkJsonPost, summarize, runAiHints, skillIdeasSumma
 import { startTrace, finishTrace, getTrace, activeTrace, step as traceStep } from "./ai-trace.mjs";
 import { createSkill, validateSkill } from "./skill-create.mjs";
 import { buildFixes, applyFix, undoFix, appliedAt } from "./model-fixes.mjs";
-import { report, forecast, correctionTheme, isWindow } from "./report-data.mjs";
+import { report, previousReport, forecast, correctionTheme, isWindow } from "./report-data.mjs";
 import { loadSettings, saveSettings, publicSettings } from "./settings.mjs";
 import { send as sendNotification, startNotifier } from "./notify.mjs";
 import { applyRule, undoRule, ruleTargets, adviceId, learnedState } from "./rules.mjs";
@@ -119,6 +119,7 @@ async function reportRoutes(req, res, path, home, getForecastItems) {
       const [r, fv] = await Promise.all([report(home, isWindow(q.get("days")), { readMessages: settings.readMessages }), forecastView(home)]);
       return json(res, 200, { ...r, ...fv, settings: publicSettings(settings) });
     }
+    if (req.method === "GET" && path === "/report/previous") return json(res, 200, await previousReport(home, Number(q.get("days") ?? 30)));
     if (req.method === "GET" && path === "/forecast") return json(res, 200, await forecastView(home));
     // features: pages that need the optional team workflow (advisor.py) are shown only when it is installed.
     if (req.method === "GET" && path === "/settings") {
@@ -380,7 +381,7 @@ export function createHandler({ host, home, js = "", css = "", clients = null, u
     if (isSetupPost || path === "/setup" || path === "/setup/cli") return setupRoutes(req, res, path, userHome);
     if (isChangePost || CHANGE_GETS.has(path)) return changeRoutes(req, res, path, userHome);
     if (isAnalysisPost || (req.method === "GET" && ANALYSIS_GETS.has(path))) return analysisRoutes(req, res, path, userHome);
-    if (isReportPost || path === "/report" || path === "/settings" || path === "/forecast")
+    if (isReportPost || path === "/report" || path === "/report/previous" || path === "/settings" || path === "/forecast")
       return reportRoutes(req, res, path, home || homedir(), getForecastItems);
     if (isSkillCreate) {
       res.setHeader("Content-Type", "application/json; charset=utf-8");
