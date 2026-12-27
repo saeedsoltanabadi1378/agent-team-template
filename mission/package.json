@@ -1,6 +1,6 @@
 {
   "name": "agent-team-mission-control",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "See how your coding agents are really doing: what shipped, what went in circles, corrections worth turning into rules, usage limits ahead and notifications when an agent waits on you. Reads Claude Code, Codex, Gemini CLI, OpenCode and T3 Code logs locally.",
   "type": "module",
   "bin": {
