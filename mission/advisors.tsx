@@ -1,6 +1,6 @@
-import React, { useEffect, useMemo, useState } from "react";
-import { ArrowUp, ArrowDown, X, Plus, Check, RotateCcw, Loader2, Route, ChevronDown, History, Undo2 } from "lucide-react";
-import { useMedia } from "./shell";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { ArrowUp, ArrowDown, X, Plus, Check, RotateCcw, Loader2, Route, History, Undo2, Pencil } from "lucide-react";
+import { InfoTip } from "./kit";
 import { providerName, emitChanged, useChanged, useConfirm, postJson, roleList, sourceLabel, stamp, type Changes } from "./changes";
 
 // Advisor routing: for each advisor skill (role), the ordered list of
@@ -124,32 +124,33 @@ const metaText = (m: any) => {
 };
 
 export function RouteDiff({ diff, defaults }: { diff?: any[]; defaults?: any[] }) {
-  const lines: [string, string, string][] = [
-    ...(diff || []).flatMap((d): [string, string, string][] => [
-      ...(JSON.stringify(d.before) !== JSON.stringify(d.after) || !d.meta ? [[d.role, chainText(d.before), chainText(d.after)] as [string, string, string]] : []),
-      ...(d.meta ? [[d.role + " settings", metaText(d.meta.before), metaText(d.meta.after)] as [string, string, string]] : []),
+  type Line = { name: string; from: any; to: any; chain?: boolean };
+  const lines: Line[] = [
+    ...(Array.isArray(diff) ? diff : []).flatMap((d): Line[] => [
+      ...(JSON.stringify(d.before) !== JSON.stringify(d.after) || !d.meta ? [{ name: d.role, from: d.before, to: d.after, chain: true }] : []),
+      ...(d.meta ? [{ name: d.role + " settings", from: metaText(d.meta.before), to: metaText(d.meta.after) }] : []),
     ]),
-    ...(defaults || []).map((d): [string, string, string] => [d.key, d.from || "not set", d.to || "not set"]),
+    ...(Array.isArray(defaults) ? defaults : []).map((d): Line => ({ name: d.key, from: d.from || "not set", to: d.to || "not set" })),
   ];
   const [all, setAll] = useState(false);
   if (!lines.length) return null;
   const shown = all ? lines : lines.slice(0, 3);
+  const chain = (value: any, other: any, side: "before" | "after") => {
+    const list = Array.isArray(value) ? value : [];
+    if (!list.length) return <span className="route-diff-empty">not set</span>;
+    const peers = Array.isArray(other) ? other : [];
+    return list.map((s: any, i: number) => {
+      const item = Array.isArray(s) ? { provider: s[0], model: s[1] } : s;
+      const changed = !peers.some((p: any) => {
+        const candidate = Array.isArray(p) ? { provider: p[0], model: p[1] } : p;
+        return candidate?.provider === item?.provider && (candidate?.model || null) === (item?.model || null);
+      });
+      return <React.Fragment key={`${item?.provider}-${item?.model}-${i}`}>{i > 0 && <span aria-hidden="true"> → </span>}<span className={`route-diff-chip ${changed ? "changed" : "unchanged"} ${side}`}><b>{providerName(item?.provider || "")}</b>{item?.model && <code>{item.model}</code>}</span></React.Fragment>;
+    });
+  };
   return (
     <>
-      <pre className="fix-preview" dir="ltr">
-        {shown.map(([name, from, to]) => (
-          <React.Fragment key={name}>
-            <span className="del">
-              - {name}: {from}
-            </span>
-            {"\n"}
-            <span className="ins">
-              + {name}: {to}
-            </span>
-            {"\n"}
-          </React.Fragment>
-        ))}
-      </pre>
+      <ul className="route-diff" dir="ltr">{shown.map((line) => <li key={line.name}><b>{line.name}</b><span className={`route-diff-before${line.chain ? " route-diff-chain" : ""}`}>{line.chain ? chain(line.from, line.to, "before") : line.from}</span><span aria-hidden="true">→</span><span className="sr-only"> changed to </span><span className={`route-diff-after${line.chain ? " route-diff-chain" : ""}`}>{line.chain ? chain(line.to, line.from, "after") : line.to}</span></li>)}</ul>
       {lines.length > 3 && (
         <button type="button" className="link" aria-expanded={all} onClick={() => setAll(!all)}>
           {all ? "Show fewer" : `Show ${lines.length - 3} more`}
@@ -163,84 +164,28 @@ const rate = (k: number, n: number) => (n ? Math.round((k / n) * 100) + "%" : "�
 const seconds = (ms: number | null | undefined) => (ms == null ? "–" : (ms < 10000 ? Math.round(ms / 100) / 10 : Math.round(ms / 1000)) + " s");
 
 function RouteHealth({ role, health }: { role: string; health: Health }) {
-  if (health.status === "absent") return null;
   const h = health.data?.roles?.[role];
-  const window = `in ${health.data?.days || health.days} days`;
-  const bad = (n: number, label: string, cls: string) => <dd className={n ? cls : "muted"}>{`${label} ${n}`}</dd>;
-  return (
-    <div className="route-health">
-      {health.status === "loading" ? (
-        <p className="muted">Reading the dispatch log…</p>
-      ) : health.status === "error" ? (
-        <p className="muted">Health unavailable.</p>
-      ) : !h?.requests ? (
-        <p className="muted">No advisor calls {window}.</p>
-      ) : (
-        <>
-          <dl>
-            {h.requests < 5 ? (
-              <dd className="muted">
-                {h.requests} {h.requests === 1 ? "call" : "calls"} {window}. Too few for rates.
-              </dd>
-            ) : (
-              <>
-                <dd>First try {rate(h.firstTry, h.requests)}</dd>
-                <dd>{h.requests} calls</dd>
-              </>
-            )}
-            {bad(h.quota, "Quota", "tone-warn")}
-            {bad(h.errors, "Errors", "tone-bad")}
-            {h.requests >= 5 && (
-              <>
-                <dd title="Worked out from the log">Fallback used {rate(h.fallbackUsed, h.requests)}</dd>
-                <dd>Median {seconds(h.medianMs)}</dd>
-                <dd className="muted">Cost not logged</dd>
-              </>
-            )}
-          </dl>
-          {h.providers?.length > 0 && (
-            <details>
-              <summary>By provider</summary>
-              <div className="table-scroll">
-                <table className="provider-table">
-                  <thead>
-                    <tr>
-                      <th scope="col">Provider and model</th>
-                      <th scope="col">Tried</th>
-                      <th scope="col">Worked</th>
-                      <th scope="col">Quota</th>
-                      <th scope="col">Errors</th>
-                      <th scope="col">Median</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {h.providers.map((p: any) => (
-                      <tr key={p.provider + p.model}>
-                        <th scope="row">
-                          {providerName(p.provider)} {p.model && <bdi className="muted">{p.model}</bdi>}
-                        </th>
-                        <td>{p.tried}</td>
-                        <td>{p.worked}</td>
-                        <td>{p.quota}</td>
-                        <td>{p.errors}</td>
-                        <td>{seconds(p.medianMs)}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </details>
-          )}
-        </>
-      )}
-    </div>
-  );
+  return <div className="route-health">
+    {health.status === "loading" ? <span className="muted">Reading the log…</span> : health.status === "error" || health.status === "absent" ? <span className="muted">Unavailable</span> : !h?.requests ? <span className="muted">No calls</span> : <>
+      {h.requests < 5 ? <span className="muted">{h.requests} {h.requests === 1 ? "call" : "calls"}, too few for rates</span> : <>
+        <span className="route-health-bar" role="img" aria-label={`${rate(h.firstTry, h.requests)} first try, ${rate(h.fallbackUsed, h.requests)} fallback, ${rate(Math.max(0, h.requests - h.firstTry - h.fallbackUsed), h.requests)} no answer`}>
+          <i style={{ width: rate(h.firstTry, h.requests) }} /><i style={{ width: rate(h.fallbackUsed, h.requests) }} /><i style={{ width: rate(Math.max(0, h.requests - h.firstTry - h.fallbackUsed), h.requests) }} />
+        </span>
+        <b>{rate(h.firstTry, h.requests)}</b><span>{h.requests} calls</span>
+      </>}
+      {!!h.quota && <span className="badge tone-warn">{h.quota} quota</span>}
+      {!!h.errors && <span className="badge tone-bad">{h.errors} errors</span>}
+      {h.medianMs != null && <span className="muted">{seconds(h.medianMs)} median</span>}
+    </>}
+  </div>;
 }
 
-function summaryLine(h: any) {
-  if (!h?.requests) return "No advisor calls";
-  const first = h.requests < 5 ? `${h.requests} ${h.requests === 1 ? "call" : "calls"}` : `${rate(h.firstTry, h.requests)} first try`;
-  return first + (h.quota ? ` · ${h.quota} quota` : "") + (h.errors ? ` · ${h.errors} errors` : "");
+function ProviderBreakdown({ role, health }: { role: string; health: Health }) {
+  const rows = health.data?.roles?.[role]?.providers || [];
+  if (!rows.length) return null;
+  return <section className="route-provider-breakdown" aria-label="By provider"><h3>By provider</h3><div className="table-scroll"><table className="provider-table"><thead><tr><th>Provider</th><th>Tried</th><th>Worked</th><th>Quota</th><th>Errors</th></tr></thead><tbody>
+    {rows.map((p: any) => <tr key={p.provider + p.model}><th>{providerName(p.provider)} {p.model && <small>{p.model}</small>}</th><td>{p.tried}</td><td><span className="provider-worked-bar" role="img" aria-label={`${p.worked} of ${p.tried} worked`}><i style={{width:rate(p.worked,p.tried)}}/></span>{p.worked}</td><td>{p.quota}</td><td>{p.errors}</td></tr>)}
+  </tbody></table></div></section>;
 }
 
 function ModelInput({ id, provider, value, onChange, label }: { id: string; provider: string; value: string; onChange: (v: string) => void; label: string }) {
@@ -345,67 +290,41 @@ function SmallTasks({ role, info, small, set, opencodeModel }: { role: string; i
 }
 
 // `folds` cards (phone, all but the first) start as a one-line summary of the chain.
-function RoleCard({
-  role,
-  info,
-  chain,
-  set,
-  folds,
-  health,
-  small,
-  setSmall,
-  opencodeModel,
-  remove,
-}: {
-  role: string;
-  info: any;
-  chain: Step[];
-  set: (c: Step[]) => void;
-  folds: boolean;
-  health: Health;
-  small: Small;
-  setSmall: (s: Small) => void;
-  opencodeModel: string;
-  remove?: () => void;
+function RouteChips({ chain, skipped, routed }: { chain: Step[]; skipped: Set<string>; routed: string | null }) {
+  return <ol className="route-chips" aria-label="Provider chain, tried left to right">{chain.map((step, i) => {
+    const off = step.provider === routed;
+    const skip = !off && skipped.has(step.provider);
+    const state = off ? "routed off" : skip ? "skipped" : i === chain.findIndex((s) => !skipped.has(s.provider)) ? "answers next" : "fallback";
+    const full = step.model || "default";
+    const short = full.replace(/^gemini-4-/, "").replace(/^claude-/, "");
+    return <li key={i} className={`route-chip ${state.replace(/ /g, "-")}`} aria-label={`${providerName(step.provider)} ${full}, ${state}`} title={`${providerName(step.provider)} ${full} · ${state}`}>
+      {off ? <Route size={12} aria-hidden="true" /> : null}<span>{providerName(step.provider)}</span><code>{short}</code>
+    </li>;
+  })}</ol>;
+}
+
+function RoleCard({ role, info, chain, set, health, small, setSmall, opencodeModel, remove, open, toggle, edited, skipped, routed }: {
+  role: string; info: any; chain: Step[]; set: (c: Step[]) => void; health: Health; small: Small; setSmall: (s: Small) => void; opencodeModel: string; remove?: () => void;
+  open: boolean; toggle: () => void; edited: boolean; skipped: Set<string>; routed: string | null;
 }) {
-  const [open, setOpen] = useState(false);
-  const shut = folds && !open;
-  return (
-    <section className="card route-card" aria-label={info.skill || role}>
-      <h2 className="card-title">
-        {folds ? (
-          <button type="button" className="route-toggle" aria-expanded={open} onClick={() => setOpen(!open)}>
-            <span>{info.skill || role}</span>
-            <small>{role}</small>
-            <ChevronDown size={16} className={open ? "turn" : ""} aria-hidden="true" />
-          </button>
-        ) : (
-          <>
-            {info.skill || role}
-            <small>{role}</small>
-          </>
-        )}
-      </h2>
-      {shut ? (
-        <>
-          <p className="muted route-summary">{chain.map((s, i) => `${i + 1}. ${providerName(s.provider)}`).join(" → ")}</p>
-          {health.status === "ok" && <p className="muted route-summary">{summaryLine(health.data.roles?.[role])}</p>}
-        </>
-      ) : (
-        <>
-          {info.task && <p className="muted route-task">{info.task}</p>}
-          <ChainEditor id={role} chain={chain} set={set} />
-          <SmallTasks role={role} info={info} small={small} set={setSmall} opencodeModel={opencodeModel} />
-          <RouteHealth role={role} health={health} />
-          {remove && (
-            <button type="button" className="ghost small danger-text" onClick={remove}>
-              <X size={14} /> Remove this role
-            </button>
-          )}
-        </>
-      )}
-    </section>
-  );
+  const button = useRef<HTMLButtonElement>(null);
+  const editor = useRef<HTMLDivElement>(null);
+  useEffect(() => { if (open) editor.current?.querySelector<HTMLSelectElement>(".route-chain select")?.focus(); }, [open]);
+  const shownChain = small.mode === "always" ? [...(small.chain || [{ provider: "opencode", model: opencodeModel }]), ...chain] : chain;
+  return <li className="card route-card" aria-label={info.skill || role} title={info.task || undefined}>
+    <div className="route-row" onClick={(e) => { if (!(e.target as HTMLElement).closest("button,a,select,input,summary")) toggle(); }}>
+      <div className="route-role"><strong>{info.skill || role}</strong><small>{role}</small><span className="route-flags">{info.custom && <em>Custom</em>}{edited && <em>Edited</em>}</span></div>
+      <RouteChips chain={shownChain} skipped={skipped} routed={routed} />
+      <span className={`route-small-pill ${small.mode === "never" ? "hollow" : ""}`} title={small.chain ? chainText(small.chain) : small.mode === "always" ? "OpenCode first, then the role chain" : "Uses the role chain when --small is passed"}>{small.mode === "never" ? "Never" : small.mode === "always" ? "Always" : "With --small"}</span>
+      <RouteHealth role={role} health={health} />
+      <button ref={button} type="button" className="icon route-edit" aria-expanded={open} aria-controls={`route-editor-${role}`} aria-label={`Edit ${info.skill || role} route`} title={open ? "Close editor" : "Edit route"} onClick={toggle}><Pencil size={14} aria-hidden="true" /></button>
+    </div>
+    {open && <div id={`route-editor-${role}`} ref={editor} className="route-editor" onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); toggle(); button.current?.focus(); } }}>
+      <section className="route-editor-col"><h3>Chain</h3>{info.task && <p className="muted small-print">{info.task}</p>}<ChainEditor id={role} chain={chain} set={set} /></section>
+      <section className="route-editor-col"><h3>Small tasks</h3><SmallTasks role={role} info={info} small={small} set={setSmall} opencodeModel={opencodeModel} /></section>
+      <section className="route-editor-col"><ProviderBreakdown role={role} health={health} />{remove && <button type="button" className="ghost small danger-text" onClick={remove}><X size={14} /> Remove this role</button>}</section>
+    </div>}
+  </li>;
 }
 
 // ---- Route history: the saved versions of models.json, from the change history ----
@@ -421,9 +340,10 @@ function HistoryRow({ c, blocked, base, onUndone, reload }: { c: any; blocked: s
   const { confirm, trigger, open, close } = useConfirm();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const roles = roleList(c).join(", ") || "default models";
+  const roles = c.kind === "auto" ? (Array.isArray(c.roles) && c.roles.length ? c.roles.join(", ") : `${providerName(c.provider || c.after?.route?.provider)} route move`) : roleList(c).join(", ") || "default models";
   const when = stamp(c.at);
   const verdict = c.action !== "undo" && EFFECT[c.impact?.verdict];
+  const activeMove = c.kind === "auto" && (c.active || c.after?.route?.auto);
   const undo = async () => {
     setBusy(true);
     setError("");
@@ -442,14 +362,16 @@ function HistoryRow({ c, blocked, base, onUndone, reload }: { c: any; blocked: s
         <time dateTime={new Date(c.at).toISOString()}>{when}</time>
         <span className="badge">{sourceLabel(c)}</span>
         {c.undoneAt && <span className="badge">Undone</span>}
-        <b>{roles}</b>
+        <b>{c.summary || (c.kind === "auto" ? `${roles} moved off ${providerName(c.provider || c.after?.route?.provider)}` : `${roles} changed`)}</b>
+        {activeMove && <span className="badge tone-warn">Until {stamp(c.until || c.after?.route?.until)}</span>}
+        {activeMove && <button type="button" className="link small" onClick={() => postJson("/routes/restore", {}).then((r) => { if (r.ok) { onUndone(r.body?.routing); reload(); } })}>Restore now</button>}
         {c.canUndo && !confirm && (
           <button ref={trigger} type="button" className="ghost small push" disabled={!!blocked} title={blocked || undefined} aria-label={`Undo this change: ${roles}, ${when}`} onClick={open}>
             <Undo2 size={14} aria-hidden="true" /> Undo this change
           </button>
         )}
       </div>
-      <RouteDiff diff={c.diff} defaults={c.defaults} />
+      <details className="route-details"><summary>Details</summary><RouteDiff diff={c.diff} defaults={c.defaults} /></details>
       {verdict && (
         <a className="link" href={"#models/changes/" + encodeURIComponent(c.id)}>
           Effect: {verdict}
@@ -477,7 +399,7 @@ function HistoryRow({ c, blocked, base, onUndone, reload }: { c: any; blocked: s
 
 function RouteHistory({ changes, blocked, base, onUndone }: { changes: Changes; blocked: string; base: string | undefined; onUndone: (routing: any) => void }) {
   const [all, setAll] = useState(false);
-  const rows: any[] = (changes.data?.changes || []).filter((c: any) => c.kind === "route");
+  const rows: any[] = (changes.data?.changes || []).filter((c: any) => c.kind === "route" || c.kind === "auto");
   const shown = all ? rows : rows.slice(0, 5);
   return (
     <section className="card" aria-label="Route history">
@@ -490,7 +412,7 @@ function RouteHistory({ changes, blocked, base, onUndone }: { changes: Changes; 
       ) : !rows.length ? (
         <p className="empty-line">No route changes recorded yet.</p>
       ) : (
-        <ul className="history-list">
+          <ul className="history-list route-history-list">
           {shown.map((c) => (
             <HistoryRow key={c.id} c={c} blocked={blocked} base={base} onUndone={onUndone} reload={changes.reload} />
           ))}
@@ -513,9 +435,8 @@ export const addToAdvisorTeam = (skill: string) => {
   } catch {}
   location.hash = "models/routing";
 };
-function AddRole({ taken, add }: { taken: string[]; add: (role: string, c: Custom) => void }) {
+function AddRole({ taken, add, open, setOpen }: { taken: string[]; add: (role: string, c: Custom) => void; open: boolean; setOpen: (open: boolean) => void }) {
   const [skills, setSkills] = useState<{ name: string; description: string }[]>([]);
-  const [open, setOpen] = useState(false);
   const [skill, setSkill] = useState("");
   const [role, setRole] = useState("");
   const [task, setTask] = useState("");
@@ -538,12 +459,7 @@ function AddRole({ taken, add }: { taken: string[]; add: (role: string, c: Custo
   }
   const desc = skills.find((s) => s.name === skill)?.description || "";
   const bad = !/^[a-z0-9][a-z0-9_-]{0,40}$/.test(role) ? "Role names use lowercase letters, digits, - and _." : taken.includes(role) ? "That role already exists." : !skill ? "Pick a skill." : "";
-  if (!open)
-    return (
-      <button type="button" className="ghost small add-role" onClick={() => setOpen(true)}>
-        <Plus size={14} /> Add a skill to the advisor team
-      </button>
-    );
+  if (!open) return null;
   return (
     <section className="card route-card add-role-card" aria-label="Add advisor role">
       <h2 className="card-title">
@@ -595,199 +511,146 @@ function AddRole({ taken, add }: { taken: string[]; add: (role: string, c: Custo
   );
 }
 
+function useRoutingStatus() {
+  const [state, setState] = useState<any>({ attention: null, forecast: null, providers: null });
+  useEffect(() => {
+    let live = true;
+    Promise.all([fetch("/attention").then((r) => r.ok ? r.json() : null).catch(() => null), fetch("/forecast").then((r) => r.ok ? r.json() : null).catch(() => null), fetch("/providers").then((r) => r.ok ? r.json() : null).catch(() => null)]).then(([attention, forecast, providers]) => { if (live) setState({ attention, forecast, providers }); });
+    return () => { live = false; };
+  }, []);
+  return state;
+}
+
+function ProviderStrip({ health, changes, status, restore }: { health: Health; changes: Changes; status: any; restore: () => void }) {
+  const activeAuto = (changes.data?.changes || []).find((c: any) => c.kind === "auto" && c.active);
+  const move = health.data?.route || activeAuto;
+  const rolesMoved = activeAuto?.roles?.length || 0;
+  const attention = status.attention?.items || [];
+  const forecasts = status.forecast?.forecasts || [];
+  const items = ["antigravity", "claude", "codex", "opencode"].map((provider) => {
+    const auth = attention.find((x: any) => (x.kind === "sign-in" || /^advisor-auth:/.test(x.id)) && (x.provider || x.id.split(":")[1]) === provider);
+    const quota = attention.find((x: any) => (x.kind === "quota" || /^advisor-quota:/.test(x.id)) && (x.provider || x.id.split(":")[1]) === provider);
+    const f = forecasts.find((x: any) => x.provider === provider && x.limitedNow);
+    const near = forecasts.find((x: any) => x.provider === provider && x.hitsBeforeReset);
+    const pCfg = status.providers?.opencode;
+    const roles = Object.values(health.data?.roles || {}) as any[];
+    const stats = roles.flatMap((x: any) => x.providers || []).filter((x: any) => x.provider === provider).reduce((a: any, x: any) => ({ tried: a.tried + (x.tried || 0), worked: a.worked + (x.worked || 0) }), { tried: 0, worked: 0 });
+    let state = "OK", detail = stats.tried ? `${stats.worked} worked / ${stats.tried} tried` : "No recent advisor calls", tone = "ok";
+    const reset = f?.resetsAt || f?.resets;
+    if (move?.provider === provider) { state = "Routed off"; tone = "warn"; detail = move.until ? `until ${stamp(move.until)} · ${rolesMoved || "some"} roles moved` : "temporary route active"; }
+    else if (auth) { state = "Signed out"; tone = "danger"; detail = auth.detail || "Sign in to this CLI"; }
+    else if (f || quota) { state = "Out of quota"; tone = "warn"; detail = reset && provider !== "antigravity" ? `until ${stamp(reset)}` : `since ${stamp(quota?.t || f?.lastHit || Date.now())}`; }
+    else if (near) {
+      state = "Near limit"; tone = "warn";
+      const remaining = Number(near.eta) - Date.now();
+      const etaText = remaining > 0 ? (remaining < 3600000 ? `${Math.max(1, Math.round(remaining / 60000))} min` : `${Math.floor(remaining / 3600000)} h ${Math.round((remaining % 3600000) / 60000)} m`) : "soon";
+      detail = near.eta ? `about ${etaText} left at this pace` : "expected to hit limit before reset";
+    }
+    else if (provider === "opencode" && pCfg && !(pCfg.connected || []).includes(pCfg.provider)) { state = "No key"; tone = "neutral"; detail = "Add it in Settings"; }
+    return { provider, state, detail, tone };
+  });
+  return <section className="provider-strip" aria-label="Provider status">{items.map((x) => <div className="provider-cell" key={x.provider}><b>{providerName(x.provider)}</b><span className={`provider-state ${x.tone}`}>{x.state}</span><small>{x.detail}</small>{x.state === "Routed off" && <button type="button" className="link small" onClick={restore}>Restore now</button>}</div>)}</section>;
+}
+
+function RoutingKpis({ health }: { health: Health }) {
+  const roles = Object.values(health.data?.roles || {}) as any[];
+  const total = health.data?.total;
+  const sum = (key: string) => roles.reduce((n, r) => n + (Number(r[key]) || 0), 0);
+  const requests = total?.requests ?? sum("requests");
+  const firstTry = total?.firstTry ?? sum("firstTry");
+  const fallback = total?.fallbackUsed ?? sum("fallbackUsed");
+  const quota = total?.quota ?? sum("quota");
+  const errors = total?.errors ?? sum("errors");
+  const providerTotals = roles.flatMap((r) => r.providers || []).reduce((map: any, p: any) => { const x = map[p.provider] || (map[p.provider] = { quota: 0, errors: 0 }); x.quota += p.quota || 0; x.errors += p.errors || 0; return map; }, {});
+  const top = (key: string) => Object.entries(providerTotals).filter(([, v]: any) => v[key]).sort((a: any, b: any) => b[1][key] - a[1][key]).slice(0, 2).map(([p, v]: any) => `${providerName(p)} ${v[key]}`).join(" · ") || "None";
+  return <section className="routing-kpis" aria-label="Advisor routing summary">
+    <div><small>Advisor calls</small><strong>{requests}</strong><span>{roles.filter((r) => r.requests > 0).length} of {roles.length} roles used</span></div>
+    <div><small>First try</small><strong>{requests ? rate(firstTry, requests) : "?"}</strong><span className="kpi-route-bar" role="img" aria-label="First try, fallback, and no answer"><i style={{width:rate(firstTry,requests)}}/><i style={{width:rate(fallback,requests)}}/><i style={{width:rate(Math.max(0,requests-firstTry-fallback),requests)}}/></span></div>
+    <div><small>Quota hits</small><strong>{quota}</strong><span>{top("quota")}</span></div>
+    <div><small>Errors</small><strong>{errors}</strong><span>{top("errors")}</span></div>
+    {total?.medianMs != null && <div><small>Median time</small><strong>{seconds(total.medianMs)}</strong><span>successful calls</span></div>}
+  </section>;
+}
+
 export function RoutingPanel({ health, changes, onDirty }: { health: Health; changes: Changes; onDirty: (dirty: boolean) => void }) {
   const [routing, setRouting] = useState<any>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState<{ ok: boolean; text: string; stale?: boolean } | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
-  const phone = useMedia("(max-width: 759.98px)");
-  const load = (r: any) => {
-    setRouting(r);
-    setDraft(fromRouting(r));
-  };
-  const fetchRoutes = () =>
-    fetch("/team")
-      .then((r) => r.json())
-      .then((d) => load(d.routing || { error: d.error || "Routing unavailable" }))
-      .catch(() => setRouting({ error: "Could not reach the local server." }));
-  useEffect(() => {
-    fetchRoutes();
-  }, []);
-  const base = useMemo(() => (routing ? JSON.stringify(fromRouting(routing)) : ""), [routing]);
+  const [openRole, setOpenRole] = useState("");
+  const [addOpen, setAddOpen] = useState(false);
+  const status = useRoutingStatus();
+  const load = (r: any) => { setRouting(r); setDraft(fromRouting(r)); setOpenRole(""); };
+  const fetchRoutes = () => fetch("/team").then((r) => r.json()).then((d) => load(d.routing || { error: d.error || "Routing unavailable" })).catch(() => setRouting({ error: "Could not reach the local server." }));
+  useEffect(() => { fetchRoutes(); }, []);
+  const base = useMemo(() => routing ? JSON.stringify(fromRouting(routing)) : "", [routing]);
   const dirty = !!draft && JSON.stringify(draft) !== base;
   useEffect(() => onDirty(dirty), [dirty]);
-  // Routes changed elsewhere: reload, unless that would drop an unsaved draft
-  // (the save is then refused as stale, and says so).
   useChanged((d) => d.kind === "route" && d.from !== "routing" && !dirty && fetchRoutes());
   const hash: string | undefined = routing?.models_hash;
   const send = async (method: "PUT" | "DELETE") => {
-    setSaving(true);
-    setNotice(null);
+    setSaving(true); setNotice(null);
     try {
-      const r = await fetch("/team/models" + (method === "DELETE" && hash ? "?base=" + encodeURIComponent(hash) : ""), {
-        method,
-        headers: method === "PUT" ? { "Content-Type": "application/json" } : undefined,
-        body: method === "PUT" && draft ? JSON.stringify({ ...toPayload(draft, routing), base: hash }) : undefined,
-      });
+      const r = await fetch("/team/models" + (method === "DELETE" && hash ? "?base=" + encodeURIComponent(hash) : ""), { method, headers: method === "PUT" ? { "Content-Type": "application/json" } : undefined, body: method === "PUT" && draft ? JSON.stringify({ ...toPayload(draft, routing), base: hash }) : undefined });
       const body = await r.json().catch(() => null);
-      if (r.status === 409 && body?.code === "stale")
-        setNotice({ ok: false, stale: true, text: "models.json changed since this page loaded, so nothing was written. Reloading shows the current routes and drops your edits." });
+      if (r.status === 409 && body?.code === "stale") setNotice({ ok: false, stale: true, text: "models.json changed since this page loaded, so nothing was written. Reloading shows the current routes and drops your edits." });
       else if (!r.ok) setNotice({ ok: false, text: body?.error || `Saving failed (${r.status}).` });
-      else {
-        load(body.routing);
-        setNotice({ ok: true, text: method === "PUT" ? `Saved to ${body.models_file || "models.json"}. New advisor calls use it right away.` : "Reset to the built-in defaults." });
-        emitChanged("route", "routing");
-      }
-    } catch {
-      setNotice({ ok: false, text: "Could not reach the local server." });
-    }
-    setSaving(false);
-    setConfirmReset(false);
+      else { load(body.routing); setNotice({ ok: true, text: method === "PUT" ? `Saved to ${body.models_file || "models.json"}. New advisor calls use it right away.` : "Reset to the built-in defaults." }); emitChanged("route", "routing"); }
+    } catch { setNotice({ ok: false, text: "Could not reach the local server." }); }
+    setSaving(false); setConfirmReset(false);
   };
-  const onUndone = (next: any) => {
-    if (next?.roles) load(next);
-    else fetchRoutes();
-    setNotice({ ok: true, text: "Change undone." });
-    emitChanged("route", "routing");
+  const restore = async () => {
+    const r = await postJson("/routes/restore", {});
+    if (r.ok) { setNotice({ ok: true, text: "Temporary route restored." }); fetchRoutes(); emitChanged("route", "routing"); }
+    else setNotice({ ok: false, text: r.error || "Could not restore the route." });
   };
-  if (!routing) return <p className="empty-line">Loading advisor routes…</p>;
+  const onUndone = (next: any) => { if (next?.roles) load(next); else fetchRoutes(); setNotice({ ok: true, text: "Change undone." }); emitChanged("route", "routing"); };
+  if (!routing) return <div className="routing-loading"><p>Loading routes?</p><div className="provider-skeletons"><i/><i/><i/><i/></div></div>;
   const roles = [...Object.keys(routing.roles || {}), ...Object.keys(draft?.custom || {}).filter((r) => !routing.roles?.[r])];
+  const changedRoles = roles.filter((r) => JSON.stringify(draft?.roles[r]) !== JSON.stringify(steps(routing.roles?.[r]?.chain)) || JSON.stringify(draft?.small[r]) !== JSON.stringify(fromRouting(routing).small[r]) || (!!draft?.custom[r] !== !!routing.roles?.[r]));
+  const defaultsChanged = !!draft && (draft.codex_model !== fromRouting(routing).codex_model || draft.opencode_model !== fromRouting(routing).opencode_model || draft.opencode_provider !== fromRouting(routing).opencode_provider);
   const infoOf = (role: string) => routing.roles?.[role] || { skill: draft?.custom[role]?.skill, task: draft?.custom[role]?.task, custom: true, light_default: null };
   const move = health.data?.route || (changes.data?.changes || []).find((c: any) => c.kind === "auto" && c.active);
-  const moved = movedText(move);
-  const blocked = dirty ? "Save or discard your route edits first." : moved;
-  return (
-    <div className="advisors-page">
-      {Object.entries(KNOWN_MODELS).map(([p, list]) => (
-        <datalist id={"models-" + p} key={p}>
-          {list.map((m) => (
-            <option key={m} value={m} />
-          ))}
-        </datalist>
-      ))}
-      <p className="muted small-print">
-        Number 1 is tried first; the rest are fallbacks when it fails or hits a usage limit. Leave a model empty for the provider's default.
-        {health.status !== "absent" && " Health counts advisor.py calls only, not native or delegated workers."}
-      </p>
-      {moved && <p className="notice info">{moved}</p>}
-      {routing.error && <p className="notice">{routing.error}</p>}
-      {(routing.warnings || []).map((w: string) => (
-        <p className="notice" key={w}>
-          {w}
-        </p>
-      ))}
-      {health.status === "ok" && health.data.status && <p className="muted small-print">{health.data.status}</p>}
-      {notice && (
-        <p className={"notice" + (notice.ok ? " ok" : "")} role={notice.ok ? "status" : "alert"}>
-          {notice.ok && <Check size={14} aria-hidden="true" />}
-          <span>{notice.text} </span>
-          {notice.stale && (
-            <button
-              type="button"
-              className="ghost small"
-              onClick={() => {
-                setNotice(null);
-                fetchRoutes();
-              }}
-            >
-              Reload routes
-            </button>
-          )}
-        </p>
-      )}
-      {draft && roles.length > 0 && (
-        <>
-          <div className="route-grid">
-            {roles.map((role, i) => (
-              <RoleCard
-                key={role}
-                folds={phone && i > 0}
-                role={role}
-                info={infoOf(role)}
-                health={health}
-                chain={draft.roles[role] || []}
-                set={(c) => setDraft({ ...draft, roles: { ...draft.roles, [role]: c } })}
-                small={draft.small[role] || { mode: defaultMode(infoOf(role)), chain: null }}
-                setSmall={(v) => setDraft({ ...draft, small: { ...draft.small, [role]: v } })}
-                opencodeModel={draft.opencode_model}
-                remove={
-                  draft.custom[role]
-                    ? () => {
-                        const strip = <T,>(m: Record<string, T>) => Object.fromEntries(Object.entries(m).filter(([k]) => k !== role));
-                        setDraft({ ...draft, custom: strip(draft.custom), roles: strip(draft.roles), small: strip(draft.small) });
-                      }
-                    : undefined
-                }
-              />
-            ))}
-          </div>
-          <AddRole
-            taken={roles}
-            add={(role, c) =>
-              setDraft({
-                ...draft,
-                custom: { ...draft.custom, [role]: c },
-                roles: { ...draft.roles, [role]: [{ provider: "claude", model: "sonnet" }, { provider: "codex", model: "" }] },
-                small: { ...draft.small, [role]: { mode: "never", chain: null } },
-              })
-            }
-          />
-          <section className="card route-defaults" aria-label="Default models">
-            <h2 className="card-title">
-              <Route size={16} /> Default models
-            </h2>
-            <label>
-              Codex, when a step leaves the model empty
-              <ModelInput id="codex-default" provider="codex" value={draft.codex_model} label="Codex default model" onChange={(v) => setDraft({ ...draft, codex_model: v })} />
-            </label>
-            <label>
-              OpenCode model (default first step for small tasks)
-              <ModelInput id="opencode-default" provider="opencode" value={draft.opencode_model} label="OpenCode model" onChange={(v) => setDraft({ ...draft, opencode_model: v })} />
-            </label>
-            <label>
-              OpenCode provider (the API key is set in Settings → Providers &amp; keys)
-              <input
-                className="model-input"
-                value={draft.opencode_provider}
-                placeholder="nvidia"
-                spellCheck={false}
-                aria-label="OpenCode provider"
-                onChange={(e) => setDraft({ ...draft, opencode_provider: e.target.value.trim() })}
-              />
-            </label>
-          </section>
-        </>
-      )}
-      <RouteHistory changes={changes} blocked={blocked} base={hash} onUndone={onUndone} />
-      <div className={"save-bar" + (dirty ? " dirty" : "")}>
-        <span className="muted save-path" title={routing.models_file || undefined}>
-          {dirty ? "Unsaved changes" : routing.models_file ? `Using ${routing.models_file}` : "Using built-in defaults"}
-        </span>
-        {confirmReset ? (
-          <>
-            <span>Remove your custom routes?</span>
-            <button type="button" className="small danger" disabled={saving} onClick={() => send("DELETE")}>
-              Yes, reset
-            </button>
-            <button type="button" className="ghost small" onClick={() => setConfirmReset(false)}>
-              Cancel
-            </button>
-          </>
-        ) : (
-          routing.models_file && (
-            <button type="button" className="ghost small" disabled={saving} onClick={() => setConfirmReset(true)}>
-              <RotateCcw size={14} /> Reset to defaults
-            </button>
-          )
-        )}
-        <button type="button" className="ghost small" disabled={!dirty || saving} onClick={() => setDraft(fromRouting(routing))}>
-          Discard
-        </button>
-        <button type="button" className="small approve" disabled={!dirty || saving} onClick={() => send("PUT")}>
-          {saving ? <Loader2 size={14} className="spin" /> : <Check size={14} />} Save
-        </button>
-      </div>
-    </div>
-  );
+  const blocked = dirty ? "Save or discard your route edits first." : movedText(move);
+  const skipped = new Set<string>([
+    ...(status.attention?.items || []).filter((x: any) => x.kind === "quota" || x.kind === "sign-in").map((x: any) => x.provider || x.id?.split(":")[1]),
+    ...(status.forecast?.forecasts || []).filter((x: any) => x.limitedNow).map((x: any) => x.provider),
+  ].filter(Boolean));
+  const routed = move?.provider || null;
+  return <div className="advisors-page routing-page">
+    {Object.entries(KNOWN_MODELS).map(([p, list]) => <datalist id={"models-" + p} key={p}>{list.map((m) => <option key={m} value={m}/>)}</datalist>)}
+    {routing.error ? <p className="notice">{routing.error}</p> : <>
+      {(routing.warnings || []).map((w: string) => <p className="notice" key={w}>{w}</p>)}
+      <ProviderStrip health={health} changes={changes} status={status} restore={restore}/>
+      {health.status === "ok" && <RoutingKpis health={health}/>}
+      {health.status === "ok" && health.data.status && <p className="muted small-print routing-status-note">{health.data.status}</p>}
+      <section className="routes-panel card" aria-label="Advisor routes">
+        <header className={"routes-head" + (dirty ? " dirty" : "")}>
+          <h2>Routes <small>({roles.length})</small></h2>
+          <div className="route-legend" aria-label="Route chip legend"><span className="answers">Answers next</span><span className="skipped">Skipped</span><span className="routed">Routed off</span><InfoTip label="How chains work">Providers are tried left to right. The first usable provider answers next; quota and sign-in failures are skipped. The coordinator’s own provider is skipped by advisor.py.</InfoTip></div>
+          {!addOpen && <button type="button" className="ghost small add-role routes-add" onClick={() => setAddOpen(true)}><Plus size={14}/> Add a skill to the advisor team</button>}
+          {dirty && <div className="routes-save"><span>{changedRoles.length + (defaultsChanged ? 1 : 0)} unsaved change{changedRoles.length + (defaultsChanged ? 1 : 0) === 1 ? "" : "s"}{changedRoles.length ? ` in ${changedRoles.join(", ")}` : defaultsChanged ? " in default models" : ""}</span>{move && <small>Saving now keeps {providerName(move.provider)} moved; the restore will be skipped.</small>}<button type="button" className="ghost small" disabled={saving} onClick={() => { setDraft(fromRouting(routing)); setOpenRole(""); setAddOpen(false); }}>Discard</button><button type="button" className="small approve" disabled={saving} onClick={() => send("PUT")}>{saving ? "Saving…" : "Save"}</button></div>}
+        </header>
+        {notice && <p className={"notice routes-notice" + (notice.ok ? " ok" : "")} role={notice.ok ? "status" : "alert"}>{notice.ok && <Check size={14}/>}<span>{notice.text} </span>{notice.stale && <button type="button" className="ghost small" onClick={() => { setNotice(null); fetchRoutes(); }}>Reload routes</button>}</p>}
+        <AddRole open={addOpen} setOpen={setAddOpen} taken={roles} add={(role, c) => { setDraft({ ...draft!, custom: { ...draft!.custom, [role]: c }, roles: { ...draft!.roles, [role]: [{ provider: "claude", model: "sonnet" }, { provider: "codex", model: "" }] }, small: { ...draft!.small, [role]: { mode: "never", chain: null } } }); setOpenRole(role); }}/>
+        {health.status === "absent" && <p className="muted small-print">Advisor health is unavailable; routes and editing still work.</p>}
+        {roles.length ? <>
+          <div className="route-columns" aria-hidden="true"><span>Role</span><span>Chain <small>(tried left to right)</small></span><span>Small tasks</span><span>Last {health.days} days</span><span/></div>
+          <ul className="route-grid" aria-label="Advisor role routes">{roles.map((role) => {
+            const info = infoOf(role); const chain = draft!.roles[role] || []; const small = draft!.small[role] || { mode: defaultMode(info), chain: null };
+            const edited = !!routing.roles?.[role] && (JSON.stringify(chain) !== JSON.stringify(steps(routing.roles[role].chain)) || JSON.stringify(small) !== JSON.stringify(fromRouting(routing).small[role]));
+            return <RoleCard key={role} role={role} info={info} health={health} chain={chain} set={(c) => setDraft({ ...draft!, roles: { ...draft!.roles, [role]: c } })} small={small} setSmall={(v) => setDraft({ ...draft!, small: { ...draft!.small, [role]: v } })} opencodeModel={draft!.opencode_model} remove={draft!.custom[role] ? () => { const strip = <T,>(m: Record<string,T>) => Object.fromEntries(Object.entries(m).filter(([k]) => k !== role)); setDraft({ ...draft!, custom: strip(draft!.custom), roles: strip(draft!.roles), small: strip(draft!.small) }); setOpenRole(""); } : undefined} open={openRole === role} toggle={() => setOpenRole(openRole === role ? "" : role)} edited={edited} skipped={skipped} routed={routed}/>;
+          })}</ul>
+        </> : <p className="empty-line">No advisor roles are configured.</p>}
+      </section>
+      <section className="card route-defaults" aria-label="Default models"><h2 className="card-title"><Route size={16}/>Default models<InfoTip label="Default models">Used when a route leaves a model empty, or to start small tasks in OpenCode.</InfoTip></h2>
+        <label>Codex default<ModelInput id="codex-default" provider="codex" value={draft!.codex_model} label="Codex default model" onChange={(v) => setDraft({ ...draft!, codex_model: v })}/></label>
+        <label>OpenCode model<ModelInput id="opencode-default" provider="opencode" value={draft!.opencode_model} label="OpenCode model" onChange={(v) => setDraft({ ...draft!, opencode_model: v })}/></label>
+        <label>OpenCode provider<input className="model-input" value={draft!.opencode_provider} placeholder="nvidia" spellCheck={false} aria-label="OpenCode provider" onChange={(e) => setDraft({ ...draft!, opencode_provider: e.target.value.trim() })}/></label>
+        <footer><span className="muted" title={routing.models_file || undefined}>Custom routes in models.json</span>{confirmReset ? <><span>Remove your custom routes?</span><button type="button" className="small danger" disabled={saving} onClick={() => send("DELETE")}>Yes, reset</button><button type="button" className="ghost small" onClick={() => setConfirmReset(false)}>Cancel</button></> : routing.models_file && <button type="button" className="ghost small" disabled={dirty} onClick={() => setConfirmReset(true)}><RotateCcw size={14}/>Reset to defaults</button>}</footer>
+      </section>
+      <RouteHistory changes={changes} blocked={blocked} base={hash} onUndone={onUndone}/>
+    </>}
+  </div>;
 }
