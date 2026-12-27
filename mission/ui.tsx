@@ -8,6 +8,7 @@ import { ReportPage } from "./report";
 import { SettingsDialog } from "./settings";
 import { KpiTile } from "./kit";
 import { SetupPage } from "./setup";
+import { WorkflowPanel } from "./workflow";
 import { Sidebar, PageHeader, ShellLead, Modal, useMedia, useOverlay } from "./shell";
 import React, { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
@@ -779,7 +780,9 @@ function App() {
                   {activeTab === "overview" && (
                     <>
                       <SessionAttention att={att} session={key} known={known} />
-                      <SessionTeam threads={threads} agents={agents} pick={pick} />
+                      {data.key === key && data.details?.workflow ? (
+                        <WorkflowPanel workflow={data.details.workflow} demo={false} />
+                      ) : <SessionTeam threads={threads} agents={agents} pick={pick} />}
                       <div className="tip-pair">
                         <SessionTips items={data.key === key ? data.details?.hints?.items : undefined} session={key} />
                         <SessionModelTip session={key} />

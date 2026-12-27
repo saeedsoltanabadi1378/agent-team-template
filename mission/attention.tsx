@@ -303,8 +303,8 @@ export function SessionAttention({ att, session, known }: { att: Attention; sess
   const mine = att.open.filter((x) => x.session === session);
   if (att.demo || !mine.length) return null;
   return (
-    <section className="card session-attention" aria-label="This session needs attention">
-      <h2 className="card-title">
+    <section className="session-attention" aria-label="This session needs attention">
+      <h2 className="session-attention-title">
         <BellRing size={16} /> Needs attention <small>{mine.length}</small>
       </h2>
       <AttentionList att={att} showAll={false} openSession={() => {}} known={known} only={session} />
