@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { bucketSessions, extent, linearScale } from "./chart-math.mjs";
+import { bucketSessions, extent, linearScale, safeCost } from "./chart-math.mjs";
 
 function useWidth<T extends HTMLElement>() {
   const ref = useRef<T>(null);
@@ -49,8 +49,8 @@ export function DivergingColumns({ sessions, start, end, label, openSession, hei
   const [active, setActive] = useState<any>(null);
   const buckets = bucketSessions(sessions, start, end, Math.max(5, Math.floor(width / 72)));
   const landed = (x: any) => x.outcome === "merged" || x.outcome === "shipped";
-  const positive = Math.max(1, ...sessions.filter(landed).map((x) => Number(x.cost) || 0));
-  const negative = Math.max(1, ...sessions.filter((x) => !landed(x)).map((x) => Number(x.cost) || 0));
+  const positive = Math.max(1, ...sessions.filter(landed).map((x) => safeCost(x.cost)));
+  const negative = Math.max(1, ...sessions.filter((x) => !landed(x)).map((x) => safeCost(x.cost)));
   const chartHeight = Math.max(height, 280);
   const baseline = Math.round(chartHeight * .5);
   const left = 42, right = width - 10, plotWidth = Math.max(1, right - left);
@@ -69,8 +69,8 @@ export function DivergingColumns({ sessions, start, end, label, openSession, hei
       </React.Fragment>)}
       <line x1={left} x2={right} y1={baseline} y2={baseline} className="chart-axis" />
       <text className="chart-label chart-axis-label" x={left - 5} y={baseline + 4} textAnchor="end">$0</text>
-      <text className="ledger-half-label" x={left + 5} y="17">Landed {money(sessions.filter(landed).reduce((n, x) => n + (Number(x.cost) || 0), 0))}</text>
-      <text className="ledger-half-label" x={left + 5} y={baseline + 36}>Did not land {money(sessions.filter((x) => !landed(x)).reduce((n, x) => n + (Number(x.cost) || 0), 0))}</text>
+      <text className="ledger-half-label" x={left + 5} y="17">Landed {money(sessions.filter(landed).reduce((n, x) => n + (safeCost(x.cost)), 0))}</text>
+      <text className="ledger-half-label" x={left + 5} y={baseline + half - 4}>Did not land {money(sessions.filter((x) => !landed(x)).reduce((n, x) => n + (safeCost(x.cost)), 0))}</text>
       {ticks.map((fraction) => {
         const x = left + plotWidth * fraction;
         return <g key={fraction}><line x1={x} x2={x} y1={chartHeight - 28} y2={chartHeight - 23} className="chart-axis"/><text className="chart-label chart-date-label" x={x} y={chartHeight - 7} textAnchor={fraction === 0 ? "start" : fraction === 1 ? "end" : "middle"}>{date(start + (end - start) * fraction)}</text></g>;
@@ -81,14 +81,14 @@ export function DivergingColumns({ sessions, start, end, label, openSession, hei
         const slot = plotWidth / buckets.length / n;
         const barWidth = Math.max(3, Math.min(22, slot * .64));
         const x = left + i * (plotWidth / buckets.length) + j * slot + (slot - barWidth) / 2;
-        const h = Math.max(2, ((Number(session.cost) || 0) / (good ? positive : negative)) * half * .85);
+        const h = Math.max(2, (safeCost(session.cost) / (good ? positive : negative)) * half * .85);
         const title = session.title || "Untitled session";
-        const tooltip = `${title} · ${date(session.t)} · ${outcome(session.outcome)} · ${money(session.cost)}`;
+        const tooltip = `${title} · ${date(session.t)} · ${outcome(session.outcome)} · ${money(safeCost(session.cost))}`;
         const fill = good ? (session.outcome === "merged" ? "var(--landed-1)" : "var(--landed-2)") : `var(--adrift-${session.outcome === "reverted" ? "1" : session.outcome === "tested" ? "3" : "2"})`;
         return <rect key={session.key || `${i}-${j}`} x={x} y={good ? baseline - h : baseline} width={barWidth} height={h} rx="3" fill={fill} tabIndex={0} role="button" aria-label={tooltip} onMouseEnter={() => setActive(session)} onMouseLeave={() => setActive(null)} onFocus={() => setActive(session)} onBlur={() => setActive(null)} onClick={() => session.key && openSession?.(session.key)} onKeyDown={(event) => (event.key === "Enter" || event.key === " ") && session.key && openSession?.(session.key)}><title>{tooltip}</title></rect>;
       }))}
     </svg>
-    {active && <div className="ledger-tooltip" role="status">{active.title || "Untitled session"} · {date(active.t)} · {outcome(active.outcome)} · {money(active.cost)}</div>}
+    {active && <div className="ledger-tooltip" role="status">{active.title || "Untitled session"} · {date(active.t)} · {outcome(active.outcome)} · {money(safeCost(active.cost))}</div>}
   </div>;
 }
 

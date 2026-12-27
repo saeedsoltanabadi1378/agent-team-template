@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { bucketSessions, extent, linearScale } from "./chart-math.mjs";
+import { safeCost, bucketSessions, extent, linearScale } from "./chart-math.mjs";
 
 test("linearScale maps both ends and the midpoint", () => {
   const scale = linearScale([0, 10], [20, 120]);
@@ -28,4 +28,12 @@ test("bucketSessions supports sideways counts and rejects invalid ranges", () =>
 test("extent ignores non-finite values and uses a fallback", () => {
   assert.deepEqual(extent([4, NaN, -2, Infinity]), [-2, 4]);
   assert.deepEqual(extent([]), [0, 1]);
+});
+
+test("safeCost treats negative, NaN and missing ledger costs as zero", () => {
+  assert.equal(safeCost(-5), 0);
+  assert.equal(safeCost(NaN), 0);
+  assert.equal(safeCost(undefined), 0);
+  assert.equal(safeCost("3.5"), 3.5);
+  assert.equal(safeCost(12), 12);
 });

@@ -6,6 +6,12 @@ export function linearScale(domain, range) {
   return (value) => r0 + (value - d0) * slope;
 }
 
+// Ledger costs are drawn as bar heights: anything not a finite, positive number counts as zero.
+export function safeCost(value) {
+  const n = Number(value);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
 export function bucketSessions(sessions, start, end, count, field = "cost") {
   if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start || count < 1) return [];
   const buckets = Array.from({ length: count }, (_, index) => ({ index, value: 0, sessions: [] }));
