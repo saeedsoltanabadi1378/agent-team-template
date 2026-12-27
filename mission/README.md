@@ -7,8 +7,8 @@ See how your coding agents are really doing, from the history they already keep 
 Needs Node.js 24 or newer.
 
 ```bash
-npx agent-mission-control           # opens the dashboard at http://127.0.0.1:4178
-npx agent-mission-control report    # your report card in the terminal (--days 7|30|90, --json)
+npx agent-team-mission-control           # opens the dashboard at http://127.0.0.1:4178
+npx agent-team-mission-control report    # your report card in the terminal (--days 7|30|90, --json)
 ```
 
 Options: `--port 4179` (or `MISSION_PORT`), `--no-open`. Stop with Ctrl+C. The first pass over your logs can take a minute; numbers fill in while it runs.
@@ -65,7 +65,7 @@ The home page answers one question: is the time and money you put into coding ag
 - **Skill tips:** the top three from the Skills page, each with **Apply…**.
 - **Analyze with AI:** see below.
 
-`npx agent-mission-control report` prints the same report card in a terminal. `GET /report?days=30` returns it as JSON.
+`npx agent-team-mission-control report` prints the same report card in a terminal. `GET /report?days=30` returns it as JSON.
 
 ### Sessions that went sideways
 

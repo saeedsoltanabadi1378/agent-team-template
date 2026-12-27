@@ -70,7 +70,7 @@ export function formatReport(r) {
     for (const t of c.themes.slice(0, 5)) out.push(`  • ${t.rule}  (${t.sessions} sessions)`);
   } else if (c && !c.enabled && c.found)
     out.push("", `You repeated ${c.found} kind${c.found === 1 ? "" : "s"} of correction across sessions. Turn on "Learn from my corrections" in the dashboard to turn them into rules.`);
-  out.push("", "Open the dashboard: npx agent-mission-control");
+  out.push("", "Open the dashboard: npx agent-team-mission-control");
   return out.join("\n");
 }
 

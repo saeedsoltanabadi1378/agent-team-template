@@ -588,7 +588,7 @@ export function ReportPage({ openSession, goto, openSettings }: { openSession: (
               </button>
             </span>
             <span>
-              Same report in a terminal: <code>npx agent-mission-control report</code>
+              Same report in a terminal: <code>npx agent-team-mission-control report</code>
             </span>
           </div>
         </>
