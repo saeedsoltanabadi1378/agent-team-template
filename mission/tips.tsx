@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { Lightbulb, Copy, Check, X, ChevronDown, RotateCcw } from "lucide-react";
-import { ApplyInstruction } from "./apply";
+import { ApplyInstruction, useInstructions } from "./apply";
 
 // Hints about installed skills (rules in hints.mjs: missed-skill, rework,
 // unreviewed, read-not-invoked, unused). Aggregated ones come from
@@ -125,10 +125,13 @@ function TipItem({ t, openSession, dismiss, session }: { t: Tip; openSession?: (
 // Skills page: tips across every session in the window.
 export function SkillTips({ items, error, days, scan, openSession }: { items: Tip[] | undefined; error?: string; days?: number; scan?: { complete: boolean; pending: number }; openSession: (k: string) => void }) {
   const store = useDismissed();
+  const instructionState = useInstructions("");
   const all = Array.isArray(items) ? items : [];
   const unused = all.filter((t) => t.rule === "unused" && t.skill);
   const tips = all.filter((t) => t.rule !== "unused");
-  const shown = tips.filter((t) => !store.hidden(t)).sort((a, b) => Number(!!b.instruction) - Number(!!a.instruction) || (a.level === b.level ? 0 : a.level === "warn" ? -1 : 1));
+  const appliedLines = new Set(Object.values(instructionState?.applied || {}).map((x) => x.line));
+  const isApplied = (t: Tip) => !!t.instruction && appliedLines.has("- " + t.instruction.replace(/\s+/g, " ").trim().replace(/^[-*]\s+/, ""));
+  const shown = tips.filter((t) => !store.hidden(t)).sort((a, b) => Number(isApplied(a)) - Number(isApplied(b)) || Number(!!b.instruction) - Number(!!a.instruction) || (a.level === b.level ? 0 : a.level === "warn" ? -1 : 1));
   const hiddenIds = [...tips, ...unused].filter((t) => store.hidden(t)).map((t) => t.id);
   const unusedShown = unused.filter((t) => !store.hidden(t));
   const [expanded, setExpanded] = useState(false);

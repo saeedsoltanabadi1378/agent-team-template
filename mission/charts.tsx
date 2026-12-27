@@ -64,9 +64,10 @@ export function DivergingColumns({ sessions, start, end, label, openSession, hei
 export function Dumbbell({ rows, label }: { rows: Array<{ label: string; before: number; after: number }>; label: string }) {
   const [ref, width] = useWidth<HTMLDivElement>();
   const max = Math.max(1, ...rows.flatMap((x) => [x.before, x.after]));
-  const x = linearScale([0, max], [16, width - 16]);
+  const labelWidth = Math.min(180, Math.max(96, width * .34));
+  const x = linearScale([0, max], [labelWidth + 14, width * .68]);
   return <div className="dumbbell-wrap" ref={ref}><svg width="100%" height={Math.max(100, rows.length * 42)} viewBox={`0 0 ${width} ${Math.max(100, rows.length * 42)}`} role="img" aria-label={label}>
-    {rows.map((row, i) => <g key={row.label} transform={`translate(0 ${i * 42 + 18})`}><text className="chart-label" x="0" y="4">{row.label}</text><line x1={x(row.before)} x2={x(row.after)} y1="0" y2="0" className="chart-grid"/><circle cx={x(row.before)} cy="0" r="4" fill="var(--text-muted)"/><circle cx={x(row.after)} cy="0" r="5" fill="var(--link)"/></g>)}
+    {rows.map((row, i) => <g key={row.label} transform={`translate(0 ${i * 42 + 18})`}><text className="chart-label" x="0" y="4">{row.label.length > 27 ? row.label.slice(0, 26) + "…" : row.label}</text><line x1={x(row.before)} x2={x(row.after)} y1="0" y2="0" className="chart-grid" strokeWidth="4"/><circle cx={x(row.before)} cy="0" r="4" fill="var(--text-muted)"/><circle cx={x(row.after)} cy="0" r="5" fill="var(--link)"/><text className="chart-label" x={width - 2} y="4" textAnchor="end">${row.before.toFixed(2)} → ${row.after.toFixed(2)}</text></g>)}
   </svg></div>;
 }
 

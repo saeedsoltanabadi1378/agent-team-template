@@ -4,7 +4,7 @@ import { PageHeader } from "./shell";
 import { RoutingPanel, RouteDiff, useHealth, movedText, type Health } from "./advisors";
 import { ChangesPanel, useChanges, useChanged, useConfirm, emitChanged, postJson, providerName, modelName } from "./changes";
 import { Details, KpiTile } from "./kit";
-import { Dumbbell, Sparkline } from "./charts";
+import { Dumbbell } from "./charts";
 
 // The Models page: one hub with Recommendations, Routing and Changes tabs.
 

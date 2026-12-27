@@ -2,7 +2,6 @@ import React, { useEffect, useState } from "react";
 import {
   LayoutDashboard,
   GitMerge,
-  Coins,
   TriangleAlert,
   Gauge,
   Lightbulb,
@@ -95,13 +94,13 @@ function usePrevious(days: number, ready: boolean) {
   return days === 90 ? null : result;
 }
 
-function KpiDelta({ label, current, previous, format, betterWhen }: { label: string; current: number | null; previous: number | null; format: (n: number) => string; betterWhen: "up" | "down" }) {
+function KpiDelta({ label, current, previous, format, betterWhen, days }: { label: string; current: number | null; previous: number | null; format: (n: number) => string; betterWhen: "up" | "down"; days: number }) {
   if (previous == null || current == null) return <span className="kpi-no-history">No earlier data</span>;
   const delta = current - previous;
   const positive = betterWhen === "up" ? delta > 0 : delta < 0;
   const sign = delta > 0 ? "+" : delta < 0 ? "−" : "";
-  return <span className={`kpi-delta ${delta === 0 ? "neutral" : positive ? "good" : "bad"}`} aria-label={`${positive ? "Improved" : "Changed"} ${format(Math.abs(delta))} versus previous ${label}`}>
-    {delta > 0 ? "↑" : delta < 0 ? "↓" : "→"} {sign}{format(Math.abs(delta))} <small>vs previous</small>
+  return <span className={`kpi-delta ${delta === 0 ? "neutral" : positive ? "good" : "bad"}`} aria-label={`${positive ? "Improved" : "Changed"} ${format(Math.abs(delta))} versus previous ${days} days`}>
+    {delta > 0 ? "↑" : delta < 0 ? "↓" : "→"} {sign}{format(Math.abs(delta))} <small>vs previous {days} days</small>
   </span>;
 }
 
@@ -116,7 +115,7 @@ function Ledger({ sessions, days, openSession }: { sessions: any[] | undefined; 
 
 function ReportTop({ summary, data, setData, days, openSession, goto }: { summary: any; data: any; setData: (f: any) => void; days: number; openSession: (key: string) => void; goto: (page: string) => void }) {
   const previous = usePrevious(days, true);
-  const delta = (key: string, format: (n: number) => string, direction: "up" | "down") => <KpiDelta label={key} current={summary[key]} previous={previous?.[key] ?? null} format={format} betterWhen={direction} />;
+  const delta = (key: string, format: (n: number) => string, direction: "up" | "down") => days === 90 ? null : <KpiDelta label={key} current={summary[key]} previous={previous?.[key] ?? null} format={format} betterWhen={direction} days={days} />;
   const ledger = data.ledger as any[] | undefined;
   const code = ledger?.filter((x) => x.outcome !== "no-code") || [];
   const spark = (key: string, mode: string) => {
@@ -144,29 +143,6 @@ function ReportTop({ summary, data, setData, days, openSession, goto }: { summar
       <Limits data={data} setData={setData} />
     </div>
   </>;
-}
-
-function Stat({ Icon, label, value, sub, onClick, tone }: any) {
-  const inner = (
-    <>
-      <div className="stat-top">
-        <span className="stat-label">
-          <Icon size={14} /> {label}
-        </span>
-      </div>
-      <div className="stat-val">
-        <b className={tone ? "tone-" + tone : ""}>{value}</b>
-      </div>
-      {sub && <small className="muted stat-sub">{sub}</small>}
-    </>
-  );
-  return onClick ? (
-    <button type="button" className="stat-cell interactive" onClick={onClick}>
-      {inner}
-    </button>
-  ) : (
-    <div className="stat-cell">{inner}</div>
-  );
 }
 
 function OutcomeBar({ counts }: { counts: Record<string, number> }) {
