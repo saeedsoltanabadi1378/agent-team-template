@@ -232,6 +232,7 @@ export function dispatchAttention(rows, { now = Date.now(), sessionFor = () => n
       if ((lastOk.get(provider) || 0) > r.t) continue;
       items.push({
         id: `advisor-${kind}:${provider}:${r.t}`,
+        provider,
         severity: kind === "auth" ? "action" : "warn",
         kind: kind === "auth" ? "sign-in" : "quota",
         title:

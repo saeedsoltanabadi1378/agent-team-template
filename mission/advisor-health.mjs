@@ -54,6 +54,18 @@ export function roleHealth(rows) {
   return out;
 }
 
+// All roles together. The median is over every successful attempt, not over the roles' medians.
+export function totalHealth(rows) {
+  if (!rows.length) return null;
+  const requests = chains(rows);
+  return {
+    requests: requests.length,
+    firstTry: count(requests, (c) => c.firstOk),
+    fallbackUsed: count(requests, (c) => c.attempts > 1),
+    ...stats(rows),
+  };
+}
+
 // The attempts advisor.py makes for a coordinator: its own provider is skipped, and
 // light roles try OpenCode first. Mirrors plan_candidates() for chains not yet saved.
 const attempts = (chain, coordinator, light) => [...(light === "always" && coordinator !== "opencode" ? ["opencode"] : []), ...chain].filter((p) => p !== coordinator);
@@ -127,13 +139,15 @@ export function advisorHealth(home = homedir(), { days = 30, now = Date.now(), r
   const rows = linkedDispatches(home);
   const status = !path ? "Dispatch logging is turned off (TEAM_DISPATCH_LOG=off)." : !existsSync(path) ? "No advisor dispatches recorded yet." : null;
   const route = routeState(home);
+  const recent = rows.filter((r) => r.t >= from && r.t <= now);
   return {
     days,
     from,
     status,
     base: modelsHash(home),
     route: route ? { provider: route.provider, until: route.until, auto: route.auto } : null,
-    roles: roleHealth(rows.filter((r) => r.t >= from && r.t <= now)),
+    total: totalHealth(recent),
+    roles: roleHealth(recent),
     suggestions: suggest(rows, routing(home, run), now),
   };
 }
