@@ -3,6 +3,8 @@ import { Gauge, ChevronDown, Copy, Check, Bot, Terminal, Info, Wrench, Undo2, Lo
 import { PageHeader } from "./shell";
 import { RoutingPanel, RouteDiff, useHealth, movedText, type Health } from "./advisors";
 import { ChangesPanel, useChanges, useChanged, useConfirm, emitChanged, postJson, providerName, modelName } from "./changes";
+import { Details, InfoTip, KpiTile } from "./kit";
+import { Dumbbell } from "./charts";
 
 // The Models page: one hub with Recommendations, Routing and Changes tabs.
 
@@ -43,6 +45,34 @@ function useRightsize(days: number) {
     };
   }, [days]);
   return data;
+}
+
+function useInsights() {
+  const [data, setData] = useState<any>(null);
+  useEffect(() => {
+    let live = true;
+    fetch("/insights").then((r) => r.ok ? r.json() : Promise.reject()).then((d) => live && setData(d)).catch(() => live && setData({ error: true }));
+    return () => { live = false; };
+  }, []);
+  return data;
+}
+
+function SpendByWeek() {
+  const data = useInsights();
+  const weeks = Array.isArray(data?.usage?.weeks) ? data.usage.weeks : [];
+  const values = weeks.map((w: any) => Number(w.cost) || 0);
+  const max = Math.max(1, ...values);
+  return <section className="card spend-weeks" aria-label="Spend by week">
+    <h2 className="card-title">Spend by week <small>Last 90 days</small></h2>
+    {data?.usage?.scanning ? <p className="empty-line">Reading logs…</p> : data?.error ? <p className="empty-line">Weekly spend is unavailable right now.</p> : weeks.length ? <>
+      <div className="week-chart" role="img" aria-label={`Weekly API-equivalent spend: ${weeks.map((w: any) => `$${Number(w.cost || 0).toFixed(2)}`).join(", ")}`}>
+        <div className="week-y-labels"><span>{usd(max)}</span><span>{usd(max / 2)}</span><span>$0</span></div>
+        <div className="week-bars">{weeks.map((w: any, i: number) => <span key={w.from || i} title={`${w.from ? new Date(w.from).toLocaleDateString() : `Week ${i + 1}`}: ${usd(Number(w.cost) || 0)}`} style={{ height: `${Math.max(2, (values[i] / max) * 100)}%` }} />)}</div>
+        <div className="week-x-labels">{weeks.map((w: any, i: number) => <span key={w.from || i}>{i % Math.ceil(weeks.length / 6) === 0 || i === weeks.length - 1 ? (w.from ? new Date(w.from).toLocaleDateString([], { month: "short", day: "numeric" }) : `W${i + 1}`) : ""}</span>)}</div>
+      </div>
+      <Details><table className="data-table"><thead><tr><th>Week</th><th className="num">Spend</th></tr></thead><tbody>{weeks.map((w: any, i: number) => <tr key={w.from || i}><td>{w.from ? new Date(w.from).toLocaleDateString() : `Week ${i + 1}`}</td><td className="num">{usd(Number(w.cost) || 0)}</td></tr>)}</tbody></table></Details>
+    </> : <p className="empty-line">No weekly spend recorded yet.</p>}
+  </section>;
 }
 
 function CopyButton({ text, label = "Copy instruction" }: { text: string; label?: string }) {
@@ -287,10 +317,7 @@ function Fixes({ days }: { days: number }) {
       <h2 className="card-title">
         <Wrench size={16} aria-hidden="true" /> Recommended changes <small>{todo.length}</small>
       </h2>
-      <p className="muted small-print">
-        Each change is one small edit to one file, shown exactly below. Nothing is written until you confirm, and Undo removes only what was added. Changes apply to new
-        sessions.
-      </p>
+      <p className="muted small-print">Confirm each file edit before applying; Undo removes only what was added. Changes apply to new sessions. <InfoTip label="About recommended changes">Each suggestion is one small edit to one file, shown exactly below. Nothing is written until you confirm, and Undo removes only what was added.</InfoTip></p>
       {done && <Applied changeId={done.changeId} after="8 similar sessions" />}
       {todo.length ? (
         <ul className="fix-list">{todo.map(item)}</ul>
@@ -433,6 +460,7 @@ function Suggestions({ health, dirty }: { health: Health; dirty: boolean }) {
 function Recommendations({ days, health, advisors, dirty, openSession }: { days: number; health: Health; advisors: boolean; dirty: boolean; openSession: (k: string) => void }) {
   const data = useRightsize(days);
   const t = data?.totals;
+  const chartRows = [...(data?.subagents || []), ...(data?.main || [])].slice(0, 7).map((g: any) => ({ label: `${g.agentType ? g.agentType + " · " : ""}${nice(g.model)}`, before: Number(g.lightSpend) || 0, after: Math.max(0, (Number(g.lightSpend) || 0) - (Number(g.saving) || 0)) }));
   return (
     <>
       {!data ? (
@@ -442,42 +470,19 @@ function Recommendations({ days, health, advisors, dirty, openSession }: { days:
       ) : (
         <>
           {data.scan && !data.scan.complete && <p className="muted small-print">Still reading logs ({data.scan.pending} sessions left), so numbers will grow.</p>}
-          <div className="stat-bar" role="region" aria-label="Right-sizing summary">
-            <div className="stat-cell">
-              <div className="stat-top">
-                <span className="stat-label">Light work on big models</span>
-              </div>
-              <div className="stat-val">
-                <b>
-                  {t.light} / {t.priced}
-                </b>
-              </div>
-            </div>
-            <div className="stat-cell">
-              <div className="stat-top">
-                <span className="stat-label">Those runs cost</span>
-              </div>
-              <div className="stat-val">
-                <b>{usd(t.lightSpend)}</b>
-              </div>
-            </div>
-            <div className="stat-cell">
-              <div className="stat-top">
-                <span className="stat-label">On a smaller model</span>
-              </div>
-              <div className="stat-val">
-                <b>{usd(t.lightNext)}</b>
-              </div>
-            </div>
-            <div className="stat-cell">
-              <div className="stat-top">
-                <span className="stat-label">Possible saving</span>
-              </div>
-              <div className="stat-val">
-                <b className="rs-save">{usd(t.saving)}</b>
-                <small className="muted">{t.spend ? Math.round((t.saving / t.spend) * 100) : 0}% of {usd(t.spend)} total</small>
-              </div>
-            </div>
+          <div className="stat-bar models-kpis" role="region" aria-label="Right-sizing summary">
+            <KpiTile label="Light runs" value={`${t.light} / ${t.priced}`} />
+            <KpiTile label="Their cost" value={usd(t.lightSpend)} />
+            <KpiTile label="On smaller model" value={usd(t.lightNext)} />
+            <KpiTile label="Possible saving" value={usd(t.saving)} delta={<>{t.spend ? Math.round((t.saving / t.spend) * 100) : 0}% of {usd(t.spend)} total</>} />
+          </div>
+          <div className="rs-charts">
+            {chartRows.length ? <section className="card rs-dumbbell" aria-label="Where it goes">
+              <h2 className="card-title">Where it goes <small>Current vs smaller model</small></h2>
+              <Dumbbell rows={chartRows} label="Estimated spend before and after right-sizing by model group" />
+              <Details><p>Each row compares current spend with the estimate after moving light work one model tier down.</p></Details>
+            </section> : <section className="card rs-dumbbell" aria-label="Where it goes"><h2 className="card-title">Where it goes</h2><p className="empty-line">There is not enough priced work to compare yet.</p></section>}
+            <SpendByWeek />
           </div>
           <Fixes days={days} />
           {advisors && <Suggestions health={health} dirty={dirty} />}

@@ -741,31 +741,32 @@ export function ReportStrip({ changes }: { changes: Changes }) {
   const rows = all
     // Results and progress only: nothing still being read or without a baseline.
     .filter((c) => makes(c) && !c.undoneAt && ["helping", "hurting", "unclear"].includes(c.impact.verdict))
-    .sort((a, b) => Number(b.impact.verdict === "hurting") - Number(a.impact.verdict === "hurting") || b.at - a.at)
-    .slice(0, 3);
-  if (error || !rows.length) return null;
+    .sort((a, b) => Number(b.impact.verdict === "hurting") - Number(a.impact.verdict === "hurting") || b.at - a.at);
+  const grouped = new Map<string, { change: any; title: string; count: number }>();
+  for (const c of rows) {
+    const title = changeTitle(c, all);
+    const key = [c.kind, c.source, c.target, c.impact.verdict, title].join("|");
+    const found = grouped.get(key);
+    if (found) found.count++;
+    else grouped.set(key, { change: c, title, count: 1 });
+  }
+  const compact = [...grouped.values()].slice(0, 3);
+  if (error || !compact.length) return null;
   return (
-    <section className="card" aria-label="Since your last changes">
-      <h2 className="card-title">
-        Since your last changes
-        <a className="link" href="#models/changes">
-          All changes
-        </a>
-      </h2>
-      <p className="muted small-print">Before and after, last 90 days.</p>
+    <section className="report-strip" aria-label="Since your last changes">
+      <h2>Since your last changes</h2>
       <ul className="strip-list">
-        {rows.map((c) => (
+        {compact.map(({ change: c, title, count }) => (
           <li key={c.id}>
-            <a href={"#models/changes/" + encodeURIComponent(c.id)}>
+            <a href={"#models/changes/" + encodeURIComponent(c.id)} title={title}>
               <VerdictBadge verdict={c.impact.verdict} />
-              <b>
-                <bdi>{changeTitle(c, all)}</bdi>
-              </b>
+              <bdi>{title}{count > 1 ? ` ×${count}` : ""}</bdi>
               <span className="muted">{stripFigure(c)}</span>
             </a>
           </li>
         ))}
       </ul>
+      <a className="link" href="#models/changes">All changes</a>
     </section>
   );
 }

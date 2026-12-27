@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { isCorrection, isDirective, draftRule, correctionThemes, cleanRule } from "./corrections.mjs";
 import { outcomeOf, sessionSignals, kindOf, outcomeSummary, gitIndex, sessionCommits, parseGitLog } from "./outcomes.mjs";
 import { sideways } from "./sideways.mjs";
+import { ledgerOf, previousFigures } from "./report-data.mjs";
 import { codexForecast, claudeForecast, routeAround, forecastAttention } from "./limits.mjs";
 import { pickNew, desktopCommand, send, startNotifier, remoteText } from "./notify.mjs";
 import { normalize, saveSettings, loadSettings, publicSettings } from "./settings.mjs";
@@ -13,6 +14,30 @@ import { applyRule, undoRule, ruleTargets, LEARNED_BLOCK } from "./rules.mjs";
 
 const H = 36e5;
 const tmp = () => fs.mkdtempSync(join(os.tmpdir(), "mc-report-"));
+
+// ---- ledger and the previous window ----
+test("ledgerOf keeps one entry per session, oldest first, with numbers for unpriced ones", () => {
+  const rows = ledgerOf([
+    { key: "b", title: "Second", end: 200, cost: 2.5, outcome: "merged", sideways: { kinds: ["churn"] }, cwd: "/private" },
+    { key: "a", title: null, end: 100, cost: null, outcome: "no-code" },
+  ]);
+  assert.deepEqual(rows, [
+    { key: "a", title: "", t: 100, cost: 0, outcome: "no-code", sideways: false },
+    { key: "b", title: "Second", t: 200, cost: 2.5, outcome: "merged", sideways: true },
+  ]);
+});
+
+test("previousFigures counts only the earlier window and is null without enough to compare", () => {
+  const s = (end, outcome, cost = 1, sideways) => ({ end, outcome, cost, sideways, skills: [], host: "Claude Code" });
+  const window = { start: 1000, end: 2000, oldestLog: { "Claude Code": 500 } };
+  const inside = [s(1000, "merged", 2), s(1100, "shipped", 4), s(1200, "unfinished", 6, { kinds: [] }), s(1300, "tested"), s(1999, "reverted"), s(1500, "no-code", 3)];
+  // Before the window, and the current window (which starts at `end`), are left out.
+  const sessions = [s(999, "merged", 100), ...inside, s(2000, "merged", 100)];
+  assert.deepEqual(previousFigures(sessions, window), { shipRate: 0.4, costPerShipped: 7, cost: 17, sideways: 1, codeSessions: 5 });
+  assert.equal(previousFigures(sessions.filter((x) => x.outcome !== "tested"), window), null, "4 code sessions");
+  assert.equal(previousFigures(sessions, { ...window, oldestLog: { "Claude Code": 1001, Codex: 500 } }), null, "the agent in use starts inside the window");
+  assert.equal(previousFigures(inside.map((x) => ({ ...x, outcome: "unfinished" })), window).costPerShipped, null);
+});
 
 // ---- corrections ----
 test("isCorrection spots corrections and skips injected text", () => {
@@ -222,6 +247,13 @@ test("routeAround moves a provider to the end of roles that try it first", () =>
     { provider: "claude", model: "sonnet" },
   ]);
   assert.equal(config.roles.qa, undefined);
+});
+
+test("routeAround keeps an OpenCode fallback behind the next healthy subscription", () => {
+  const routing = { roles: { review: { chain: [["claude", null], ["opencode", "m"], ["codex", null]] } } };
+  const { config, changed } = routeAround(routing, "claude");
+  assert.deepEqual(changed, [{ role: "review", from: "claude", to: "codex" }]);
+  assert.deepEqual(config.roles.review.map((s) => s.provider), ["codex", "opencode", "claude"]);
 });
 
 // ---- notifications ----

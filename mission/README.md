@@ -17,33 +17,23 @@ From a checkout of this repository: `npm --prefix mission ci`, then `npm --prefi
 
 ## Layout
 
-The dashboard is kept deliberately simple: four pages, and three tabs per session.
+Mission Control has four main views and three tabs on each session. It uses a dark-only analytics layout with slate surfaces, quiet borders, system fonts and CSS tokens. No fonts or runtime packages are downloaded.
 
-- **Sidebar:** **Monitor** (**Report · Sessions**) and **Optimize** (**Skills · Models**), then the Live indicator (amber "Reconnecting…" if the local server stops answering), the **Needs attention** bell and **Settings** (gear). The bell shows how many items are open (`2!` when something is waiting on you) and opens a drawer with all of them. A banner also appears above the page while an item is waiting on you. The sidebar collapses to icons (your choice is remembered); below 1100px it is always icons, and between 760px and 1100px its button opens the full one over the page.
-- **Session list (beside the sidebar):** an **All / CLI / T3** source filter (only when T3 Code sessions exist), search (Ctrl+K jumps to it) and sessions grouped Today / Yesterday / This week / Older. The dot shows the state: green pulse = activity in the last 2 minutes, orange = waiting on you, red = a problem from Needs attention, grey = idle. ↑/↓ move between sessions. Below 900px the list becomes a drawer opened with the button next to the page title.
-- **Session page:** title, state, project, model and start time, with Rename. A summary strip (tasks, run time, tokens, errors; unknown values are left out) sits above three tabs. ←/→ switch tabs, and the last tab you chose is remembered.
-  - **Overview:** this session's attention items, its subagents, **Skill tips** (see [Skill tips](#skill-tips)), a **Model tip** when the session did light work on a big model (see [Model right-sizing](#model-right-sizing)) and the latest 10 runs. Select a run for its details.
-  - **Plan & decisions:** see [Plans and decisions](#plans-and-decisions).
-  - **Activity:** the event stream with search. Selecting the Errors count opens it filtered to errors.
-- **Skills page:** see [Skill suggestions](#skill-suggestions) and [Skill tips](#skill-tips). **Your skills** lists installed skills once each, with search and usage counts (skill calls plus advisor calls). Select one for its page (`#skill:<name>`): the instructions rendered (or the raw `SKILL.md`), extra frontmatter fields, related tips, usage over 90 days with links to recent sessions, its advisor models when it is an advisor skill (or **Add to advisor team** when it isn't), **Review with AI** (see [Analyze with AI](#analyze-with-ai-and-apply)), and where it is installed for each host with copyable paths. A newly added skill is pinned to the top and marked New.
-- **Models page:** three tabs. **Recommendations** (see [Model right-sizing](#model-right-sizing)), **Routing** and **Changes** (see [Changes and their results](#changes-and-their-results)). The tabs have their own links (`#models`, `#models/routing`, `#models/changes`).
-- **Routing tab** (only when the team workflow's `advisor.py` is installed; old `#advisors` links open it): for each advisor skill (`team-qa`, `team-scout`, …) the ordered list of provider + model that `advisor.py` tries. Number 1 is tried first; the rest are fallbacks when it fails or hits a usage limit. Change a provider or model (empty = the provider's default), reorder with ↑/↓, add or remove fallbacks, then **Save**. This writes `~/.config/agent-team/models.json` (or `TEAM_MODELS_FILE`), which new advisor calls use straight away; **Reset to defaults** deletes it. **Small tasks** (on each role card) sets when the role uses its small-task chain: Never, When the call passes `--small`, or Always (the role's default is marked). By default that chain is OpenCode, then the role's chain; **Pick models for small tasks** gives the role its own ordered list, which may include OpenCode. **Add a skill to the advisor team** turns any installed skill into a new advisor role (skill, role name, one-line task, then its chain); custom roles have **Remove this role**. **Default models** sets the Codex model used when a step leaves it empty, the OpenCode model and the OpenCode provider (its API key is under Settings → Providers & keys). Saving is refused if the file changed since the page loaded it. Each role also shows how it is doing over the chosen 7, 30 or 90 days (first try, quota hits, errors, fallbacks, median time, and the same by provider; `advisor.py` calls only), and **Route history** lists earlier changes with what differs and **Undo this change**. An unsaved edit stays while you switch tabs.
-- **Set up page** (`#setup`; `npm --prefix mission run setup` opens it). This is the first-run page. It is opened automatically on a machine where the team skills aren't installed yet, and is listed in the sidebar until setup is finished; after that, Settings → **Open setup** brings it back. Its steps:
-  1. **This computer** checks for Python, Git and Node.
-  2. **Agent CLIs** finds Claude Code, Codex, Antigravity (`agy`) and OpenCode, with their version and sign-in state: `claude auth status`, `codex login status`, `agy usage`, `opencode auth list`. Only yes/no and the sign-in method are kept, never the account. A missing CLI gets its install command. **Sign in** asks first, then opens a terminal window running that CLI's own login and re-checks every 3 seconds until it's signed in.
-  3. **Install skills and rules** runs `install.py --hosts …` for the hosts you tick. The CLIs that were found are ticked by default. **Preview changes** runs `--dry-run` first, and if a skill folder already exists you're offered `--replace`, which backs it up.
-  4. **Advisor routes** removes providers that aren't signed in from each role's chain and writes `models.json`. The previous file is kept as `models.json.bak`.
-  5. **Your main host** runs `advisor.py review --dry-run` for the coordinator you pick, plus one optional real call, which it confirms first.
-  6. **Extras** covers Learn from my corrections, `init_project.py` for a repository (preview, then apply) and the paid fallback key. The key is passed to `setup_paid_key.py --stdin` and never shown again.
+- **Sidebar:** Monitor (Report and Sessions), Optimize (Skills and Models), Live, Needs attention and Settings. Below 1100px the sidebar becomes an icon rail; its flyout and the session list drawer keep their existing keyboard controls.
+- **Session list:** source filters, search (Ctrl+K), date groups and status shapes. Up and Down move between rows. Below 900px the list opens as a drawer.
+  - **Session page:** the title row carries state and session context; an instrument strip summarizes tasks, runtime, tokens and errors. Overview, Plan & decisions and Activity remain keyboard-operable tabs. Overview includes the stage map, agent communication graph (with a between-subagents filter), and the time-ordered workflow; its communication graph scrolls inside its panel on narrow screens. Attention stays above the workflow, with skill and model tips and latest runs below it.
+- **Skills:** suggestions, skill tips, usage overview and installed skills. Skill rows show 13-week trends when the server supplies them. The skill page keeps instructions, recent sessions, advisor models, tips and installed locations.
+- **Models:** Recommendations, Routing and Changes keep their existing hash routes. Recommendations load weekly spend after the panel opens.
 
-  All commands are fixed programs with fixed arguments.
-- Colours, type sizes and spacing come from CSS variables at the top of `style.css`.
+At 760px, content padding and chart height shrink, trend columns hide and tables scroll inside their panels. The page does not scroll sideways at 390px.
 
 The initial view is the **Report** (`#report`). **Sessions** opens the last session you looked at, else the most recently started T3 conversation, falling back to the newest local record. The URL fragment keeps the selection across reloads and can be bookmarked (`#report`, `#skills`, `#skill:<name>`, `#models`, `#models/routing`, `#models/changes/<id>` or a session key). Rename saves a browser-local nickname, leaving the provider record untouched. CLI files and T3 conversations may represent the same work and are kept separate. The server keeps polling while the page is connected.
 
 ## Report
 
 The home page answers one question: is the time and money you put into coding agents turning into shipped work? Pick 7, 30 or 90 days. A session counts when its last real activity falls in the window (log files touched later, for example by a title update, don't count).
+
+The summary uses a ruled KPI strip. Spend that landed plots each code session above the baseline when merged or shipped and below it for unfinished, tested or reverted work. Select a bar to open the session; the Details disclosure includes a table view. The ledger is hidden when the server does not provide history. For 7- and 30-day windows, KPI deltas load after the first report response; unavailable history appears as **No earlier data**.
 
 - **Summary:** share of code-changing sessions that shipped, cost per shipped session, sessions that went sideways (and roughly what they spent after things went wrong), and what smaller models could have saved (from [Model right-sizing](#model-right-sizing)).
 - **Since your last changes:** up to three recent changes with their result, hurting ones first. Each opens its entry on the [Changes tab](#changes-and-their-results). It always looks at the last 90 days and is hidden when there is nothing to show.
@@ -65,7 +55,9 @@ The home page answers one question: is the time and money you put into coding ag
 - **Skill tips:** the top three from the Skills page, each with **Apply…**.
 - **Analyze with AI:** see below.
 
-`npx agent-team-mission-control report` prints the same report card in a terminal. `GET /report?days=30` returns it as JSON.
+`npx agent-team-mission-control report` prints the same report card in a terminal. `GET /report?days=30` returns it as JSON (`report --json` prints it without the dashboard's route and settings fields). Its `ledger` has one entry per session in the window, oldest first: `{ key, title, t, cost, outcome, sideways }`, where `t` is when the session ended (epoch ms), `cost` is API-equivalent USD (0 when unpriced) and `outcome` is `merged`, `shipped`, `reverted`, `tested`, `unfinished` or `no-code`. Ledger titles are never sent to an AI CLI.
+
+`GET /report/previous?days=7` (or `30`) returns `{ days, previous }` for the window right before the current one: `previous` is `{ shipRate, costPerShipped, cost, sideways, codeSessions }`, defined as in the report summary. It is `null` with fewer than 5 code-changing sessions, when no log reaches back to the start of that window, or an agent used in the current window has none that does (checked per agent: Claude Code deletes transcripts after about 30 days by default), when that window can't be read in full, and for any other `days`. It is read only when asked for.
 
 ### Sessions that went sideways
 
@@ -121,6 +113,8 @@ Before showing them, the list is cleaned up, and the hidden counts are shown und
 Each suggestion has **Approve & add** (creates `~/.agents/skills/<name>/SKILL.md` from the draft and links it for Claude Code and Codex where installed), **Edit first** (change name, description and instructions before approving) and **Dismiss** (hidden in this browser). The drafts are templates with `<fill in arguments>` placeholders, so editing first is usually worth it.
 
 **Ask AI for better ideas** runs your local `claude` or `codex` CLI once (tools disabled, empty temp folder, API keys scrubbed from its environment). It sends only the top step patterns with their counts and your installed skill names and descriptions — no file paths, command arguments, messages or session titles — and asks for up to 3 new skills with full instructions. Ideas that fail the same checks as **Create** or reuse an installed name are dropped. Approve them the same way. Set `MISSION_AI_HINTS=0` to hide the button. `GET /skills/hints` and `POST /skills/ai` return the same data as JSON.
+
+`GET /skills` lists the installed skills with their usage. Each skill has `weekly` (also at `usage.weekly`): 13 counts of invocations (called or typed, not read as a file) in 7-day buckets ending now, oldest first.
 
 ## Skill tips
 
@@ -196,7 +190,10 @@ The CLI runs with tools disabled, in an empty temp folder, with API keys scrubbe
 
 Settings → **Providers & keys**:
 
-- **OpenCode (small advisor tasks):** the provider (default `nvidia`; any OpenCode provider such as `openrouter` or `groq`), the model and the provider's API key. The key is written into OpenCode's own `auth.json` (`$XDG_DATA_HOME/opencode/auth.json`, default `~/.local/share/opencode/auth.json`), the provider and model into `models.json`. The page only ever learns which providers have a key, never the key; each can be removed.
+- **OpenCode (small advisor tasks):** the provider (default `nvidia`; any OpenCode provider such as `openrouter` or `groq`) and the model, saved to `models.json`. The page only ever learns which providers have a key, never the key. Where the key lives depends on the OpenCode version:
+  - **OpenCode 2** keeps keys in its own database, so add and remove them in OpenCode (provider settings, or **Connect NVIDIA** on the Set up page). Mission Control asks `opencode-cli auth list --format json` which providers are connected (cached for a minute, asked again on Save) and keeps only the provider ids. If OpenCode doesn't answer, the status is **Unknown**, not **No key**. It does not read `auth.json`: OpenCode 2 imports that file once, when it creates its database, and ignores it afterwards.
+  - **OpenCode 1** uses `auth.json` (`$XDG_DATA_HOME/opencode/auth.json`, default `~/.local/share/opencode/auth.json`). Settings can save a key there and remove it.
+  - **Which CLI is asked:** `TEAM_OPENCODE_BIN`, then the desktop app's CLI (on Windows `%LOCALAPPDATA%\Programs\ai.opencode.desktop\opencode-cli.exe`), then `opencode-cli` or `opencode` on `PATH`. `advisor.py` uses the same order, so an old npm `opencode` (v1) on `PATH` doesn't take the desktop app's place.
 - **Paid fallback (Anthropic API key):** saved with `setup_paid_key.py` (Windows DPAPI, macOS Keychain or a 0600 file) and never shown again.
 
 Agent CLI sign-in (Claude Code, Codex, Antigravity, OpenCode) is on the Set up page.
@@ -217,7 +214,7 @@ Agent CLI sign-in (Claude Code, Codex, Antigravity, OpenCode) is on the Set up p
 | **Check** | A Claude Code background command with no result after 30 minutes | Claude Code session files |
 | **Result** | A change of yours has enough data to judge. **Review** opens it; **Keep** or **Undo** closes the item | Change history and session or dispatch logs |
 
-Questions T3 already reports aren't repeated from the Claude Code files. **Open** selects the session when it's in the catalog. **Dismiss** hides an item in this browser until something new happens (a new item has a new id). Question text is redacted and shortened. "Check" items are hints: a long run may just be a long task, and a background command may have ended with its session. `GET /attention` returns the same list as JSON.
+Questions T3 already reports aren't repeated from the Claude Code files. **Open** selects the session when it's in the catalog. **Dismiss** hides an item in this browser until something new happens (a new item has a new id). Question text is redacted and shortened. "Check" items are hints: a long run may just be a long task, and a background command may have ended with its session. `GET /attention` returns the same list as JSON; advisor sign-in and quota items also carry `provider`.
 
 ## Changes API
 
@@ -234,7 +231,7 @@ POSTs take `Content-Type: application/json` and the page's own Origin, like the 
 | `GET /team` | | `routing.models_hash`: send it back as `base` (`"none"` = no file) |
 | `PUT /team/models` | routes plus `base?` | `{ ok, models_file, routing, changeId }` |
 | `DELETE /team/models?base=` | | same |
-| `GET /advisors/health?days=7\|30\|90` | | `{ days, from, status, base, route, roles, suggestions }` |
+| `GET /advisors/health?days=7\|30\|90` | | `{ days, from, status, base, route, total, roles, suggestions }`; `total` is `{ requests, firstTry, fallbackUsed, quota, errors, medianMs }` over all roles, or `null` with no calls |
 | `POST /advisors/suggestions/apply` | `{ id, base }` | `{ ok, changeId, routing }` |
 | `GET /analysis` | | `{ analysis: { at, provider, model, days, items } \| null, ai }` |
 | `POST /analysis/run` | `{ provider: "claude"\|"codex", days }` | `{ analysis }` |
@@ -244,7 +241,8 @@ POSTs take `Content-Type: application/json` and the page's own Origin, like the 
 | `POST /instructions/undo` | `{ id }` | `{ applied }` |
 | `GET /skills/review?id=` | | `{ review \| null }` |
 | `POST /skills/review`, `/apply`, `/undo` | `{ id, provider? }` | `{ review }` |
-| `GET /providers` | | `{ opencode: { provider, model, connected, authFile }, paidKey: { saved }, modelsFile }` (never a key) |
+| `GET /providers` | | `{ opencode: { provider, model, connected, unknown, keyStore, authFile }, paidKey: { saved }, modelsFile }` (never a key). `keyStore` is `auth.json` (OpenCode 1) or `opencode` (OpenCode 2); `unknown`: OpenCode didn't say what is connected |
+| `GET /providers/opencode/models?provider=` | | `{ provider, models: [{ id, name, context, free, toolCall, reasoning }], source, updatedAt, error? }` from OpenCode's cached catalog (`$XDG_CACHE_HOME/opencode/models.json`, default `~/.cache/opencode/models.json`): text models only, chat models first; default provider: the configured one |
 | `POST /providers/opencode` | `{ provider, model, key? }` | same as `GET /providers` |
 | `POST /providers/opencode/remove-key` | `{ provider }` | same |
 

@@ -2,7 +2,6 @@ import React, { useEffect, useState } from "react";
 import {
   LayoutDashboard,
   GitMerge,
-  Coins,
   TriangleAlert,
   Gauge,
   Lightbulb,
@@ -20,6 +19,8 @@ import {
 import { ApplyInstruction, AiAnalysis } from "./apply";
 import { PageHeader } from "./shell";
 import { ReportStrip, emitChanged, useChanged, useChanges } from "./changes";
+import { Details, InfoTip, KpiTile, Meter, Panel } from "./kit";
+import { DivergingColumns, Sparkline } from "./charts";
 
 // The Report (GET /report?days=N): what came of your agent sessions, what went
 // sideways, corrections you keep repeating, and usage limits ahead.
@@ -80,27 +81,69 @@ function useReport(days: number) {
   return { data, setData, reload: () => reload((x) => x + 1) };
 }
 
-function Stat({ Icon, label, value, sub, onClick, tone }: any) {
-  const inner = (
-    <>
-      <div className="stat-top">
-        <span className="stat-label">
-          <Icon size={14} /> {label}
-        </span>
-      </div>
-      <div className="stat-val">
-        <b className={tone ? "tone-" + tone : ""}>{value}</b>
-      </div>
-      {sub && <small className="muted stat-sub">{sub}</small>}
-    </>
-  );
-  return onClick ? (
-    <button type="button" className="stat-cell interactive" onClick={onClick}>
-      {inner}
-    </button>
-  ) : (
-    <div className="stat-cell">{inner}</div>
-  );
+function usePrevious(days: number, ready: boolean) {
+  const [result, setResult] = useState<any>(undefined);
+  useEffect(() => {
+    let live = true;
+    setResult(undefined);
+    if (!ready || (days !== 7 && days !== 30)) return () => { live = false; };
+    fetch(`/report/previous?days=${days}`).then((r) => r.ok ? r.json() : Promise.reject())
+      .then((d) => live && setResult(d?.previous || null)).catch(() => live && setResult(null));
+    return () => { live = false; };
+  }, [days, ready]);
+  return days === 90 ? null : result;
+}
+
+function KpiDelta({ label, current, previous, format, betterWhen, days }: { label: string; current: number | null; previous: number | null; format: (n: number) => string; betterWhen: "up" | "down"; days: number }) {
+  if (previous == null || current == null) return <span className="kpi-no-history">No earlier data</span>;
+  const delta = current - previous;
+  const positive = betterWhen === "up" ? delta > 0 : delta < 0;
+  const sign = delta > 0 ? "+" : delta < 0 ? "−" : "";
+  return <span className={`kpi-delta ${delta === 0 ? "neutral" : positive ? "good" : "bad"}`} aria-label={`${positive ? "Improved" : "Changed"} ${format(Math.abs(delta))} versus previous ${days} days`}>
+    {delta > 0 ? "↑" : delta < 0 ? "↓" : "→"} {sign}{format(Math.abs(delta))} <small>vs previous {days} days</small>
+  </span>;
+}
+
+function Ledger({ sessions, days, openSession }: { sessions: any[] | undefined; days: number; openSession: (key: string) => void }) {
+  const codeSessions = (sessions || []).filter((x) => x.outcome !== "no-code");
+  const landed = codeSessions.filter((x) => x.outcome === "merged" || x.outcome === "shipped").reduce((sum, x) => sum + (Number(x.cost) || 0), 0);
+  const total = codeSessions.reduce((sum, x) => sum + (Number(x.cost) || 0), 0);
+  return <Panel className="ledger-panel" title="Spend that landed" summary={<><b>{usd(landed)}</b> landed above / {usd(Math.max(0, total - landed))} did not, below</>} footer={<><span className="ledger-legend"><i className="landed" />Landed <i className="adrift" />Did not land <i className="sideways" />Went sideways</span><Details><p>Shipped means committed, pushed, opened or merged a pull request. No-code sessions are left out of the ledger.</p><ul className="ledger-table">{codeSessions.map((x) => <li key={x.key}><button type="button" onClick={() => openSession(x.key)}>{x.title || "Untitled session"}</button><span>{OUTCOME_LABEL[x.outcome] || x.outcome}</span><b>{usd(x.cost)}</b></li>)}</ul></Details></>}>
+    {sessions?.length ? <DivergingColumns sessions={codeSessions.map((x) => ({ ...x, title: x.title || "Untitled session" }))} start={Date.now() - days * 864e5} end={Date.now()} label={`${usd(landed)} of ${usd(total)} spent on code landed in the last ${days} days`} openSession={openSession} /> : <p className="ledger-empty">Session history will appear here when the server provides ledger data.</p>}
+  </Panel>;
+}
+
+function ReportTop({ summary, data, setData, days, openSession, goto }: { summary: any; data: any; setData: (f: any) => void; days: number; openSession: (key: string) => void; goto: (page: string) => void }) {
+  const previous = usePrevious(days, true);
+  const delta = (key: string, format: (n: number) => string, direction: "up" | "down") => days === 90 ? null : <KpiDelta label={key} current={summary[key]} previous={previous?.[key] ?? null} format={format} betterWhen={direction} days={days} />;
+  const ledger = data.ledger as any[] | undefined;
+  const code = ledger?.filter((x) => x.outcome !== "no-code") || [];
+  const spark = (key: string, mode: string) => {
+    const width = 28;
+    if (!ledger?.length) return undefined;
+    const now = Date.now(), day = 864e5;
+    const vals = Array.from({ length: width }, (_, i) => {
+      const from = now - (width - i) * day, to = from + day;
+      return code.filter((x) => x.t >= from && x.t < to && (mode !== "sideways" || x.sideways)).reduce((n, x) => n + (mode === "ship" ? Number(x.outcome === "merged" || x.outcome === "shipped") : Number(x.cost) || 0), 0);
+    });
+    return <Sparkline values={vals} label={`${key} history`} />;
+  };
+  const cost = summary.costPerShipped == null ? null : summary.costPerShipped;
+  const savePct = summary.cost > 0 ? Math.round((summary.savings / summary.cost) * 100) : 0;
+  return <>
+    <div className="stat-bar report-kpis" role="region" aria-label="Report summary">
+      <KpiTile label="Shipped" value={summary.codeSessions ? pct(summary.shipRate) : "–"} info="Share of sessions that changed code and shipped work." delta={delta("shipRate", (n) => `${(n * 100).toFixed(0)} pts`, "up")} sparkline={spark("Shipped", "ship")} />
+      <KpiTile label="Cost per shipped session" value={usd(cost)} info="API-equivalent cost divided by shipped code sessions." delta={delta("costPerShipped", usd, "down")} sparkline={spark("Cost per shipped", "cost")} />
+      <KpiTile label="API-equivalent spend" value={usd(summary.cost)} delta={delta("cost", usd, "down")} sparkline={spark("Spend", "cost")} />
+      <KpiTile label="Went sideways" value={summary.sideways} info={`About ${usd(summary.sidewaysCost)} spent after things went wrong.`} delta={delta("sideways", (n) => String(n), "down")} sparkline={spark("Sideways", "sideways")} />
+      {summary.savings != null && <KpiTile label="Could save" value={usd(summary.savings)} delta={`${savePct}% of spend, on smaller models`} sparkline={<span className="kpi-meter" role="img" aria-label={`${savePct}% of spend could be saved`}><i style={{ width: `${Math.min(100, savePct)}%` }} /></span>} onClick={() => goto("models")} />}
+    </div>
+    <ReportStrip changes={useChanges(true, false)} />
+    <div className="report-top-grid">
+      <Ledger sessions={ledger} days={days} openSession={openSession} />
+      <Limits data={data} setData={setData} />
+    </div>
+  </>;
 }
 
 function OutcomeBar({ counts }: { counts: Record<string, number> }) {
@@ -272,7 +315,7 @@ function Limits({ data, setData }: { data: any; setData: (f: any) => void }) {
   };
   if (!list.length && !route && !skipped) return null;
   return (
-    <section className="card">
+    <section className="card limits-card">
       <h2 className="card-title">
         <Hourglass size={16} /> Usage limits
       </h2>
@@ -281,34 +324,17 @@ function Limits({ data, setData }: { data: any; setData: (f: any) => void }) {
           const name = f.provider === "codex" ? "Codex" : "Claude";
           const plan = data.plans?.[f.provider];
           const bad = f.hitsBeforeReset;
+          const status = f.limitedNow ? "At limit now" : bad && f.eta ? `Runs out ${new Date(f.eta).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}` : "On track";
+          const note = bad ? (f.resetsAt ? `Expected before reset ${when(f.resetsAt)}.` : "Expected to reach this limit soon.") : f.resetsAt ? `Resets ${when(f.resetsAt)}.` : "On track for this window.";
           return (
             <li key={f.provider + f.window} className={bad ? (f.limitedNow ? "limit danger" : "limit warn") : "limit"}>
               <div className="limit-head">
-                <b>
-                  {name} · {f.window}
-                </b>
-                {f.used != null && (
-                  <span className="meter" aria-label={`${f.used}% used`}>
-                    <i style={{ width: Math.min(100, f.used) + "%" }} />
-                  </span>
-                )}
-                <span className="muted">{f.used != null ? f.used + "% used" : ""}</span>
+                <b>{name} · {f.window}</b>
+                <span className={"limit-status" + (bad ? " warning" : "")}>{status}</span>
+                <strong className="limit-percent">{f.used == null ? "—" : f.used + "%"}</strong>
               </div>
-              <p>
-                {f.limitedNow
-                  ? `At the limit now${f.resets ? ", resets " + f.resets : ""}.`
-                  : bad
-                    ? `At this pace it runs out ${when(f.eta)}${f.resetsAt ? ", before it resets " + when(f.resetsAt) : ""}.`
-                    : f.resetsAt
-                      ? `On track. Resets ${when(f.resetsAt)}.`
-                      : "On track."}
-                {f.basis === "learned" && (
-                  <span className="muted">
-                    {" "}
-                    Estimated from {f.samples} past limit hit{f.samples === 1 ? "" : "s"} (about {usd(f.threshold)} of API-equivalent use per {f.window} window).
-                  </span>
-                )}
-              </p>
+              {f.used != null && <Meter value={f.used} projected={bad ? 100 : f.used} label={name + " " + f.window + " usage"} />}
+              <p className="limit-note">{note} <InfoTip label={name + " " + f.window + " forecast"}>{f.basis === "learned" ? "Estimated from " + f.samples + " past limit hits (about " + usd(f.threshold) + " of API-equivalent use per " + f.window + " window)." : "Based on recent usage reported by the provider."}{f.resets ? " Last limit hit: " + f.resets + "." : ""}</InfoTip></p>
               {bad && !route && plan?.changed?.length > 0 && (
                 <div className="tip-actions">
                   <button type="button" className="small" disabled={!!busy} onClick={() => act("/routes/apply", { provider: f.provider })}>
@@ -490,7 +516,6 @@ export function ReportPage({ openSession, goto, openSettings }: { openSession: (
   };
   const s = data?.summary;
   // Read as the Report mounts (cached figures only, never a scan), not after /report.
-  const changes = useChanges(true, false);
   // A rule undone from the drawer while this page is open.
   useChanged((d) => d.kind === "rule" && d.from !== "report" && reload());
   const enableCorrections = () => post("/settings", { readMessages: true }).then(reload, () => {});
@@ -524,30 +549,25 @@ export function ReportPage({ openSession, goto, openSettings }: { openSession: (
               Still reading logs ({data.scan.sessionsFound - data.scan.pending} of {data.scan.sessionsFound} sessions), so numbers will grow.
             </p>
           )}
-          <div className="stat-bar" role="region" aria-label="Report summary">
-            <Stat Icon={GitMerge} label="Shipped" value={s.codeSessions ? pct(s.shipRate) : "–"} sub={`${s.shipped} of ${s.codeSessions} sessions that changed code`} tone={s.shipRate >= 0.7 ? "good" : s.shipRate < 0.4 ? "bad" : ""} />
-            <Stat Icon={Coins} label="Cost per shipped session" value={usd(s.costPerShipped)} sub={`${usd(s.cost)} in all, API-equivalent`} />
-            <Stat Icon={TriangleAlert} label="Went sideways" value={s.sideways} sub={s.sidewaysCost ? `≈${usd(s.sidewaysCost)} after things went wrong` : "sessions"} tone={s.sideways ? "warn" : ""} />
-            {s.savings != null && <Stat Icon={Gauge} label="Could save" value={usd(s.savings)} sub="with smaller models for light work" onClick={() => goto("models")} />}
-          </div>
-          <ReportStrip changes={changes} />
+          <ReportTop summary={s} data={data} setData={setData} days={days} openSession={openSession} goto={goto} />
           <AiAnalysis days={days} />
-          <section className="card">
-            <h2 className="card-title">
-              <LayoutDashboard size={16} /> Outcomes <small>{s.sessions} sessions</small>
-            </h2>
-            <OutcomeBar counts={s.counts} />
-            <p className="muted small-print">
-              {s.counts["no-code"]} sessions made no code changes (questions, research, reviews) and are left out of the rates.
-              {s.interrupts ? ` You stopped an agent mid-task ${s.interrupts} times.` : ""}
-            </p>
-          </section>
+          <div className="report-pair report-outcomes-grid">
+            <section className="card outcome-panel">
+              <h2 className="card-title">
+                <LayoutDashboard size={16} /> Outcomes <small>{s.sessions} sessions</small>
+              </h2>
+              <OutcomeBar counts={s.counts} />
+              <p className="muted small-print">
+                {s.counts["no-code"]} sessions made no code changes (questions, research, reviews) and are left out of the rates.
+                {s.interrupts ? ` You stopped an agent mid-task ${s.interrupts} times.` : ""}
+              </p>
+            </section>
+            <Breakdown summary={s} />
+          </div>
           {/* Pairs: side by side when there is room; a card on its own takes the row. */}
           <div className="report-pair">
-            <Limits data={data} setData={setData} />
             <Sideways items={data.sideways} total={s.sideways} openSession={openSession} />
           </div>
-          <Breakdown summary={s} />
           <div className="report-pair">
             <Corrections
               c={data.corrections}

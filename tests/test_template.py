@@ -9,6 +9,7 @@ import subprocess
 import sqlite3
 import tempfile
 import unittest
+from unittest.mock import patch
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -309,6 +310,70 @@ class AdvisorRoutingTests(unittest.TestCase):
         self.assertEqual(c_review, [("claude", "sonnet")])
         self.assertEqual(c_arch, [("claude", "opus")])
 
+    def test_opencode_step_in_a_normal_role_chain(self):
+        def write(chain):
+            self.models_file.write_text(json.dumps({"opencode_model": "my/default", "roles": {"review": chain}}),
+                                        encoding="utf-8")
+
+        write([{"provider": "nvidia", "model": "my/review-model"}, {"provider": "claude", "model": "opus"}])
+        self.assertEqual(self.adv.role_candidates("review"), [("opencode", "my/review-model"), ("claude", "opus")])
+        _, calls, _, _ = self._run_case("review", "antigravity")
+        self.assertEqual(calls, [("opencode", "my/review-model")])
+        self.assertEqual(self.adv.plan_candidates("review", "codex", "opencode"), [("opencode", "my/review-model")])
+        # An OpenCode coordinator skips its own provider.
+        self.assertEqual(self.adv.plan_candidates("review", "opencode"), [("claude", "opus")])
+        matrix = self.adv.routing_matrix()["roles"]["review"]
+        self.assertEqual(matrix["chain"], [["opencode", "my/review-model"], ["claude", "opus"]])
+        self.assertEqual(matrix["plans"]["claude"]["normal"], [["opencode", "my/review-model"]])
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.adv.main(["review", "--coordinator", "antigravity", "--dry-run"])
+        self.assertIn("1. opencode nvidia/my/review-model", out.getvalue())
+
+        write([{"provider": "opencode", "model": None}, {"provider": "claude", "model": "opus"}])
+        _, calls, _, _ = self._run_case("review", "antigravity")
+        self.assertEqual(calls, [("opencode", "my/default")])
+        # A small-task role whose chain starts with OpenCode tries the model chosen there first, once.
+        self.models_file.write_text(json.dumps({"opencode_model": "my/default", "roles": {
+            "qa": [{"provider": "opencode", "model": "my/qa-model"}, {"provider": "codex"}]}}), encoding="utf-8")
+        self.assertEqual([p for p in self.adv.plan_candidates("qa", "claude") if p[0] == "opencode"],
+                         [("opencode", "my/qa-model")])
+        # Later in the chain, OpenCode still goes first for small tasks, without trying one model twice.
+        self.models_file.write_text(json.dumps({"opencode_model": "my/default", "roles": {
+            "qa": [{"provider": "codex"}, {"provider": "opencode"}]}}), encoding="utf-8")
+        self.assertEqual([p for p, _ in self.adv.plan_candidates("qa", "claude")], ["opencode", "codex"])
+
+        write([{"provider": "nope", "model": "x"}])
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(self.adv.role_candidates("review"), list(self.adv.roles["review"][0]))
+        self.assertIn("invalid entry", err.getvalue())
+
+    def test_opencode_failures_in_a_normal_chain_fall_through_without_counting_for_paid_fallback(self):
+        self.models_file.write_text(json.dumps({"roles": {"review": [
+            {"provider": "opencode"}, {"provider": "claude", "model": "opus"}, {"provider": "codex"}]}}),
+            encoding="utf-8")
+        for failure in ((429, "", "rate limit"), (401, "", "no key"), (502, "", "bad gateway"), (0, "", "")):
+            _, calls, _, paid = self._run_case("review", "antigravity", coordinator_exhausted=True,
+                                               responses={"opencode": failure})
+            self.assertEqual([x[0] for x in calls], ["opencode", "claude"])
+            self.assertEqual(paid, [])
+        rc, _, _, paid = self._run_case("review", "antigravity", coordinator_exhausted=True, responses={
+            "opencode": (429, "", "rate limit"), "claude": (1, "", "usage limit reached")})
+        self.assertEqual((rc, paid), (0, []))  # codex answered
+        rc, calls, _, paid = self._run_case("review", "antigravity", coordinator_exhausted=True, responses={
+            "opencode": (429, "", "rate limit"), "claude": (1, "", "usage limit reached"),
+            "codex": (1, "", "usage limit reached")})
+        self.assertEqual(paid, ["PROJ-42"])  # both other subscriptions are out
+
+    def test_unreadable_opencode_response_is_a_failure_not_a_crash(self):
+        from unittest.mock import patch
+
+        with patch.object(self.adv, "_read_opencode_service", return_value=("http://127.0.0.1:1", "x")), \
+                patch.object(self.adv.urllib.request, "urlopen", return_value=io.BytesIO(b"<html>")):
+            code, reply, err = self.adv.consult_opencode("m", "p")
+        self.assertEqual((code, reply), (1, ""))
+        self.assertIn("unreadable", err)
+
     def test_opencode_coordinator_uses_all_three_subscriptions(self):
         rc, calls, _, paid_calls = self._run_case(
             "qa", "opencode", small=True, coordinator_exhausted=True, ticket="GH-99",
@@ -357,6 +422,58 @@ class AdvisorRoutingTests(unittest.TestCase):
             with self.assertRaises(SystemExit) as ctx:
                 self.adv.main(["qa", "--coordinator", "codex", "--ticket", "BAD KEY!"])
         self.assertEqual(ctx.exception.code, 2)
+
+
+class OpencodeCliLookupTests(unittest.TestCase):
+    """Desktop CLI first, then PATH. Temp folders only; no real CLI is found or run."""
+
+    def setUp(self):
+        self.adv = load_module("tmpl_advisor_cli", REPO_ROOT / "skills/team/scripts/advisor.py")
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+        self.local = self.root / "local"
+        self.home = self.root / "home"
+        self.on_path = {}
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def touch(self, path):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("", encoding="utf-8")
+        return str(path)
+
+    def find(self, *, win=True, mac=False, **env):
+        with patch.object(self.adv, "IS_WIN", win), patch.object(self.adv, "IS_MAC", mac), \
+                patch.object(self.adv.Path, "home", return_value=self.home), \
+                patch.object(self.adv.shutil, "which", side_effect=self.on_path.get), \
+                patch.dict("os.environ", {"LOCALAPPDATA": str(self.local), "TEAM_OPENCODE_BIN": "", **env}):
+            return self.adv.opencode_cli()
+
+    def test_windows_desktop_cli_wins_over_path(self):
+        self.on_path = {"opencode": "npm-opencode", "opencode-cli": "path-opencode-cli"}
+        desktop = self.local / "Programs/ai.opencode.desktop"
+        self.assertEqual(self.find(), "path-opencode-cli")
+        older = self.touch(desktop / "resources/opencode-cli.exe")
+        self.assertEqual(self.find(), older)
+        current = self.touch(desktop / "opencode-cli.exe")
+        self.assertEqual(self.find(), current)
+        self.assertEqual(self.find(TEAM_OPENCODE_BIN="mine"), "mine")
+
+    def test_windows_without_localappdata_uses_the_home_folder(self):
+        exe = self.touch(self.home / "AppData/Local/Programs/ai.opencode.desktop/opencode-cli.exe")
+        self.assertEqual(self.find(LOCALAPPDATA=""), exe)
+
+    def test_path_opencode_is_the_last_choice(self):
+        self.assertEqual(self.find(), "opencode-cli")
+        self.on_path = {"opencode": "npm-opencode"}
+        self.assertEqual(self.find(), "npm-opencode")
+
+    def test_linux_uses_path_then_local_bin(self):
+        local = self.touch(self.home / ".local/bin/opencode")
+        self.assertEqual(self.find(win=False), local)
+        self.on_path = {"opencode": "path-opencode"}
+        self.assertEqual(self.find(win=False), "path-opencode")
 
 
 class PaidLedgerTests(unittest.TestCase):

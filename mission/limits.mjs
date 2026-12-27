@@ -116,7 +116,11 @@ export function routeAround(routing, provider, current = null) {
   for (const [role, info] of Object.entries(roles)) {
     const chain = (Array.isArray(base.roles?.[role]) ? base.roles[role].map((s) => [s.provider, s.model ?? null]) : info?.chain) || [];
     if (!chain.length || chain[0]?.[0] !== provider || chain.every((s) => s[0] === provider)) continue;
-    const reordered = [...chain.filter((s) => s[0] !== provider), ...chain.filter((s) => s[0] === provider)];
+    const rest = chain.filter((s) => s[0] !== provider);
+    // An OpenCode fallback stays behind the first healthy subscription in the chain.
+    const sub = rest.findIndex((s) => s[0] !== "opencode");
+    if (sub > 0) rest.unshift(...rest.splice(sub, 1));
+    const reordered = [...rest, ...chain.filter((s) => s[0] === provider)];
     next.roles[role] = reordered.map(([p, m]) => ({ provider: p, model: m ?? null }));
     changed.push({ role, from: chain[0][0], to: reordered[0][0] });
   }

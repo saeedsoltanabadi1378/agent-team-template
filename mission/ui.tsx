@@ -6,7 +6,9 @@ import { SessionTips } from "./tips";
 import { ModelsPage, SessionModelTip } from "./models";
 import { ReportPage } from "./report";
 import { SettingsDialog } from "./settings";
+import { KpiTile } from "./kit";
 import { SetupPage } from "./setup";
+import { WorkflowPanel } from "./workflow";
 import { Sidebar, PageHeader, ShellLead, Modal, useMedia, useOverlay } from "./shell";
 import React, { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
@@ -157,7 +159,7 @@ const SessionList = React.memo(function SessionList({
               <b>{title}</b>
               <small>
                 {[c.name, c.provider].filter(Boolean).join(" / ")}
-                {c.members?.length ? " · With subagents" : ""}
+                {c.members?.length ? `, ${c.members.length} subagents` : ""}
                 {aliases[c.key] && c.title ? " · " + c.title : ""}
               </small>
               <time dateTime={Number.isFinite(c.t) ? new Date(c.t).toISOString() : undefined} title={new Date(c.t).toLocaleString()}>
@@ -753,33 +755,7 @@ function App() {
               <>
                 <div className="stat-bar" role="region" aria-label="Session summary">
                   {shownMetrics.map(({ Icon, name, value, progress, danger, onClick, ariaLabel }) => {
-                    const inner = (
-                      <>
-                        <div className="stat-top">
-                          <span className="stat-label">
-                            <Icon size={14} /> {name}
-                          </span>
-                        </div>
-                        <div className="stat-val">
-                          <b>{value}</b>
-                          {progress !== undefined && (
-                            <span className="stat-progress" aria-hidden="true">
-                              <i style={{ width: Math.round(Math.max(0, Math.min(1, progress)) * 100) + "%" }} />
-                            </span>
-                          )}
-                          {onClick && <ChevronRight size={14} className="stat-chev" aria-hidden="true" />}
-                        </div>
-                      </>
-                    );
-                    return onClick ? (
-                      <button key={name} type="button" className={"stat-cell interactive" + (danger ? " danger" : "")} onClick={onClick} aria-label={ariaLabel}>
-                        {inner}
-                      </button>
-                    ) : (
-                      <div key={name} className={"stat-cell" + (danger ? " danger" : "")}>
-                        {inner}
-                      </div>
-                    );
+                    return <KpiTile key={name} label={<><Icon size={14} aria-hidden="true" /> {name}</>} value={value} className={danger ? "danger" : ""} onClick={onClick} ariaLabel={ariaLabel} sparkline={progress !== undefined ? <span className="stat-progress" aria-hidden="true"><i style={{ width: Math.round(Math.max(0, Math.min(1, progress)) * 100) + "%" }} /></span> : undefined} />;
                   })}
                 </div>
                 <div className="tabbar" role="tablist" aria-label="Session sections" onKeyDown={tabKeys}>
@@ -804,7 +780,9 @@ function App() {
                   {activeTab === "overview" && (
                     <>
                       <SessionAttention att={att} session={key} known={known} />
-                      <SessionTeam threads={threads} agents={agents} pick={pick} />
+                      {data.key === key && data.details?.workflow ? (
+                        <WorkflowPanel workflow={data.details.workflow} threads={data.details.threads || []} demo={false} />
+                      ) : <SessionTeam threads={threads} agents={agents} pick={pick} />}
                       <div className="tip-pair">
                         <SessionTips items={data.key === key ? data.details?.hints?.items : undefined} session={key} />
                         <SessionModelTip session={key} />
