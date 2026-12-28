@@ -5,11 +5,12 @@ import { listChanges, undoChange, keepChange, backfill, markAnnounced } from "./
 import { activeRow, readOnly, readRows } from "./ledger.mjs";
 import { needsSessions, refreshSessions } from "./impact.mjs";
 import { advisorHealth, applySuggestion } from "./advisor-health.mjs";
+import { clearExhausted } from "./exhausted.mjs";
 import { attention } from "./attention.mjs";
 import { skills, skillText, skillFile, inventory, userRoots, projectRoots } from "./skills.mjs";
 import { insights } from "./insights-data.mjs";
 import { skillHints, installedSkills, modelRightsize } from "./hints-data.mjs";
-import { aiStatus, aiBusy, checkJsonPost, summarize, runAiHints, skillIdeasSummary, runAiSkillIdeas, isAiProvider } from "./ai-hints.mjs";
+import { aiStatus, aiBusy, checkJsonPost, summarize, runAiHints, skillIdeasSummary, runAiSkillIdeas, validateNeed, runAiSkillDraft, isAiProvider } from "./ai-hints.mjs";
 import { startTrace, finishTrace, getTrace, activeTrace, step as traceStep } from "./ai-trace.mjs";
 import { createSkill, validateSkill } from "./skill-create.mjs";
 import { buildFixes, applyFix, undoFix, appliedAt } from "./model-fixes.mjs";
@@ -158,7 +159,7 @@ async function reportRoutes(req, res, path, home, getForecastItems) {
 }
 
 // ---- Changes (history, impact, Keep, Undo) and advisor health ----
-const CHANGE_POSTS = new Set(["/changes/undo", "/changes/keep", "/advisors/suggestions/apply"]);
+const CHANGE_POSTS = new Set(["/changes/undo", "/changes/keep", "/advisors/suggestions/apply", "/advisors/exhausted/clear"]);
 const CHANGE_GETS = new Set(["/changes", "/advisors/health"]);
 const CONFLICTS = new Set(["conflict", "stale", "auto-route", "undone", "not-undoable", "not-keepable", "exists"]);
 const changeStatus = (e) => (CONFLICTS.has(e?.code) ? 409 : e?.code === "too-large" ? 413 : statusOf(e));
@@ -171,6 +172,7 @@ async function changeRoutes(req, res, path, home) {
     if (req.method === "GET" && path === "/advisors/health") return json(res, 200, advisorHealth(home, { days: isWindow(q.get("days")) }));
     if (req.method !== "POST") return json(res, 404, { error: "not found" });
     const body = (await readJsonBody(req, 4096)) || {};
+    if (path === "/advisors/exhausted/clear") return json(res, 200, { exhausted: clearExhausted(home, body.provider) });
     const id = typeof body.id === "string" ? body.id : "";
     const base = typeof body.base === "string" ? body.base : undefined;
     if (path === "/changes/undo") return json(res, 200, undoChange(home, { id, base }));
@@ -196,7 +198,7 @@ const ANALYSIS_POSTS = new Set([
   "/providers/opencode/remove-key",
 ]);
 const ANALYSIS_GETS = new Set(["/analysis", "/instructions", "/skills/review", "/providers", "/providers/opencode/models", "/ai/trace"]);
-const TRACE_KEY = /^(sessions|skill-ideas|skill-review:[\w-]{1,80})$/;
+const TRACE_KEY = /^(sessions|skill-ideas|skill-draft|skill-review:[\w-]{1,80})$/;
 // Runs one traced AI job: the page can watch it live (GET /ai/trace) and look at it afterwards.
 async function traced(home, opts, job) {
   if (aiBusy() || activeTrace()) throw Object.assign(new Error("Another AI request is still running. Try again in a moment."), { code: "busy" });
@@ -327,7 +329,7 @@ async function setupRoutes(req, res, path, home) {
   }
 }
 
-export function createHandler({ host, home, js = "", css = "", clients = null, update = () => {}, getForecastItems = () => [] }) {
+export function createHandler({ host, home, js = "", css = "", clients = null, update = () => {}, getForecastItems = () => [], runSkillDraft = runAiSkillDraft }) {
   const getHost = typeof host === "function" ? host : () => host;
   const assets = new Map([
     [
@@ -361,6 +363,7 @@ export function createHandler({ host, home, js = "", css = "", clients = null, u
     const isAiHints = path === "/hints/ai" && req.method === "POST";
     const isSkillCreate = path === "/skills/create" && req.method === "POST";
     const isSkillIdeas = path === "/skills/ai" && req.method === "POST";
+    const isSkillDraft = path === "/skills/ai/draft" && req.method === "POST";
     const isModelFix = (path === "/models/fixes/apply" || path === "/models/fixes/undo") && req.method === "POST";
     const isReportPost = REPORT_POSTS.has(path) && req.method === "POST";
     const isSetupPost = SETUP_POSTS.has(path) && req.method === "POST";
@@ -368,14 +371,14 @@ export function createHandler({ host, home, js = "", css = "", clients = null, u
     const isAnalysisPost = ANALYSIS_POSTS.has(path) && req.method === "POST";
     const userHome = home || homedir();
     if (
-      (!isModelWrite && !isAiHints && !isSkillCreate && !isSkillIdeas && !isModelFix && !isReportPost && !isSetupPost && !isChangePost && !isAnalysisPost && req.method !== "GET") ||
+      (!isModelWrite && !isAiHints && !isSkillCreate && !isSkillIdeas && !isSkillDraft && !isModelFix && !isReportPost && !isSetupPost && !isChangePost && !isAnalysisPost && req.method !== "GET") ||
       req.headers.host !== expectedHost ||
       (req.headers.origin && req.headers.origin !== "http://" + expectedHost) ||
       req.headers["sec-fetch-site"] === "cross-site" ||
       (isModelWrite &&
         req.headers.origin !== "http://" + expectedHost &&
         req.headers["sec-fetch-site"] !== "same-origin") ||
-      ((isAiHints || isSkillCreate || isSkillIdeas || isModelFix || isReportPost || isSetupPost || isChangePost || isAnalysisPost) && !checkJsonPost(req, expectedHost))
+      ((isAiHints || isSkillCreate || isSkillIdeas || isSkillDraft || isModelFix || isReportPost || isSetupPost || isChangePost || isAnalysisPost) && !checkJsonPost(req, expectedHost))
     ) {
       res.writeHead(403);
       return res.end();
@@ -444,6 +447,44 @@ export function createHandler({ host, home, js = "", css = "", clients = null, u
         () => {
           res.writeHead(400);
           res.end(JSON.stringify({ error: "Invalid request" }));
+        },
+      );
+    }
+    if (isSkillDraft) {
+      res.setHeader("Content-Type", "application/json; charset=utf-8");
+      if (!aiStatus().enabled) {
+        res.writeHead(403);
+        return res.end(JSON.stringify({ error: "AI suggestions are disabled", code: "disabled" }));
+      }
+      return readJsonBody(req, 8192).then(
+        async (payload) => {
+          const provider = payload?.provider;
+          if (!isAiProvider(provider)) {
+            res.writeHead(400);
+            return res.end(JSON.stringify({ error: "Invalid provider", code: "invalid" }));
+          }
+          const checked = validateNeed(payload.need);
+          if (!checked.ok) {
+            res.writeHead(400);
+            return res.end(JSON.stringify({ error: checked.error, code: "invalid", field: checked.field }));
+          }
+          try {
+            const result = await traced(userHome, { key: "skill-draft", kind: "skill-draft", provider, title: "Draft a skill" }, async (trace) => {
+              const installed = installedSkills(home);
+              traceStep(trace, "Built the prompt the model sees", `your description and ${installed.length} installed skills`);
+              return runSkillDraft({ provider, need: checked.need, installed, validate: validateSkill, trace });
+            });
+            res.end(JSON.stringify(result));
+          } catch (e) {
+            const code = e?.code || "bad-output";
+            const status = code === "busy" ? 409 : code === "timeout" ? 504 : 502;
+            res.writeHead(status);
+            res.end(JSON.stringify({ error: e?.message || "AI suggestions failed", code }));
+          }
+        },
+        () => {
+          res.writeHead(400);
+          res.end(JSON.stringify({ error: "Invalid request", code: "invalid" }));
         },
       );
     }

@@ -32,7 +32,8 @@ export function scoreRows(text, limit = 5000, { links = false } = {}) {
   const rows = [];
   for (const raw of text.split("\n")) {
     const d = parse(raw);
-    if (!d || typeof d !== "object") continue;
+    // "skipped" (provider out of usage) is not an attempt, so it isn't scored.
+    if (!d || typeof d !== "object" || d.outcome === "skipped") continue;
     const t = Date.parse(d.start);
     const end = Date.parse(d.end);
     const provider = PROVIDERS.has(d.provider) ? d.provider : null;

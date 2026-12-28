@@ -231,8 +231,9 @@ POSTs take `Content-Type: application/json` and the page's own Origin, like the 
 | `GET /team` | | `routing.models_hash`: send it back as `base` (`"none"` = no file) |
 | `PUT /team/models` | routes plus `base?` | `{ ok, models_file, routing, changeId }` |
 | `DELETE /team/models?base=` | | same |
-| `GET /advisors/health?days=7\|30\|90` | | `{ days, from, status, base, route, total, roles, suggestions }`; `total` is `{ requests, firstTry, fallbackUsed, quota, errors, medianMs }` over all roles, or `null` with no calls |
+| `GET /advisors/health?days=7\|30\|90` | | `{ days, from, status, base, route, total, roles, suggestions, exhausted }`; `exhausted` holds the providers advisor.py marked as out of usage (`{ until, since, source, role, reason }`); `total` is `{ requests, firstTry, fallbackUsed, quota, errors, medianMs }` over all roles, or `null` with no calls |
 | `POST /advisors/suggestions/apply` | `{ id, base }` | `{ ok, changeId, routing }` |
+| `POST /advisors/exhausted/clear` | `{ provider }` (a provider or `all`) | `{ exhausted }` |
 | `GET /analysis` | | `{ analysis: { at, provider, model, days, items } \| null, ai }` |
 | `POST /analysis/run` | `{ provider: "claude"\|"codex"\|"opencode", days }` | `{ analysis }` |
 | `POST /analysis/apply`, `/undo` | `{ id, targets? }` (`targets`: rule target ids) | `{ analysis }`; each item has `applied` (null when not applied) |

@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowUp, ArrowDown, X, Plus, Check, RotateCcw, Loader2, Route, History, Undo2, Pencil } from "lucide-react";
 import { InfoTip } from "./kit";
 import { providerName, emitChanged, useChanged, useConfirm, postJson, roleList, sourceLabel, stamp, changeTitle, type Changes } from "./changes";
-import { changedRoles, chipStates, modelLabel, providerStatus, triedChain, unavailableProviders } from "./routing-state.mjs";
+import { activeExhausted, changedRoles, chipStates, modelLabel, providerStatus, triedChain, unavailableProviders } from "./routing-state.mjs";
 
 // Advisor routing: for each advisor skill (role), the ordered list of
 // provider + model to try. Saved to models.json through PUT /team/models.
@@ -561,11 +561,29 @@ function ProviderStrip({ health, changes, status, restore }: { health: Health; c
   const activeAuto = (changes.data?.changes || []).find((c: any) => c.kind === "auto" && c.active);
   const move = health.data?.route || activeAuto;
   const tries = Object.values(health.data?.roles || {}).flatMap((x: any) => x.providers || []);
+  const exhausted = activeExhausted(health.data?.exhausted);
+  const [clearing, setClearing] = useState("");
+  const [failed, setFailed] = useState("");
+  const clear = async (provider: string) => {
+    setClearing(provider); setFailed("");
+    const r = await postJson("/advisors/exhausted/clear", { provider });
+    if (r.ok) health.reload();
+    else setFailed(`Could not clear the mark for ${providerName(provider)}: ${r.error}`);
+    setClearing("");
+  };
   const items = ["antigravity", "claude", "codex", "opencode"].map((provider) => {
     const stats = tries.filter((x: any) => x.provider === provider).reduce((a: any, x: any) => ({ tried: a.tried + (x.tried || 0), worked: a.worked + (x.worked || 0) }), { tried: 0, worked: 0 });
-    return providerStatus(provider, { ...status, move, rolesMoved: activeAuto?.roles?.length, stats, stamp });
+    return providerStatus(provider, { ...status, move, rolesMoved: activeAuto?.roles?.length, stats, stamp, exhausted });
   });
-  return <section className="provider-strip" aria-label="Provider status">{items.map((x) => <div className="provider-cell" key={x.provider}><b>{providerName(x.provider)}</b><span className={`provider-state ${x.tone}`}>{x.state}</span><small>{x.detail}</small>{x.state === "Routed off" && <button type="button" className="link small" disabled={!!restore.disabledBy} title={restore.disabledBy || undefined} onClick={restore.run}>Restore now</button>}</div>)}</section>;
+  return <>
+    <section className="provider-strip" aria-label="Provider status">{items.map((x) => <div className="provider-cell" key={x.provider}><b>{providerName(x.provider)}</b>
+      {exhausted[x.provider] ? <>
+        <small><span className="badge tone-warn">{x.detail}</span></small>
+        <button type="button" className="link small" aria-label={`Clear out-of-usage mark for ${providerName(x.provider)}`} disabled={clearing === x.provider} onClick={() => clear(x.provider)}>Clear</button>
+      </> : <><span className={`provider-state ${x.tone}`}>{x.state}</span><small>{x.detail}</small></>}
+      {(x.state === "Routed off" || (exhausted[x.provider] && health.data?.route?.provider === x.provider)) && <button type="button" className="link small" disabled={!!restore.disabledBy} title={restore.disabledBy || undefined} onClick={restore.run}>Restore now</button>}</div>)}</section>
+    {failed && <p className="notice" role="alert">{failed}</p>}
+  </>;
 }
 
 function RoutingKpis({ health, roleCount }: { health: Health; roleCount: number }) {
@@ -636,7 +654,8 @@ export function RoutingPanel({ health, changes, onDirty }: { health: Health; cha
   const infoOf = (role: string) => routing.roles?.[role] || { skill: draft?.custom[role]?.skill, task: draft?.custom[role]?.task, custom: true, light_default: null };
   const move = health.data?.route || (changes.data?.changes || []).find((c: any) => c.kind === "auto" && c.active);
   const blocked = dirty ? "Save or discard your route edits first." : movedText(move);
-  const skipped: Set<string> = unavailableProviders(status.attention?.items, status.forecast?.forecasts, status.providers);
+  const exhausted: Record<string, any> = activeExhausted(health.data?.exhausted);
+  const skipped: Set<string> = new Set([...unavailableProviders(status.attention?.items, status.forecast?.forecasts, status.providers), ...Object.keys(exhausted)]);
   const restoring: Restore = { run: restore, disabledBy: dirty ? blocked : "" };
   const routed = move?.provider || null;
   const noticeLine = notice && <p className={"notice routes-notice" + (notice.ok ? " ok" : "")} role={notice.ok || notice.skipped ? "status" : "alert"}>{notice.ok && <Check size={14}/>}<span>{notice.text} </span>{notice.stale && <button type="button" className="ghost small" onClick={() => { setNotice(null); fetchRoutes(); }}>Reload routes</button>}</p>;
@@ -656,6 +675,7 @@ export function RoutingPanel({ health, changes, onDirty }: { health: Health; cha
           {dirty && <div className="routes-save"><span>{unsaved} unsaved change{unsaved === 1 ? "" : "s"}{changed.length ? ` in ${changed.join(", ")}` : defaultsChanged ? " in default models" : ""}</span>{move && <small>Saving now keeps {providerName(move.provider)} moved; the restore will be skipped.</small>}<button type="button" className="ghost small" disabled={saving} onClick={() => { setDraft(fromRouting(routing)); setOpenRole(""); setAddOpen(false); }}>Discard</button><button type="button" className="small approve" disabled={saving} onClick={() => send("PUT")}>{saving ? "Saving…" : "Save"}</button></div>}
         </header>
         {noticeLine}
+        {Object.keys(exhausted).length > 0 && <p className="notice routes-notice" role="status">Out of usage, so advisor calls skip it: {Object.entries(exhausted).map(([p, e]) => `${providerName(p)} until ${stamp(Date.parse(e.until))}`).join(", ")}.</p>}
         <AddRole open={addOpen} setOpen={setAddOpen} taken={roles} add={(role, c) => { setDraft({ ...draft!, custom: { ...draft!.custom, [role]: c }, roles: { ...draft!.roles, [role]: [{ provider: "claude", model: "sonnet" }, { provider: "codex", model: "" }] }, small: { ...draft!.small, [role]: { mode: "never", chain: null } } }); setOpenRole(role); }}/>
         {health.status === "absent" && <p className="muted small-print">Advisor health is unavailable; routes and editing still work.</p>}
         {roles.length ? <>

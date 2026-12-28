@@ -81,6 +81,62 @@ try {
     assert.match((await p.locator(".notice.ok").textContent()).replace(/\s+/g, " "), new RegExp("Added " + posted.name));
     await p.unroute("**/skills/create");
   }
+  // New skill: write one by hand, then draft one with AI. Both endpoints are mocked, so nothing is written or run.
+  const newSkill = p.getByRole("button", { name: "New skill" });
+  const panel = p.getByRole("region", { name: "New skill" });
+  await newSkill.click();
+  const writeMode = panel.getByRole("radio", { name: "Write it yourself" });
+  await panel.locator(".suggestion").first().waitFor({ state: "attached" });
+  if (await writeMode.count()) await writeMode.click();
+  await panel.getByLabel("Name", { exact: true }).fill("verify-manual");
+  await panel.getByLabel("Description", { exact: true }).fill("A hand written skill for the browser check.");
+  await panel.getByLabel("Instructions (SKILL.md)").fill("## Steps\n1. Do it");
+  let saved = null;
+  await p.route("**/skills/create", (route) => {
+    saved = route.request().postDataJSON();
+    route.fulfill({ status: 201, contentType: "application/json", body: JSON.stringify({ name: saved.name, linked: ["claude"] }) });
+  });
+  await panel.getByRole("button", { name: "Save skill" }).click();
+  await p.locator(".notice.ok", { hasText: "verify-manual" }).waitFor();
+  assert.equal(saved.name, "verify-manual");
+  await panel.waitFor({ state: "detached" });
+  await p.unroute("**/skills/create");
+  // The AI choice only shows when AI is enabled and a CLI is installed.
+  const aiStatus = await (await p.request.get(base + "/hints/ai/status")).json();
+  if (aiStatus.enabled && aiStatus.providers.some((x) => x.available)) {
+    let release = null; // set to hold the next draft response
+    let held = Promise.resolve();
+    await p.route("**/skills/ai/draft", async (route) => {
+      await held;
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ provider: "claude", model: "mock", why: "mock reason", draft: { name: "verify-draft", description: "A mocked draft for the browser check.", body: "## Steps\n1. Do it" } }),
+      });
+    });
+    await newSkill.click();
+    await panel.getByLabel("What should the skill help with?").fill("Check the drafted skill flow in the browser.");
+    await panel.getByRole("button", { name: "Draft with AI" }).click();
+    const card = panel.locator(".new-skill-describe .suggestion");
+    await card.waitFor();
+    const name = card.getByLabel("Name", { exact: true });
+    assert.equal(await name.inputValue(), "verify-draft");
+    // An edited draft is only replaced after confirming, and Save waits for the running request.
+    await name.fill("verify-edited");
+    await panel.getByRole("button", { name: "Draft again" }).click();
+    await panel.getByRole("button", { name: "Keep editing" }).click();
+    assert.equal(await name.inputValue(), "verify-edited");
+    held = new Promise((resolve) => (release = resolve));
+    await panel.getByRole("button", { name: "Draft again" }).click();
+    await panel.getByRole("button", { name: "Replace" }).click();
+    await panel.getByRole("button", { name: /Drafting/ }).waitFor();
+    assert(await card.getByRole("button", { name: "Save skill" }).isDisabled());
+    release();
+    await panel.getByRole("button", { name: "Draft again" }).waitFor();
+    assert.equal(await name.inputValue(), "verify-draft");
+    await panel.getByRole("button", { name: "Cancel" }).click();
+    await p.unroute("**/skills/ai/draft");
+  }
   // AI ideas: the button posts to /skills/ai (mocked here, so no CLI runs) and renders approvable ideas.
   const aiButton = p.getByRole("button", { name: "Suggest with AI" });
   if ((await aiButton.count()) && (await aiButton.isEnabled())) {

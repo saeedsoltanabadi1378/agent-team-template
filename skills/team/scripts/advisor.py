@@ -9,9 +9,13 @@ Works across Windows/macOS/Linux, any repository, and any coordinator
   Antigravity / Claude Code / Codex subscriptions by default. models.json can add OpenCode to any of them.
 models.json (TEAM_MODELS_FILE) can change every chain, add custom roles backed by any installed skill
 ("custom_roles"), and set per role when small tasks apply and which providers/models they use ("role_options").
+
+A provider that runs out of usage is remembered in exhausted.json (TEAM_EXHAUSTED_FILE) and left out of routing
+until its usage resets; see --status, --mark-exhausted and --clear-exhausted.
 """
 import argparse
 import base64
+from datetime import datetime, timedelta
 import json
 import os
 from pathlib import Path
@@ -33,6 +37,9 @@ ALIASES = {"gemini": "antigravity", "nvidia": "opencode"}
 NVIDIA_DEFAULT_MODEL = "nvidia/nemotron-3-ultra-550b-a55b"
 LIGHT_ROLES_ALWAYS = {"qa"}
 LIGHT_ROLES_SMALL = {"qa", "research", "implement", "backend", "frontend"}
+# How long a provider stays out after a usage limit whose reset time isn't in the error text (seconds).
+EXHAUSTED_DEFAULT = {"antigravity": 5 * 3600, "claude": 5 * 3600, "codex": 5 * 3600, "opencode": 15 * 60}
+EXHAUSTED_MIN, EXHAUSTED_MAX = 60, 7 * 86400
 
 # Ordered subscription candidates per role: (provider, model). None = provider's configured default.
 # Consecutive candidates belong to different subscriptions so a usage limit can fail over.
@@ -64,6 +71,215 @@ quota = re.compile(r"hit your (?:\w+ )?limit|(?:usage|session|weekly|rate|reques
 auth = re.compile(r"authentication required|authentication (?:failed|timed out)|not logged in|please (?:log ?in|sign in)|/login", re.I)
 # Host session markers are not passed to child CLIs (nested-session guards, parent server attach).
 STRIP = ("CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "ANTIGRAVITY_", "CODEX_THREAD_ID", "CODEX_SANDBOX")
+
+
+def exhausted_file():
+    explicit = os.environ.get("TEAM_EXHAUSTED_FILE", "").strip()
+    return Path(explicit).expanduser() if explicit else Path.home() / ".config" / "agent-team" / "exhausted.json"
+
+
+def _timestamp(text):
+    """Epoch seconds of an ISO-8601 time (no offset = local time), or None."""
+    text = re.sub(r"\.\d+", "", str(text).strip())
+    text = re.sub(r"[Zz]$", "+00:00", text)
+    text = re.sub(r"([+-]\d\d)(\d\d)$", r"\1:\2", text)
+    try:
+        return datetime.fromisoformat(text).timestamp()
+    except (ValueError, OverflowError, OSError):
+        return None
+
+
+def _local_iso(t):
+    return datetime.fromtimestamp(t).astimezone().isoformat(timespec="seconds")
+
+
+def local_time(iso):
+    t = _timestamp(iso)
+    return datetime.fromtimestamp(t).strftime("%Y-%m-%d %H:%M") if t is not None else str(iso)
+
+
+_UNIT = r"(?:weeks?|wks?|days?|hours?|hrs?|milliseconds?|msecs?|ms|minutes?|mins?|seconds?|secs?|w|d|h|m|s)(?![a-z])"
+_SPAN = re.compile(r"(\d+(?:\.\d+)?)\s*(" + _UNIT + ")", re.I)
+_SPANS = r"((?:\d+(?:\.\d+)?\s*" + _UNIT + r"(?:\s*,)?\s*(?:and\s+)?)+)"
+_SECONDS = {"w": 7 * 86400, "d": 86400, "h": 3600, "m": 60, "s": 1}
+_RESET = r"(?:resets?|try again|retry|available again)"
+_CLOCK = r"(\d{1,2})(?![\d-])(?::(\d\d))?\s*([ap]\.?m\.?(?![a-z]))?"
+_MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
+
+
+def _span_seconds(text):
+    total = 0.0
+    for number, unit in _SPAN.findall(text):
+        unit = unit.lower()
+        total += float(number) * (0.001 if unit.startswith(("ms", "mil")) else _SECONDS[unit[0]])
+    return total
+
+
+def _hour_minute(hour, minute, half):
+    """A clock reading as (hour, minute) on the 24h clock, or None."""
+    hour, minute, half = int(hour), int(minute or 0), (half or "").lower()[:1]
+    if half:
+        if not 1 <= hour <= 12:
+            return None
+        hour = hour % 12 + (12 if half == "p" else 0)
+    return (hour, minute) if hour < 24 and minute < 60 else None
+
+
+def _month_day(text, now):
+    """"resets Mar 14 at 5pm", "try again at Mar 14th, 2026 9:00 AM" as local epoch seconds, or None."""
+    found = re.search(_RESET + r"(?:\s+(?:at|on))?\s+(" + "|".join(_MONTHS) + r")[a-z]*\.?\s+(\d{1,2})(?!\d)"
+                      r"(?:st|nd|rd|th)?(?:,?\s+(\d{4}))?(?:,?\s*(?:at\s+)?" + _CLOCK + ")?", text, re.I)
+    if not found:
+        return None
+    month, day, year, hour, minute, half = found.groups()
+    clock = _hour_minute(hour, minute, half) if minute or half else (0, 0)
+    if clock is None:
+        return None
+    today = datetime.fromtimestamp(now)
+    try:
+        at = datetime(int(year or today.year), _MONTHS.index(month.lower()) + 1, int(day), *clock)
+        if not year and at <= today:
+            at = at.replace(year=at.year + 1)
+            if at - today > timedelta(days=31):  # not just over New Year: it is a date in the past
+                return None
+        return at.timestamp()
+    except (ValueError, OverflowError, OSError):
+        return None
+
+
+def parse_reset(text, now=None):
+    """When a usage-limit message says usage comes back, as epoch seconds clamped to 1 minute..7 days.
+
+    None when it says nothing usable, including a time that has already passed."""
+    now = time.time() if now is None else now
+    text = str(text or "")
+    until = None
+    iso = re.search(r"(?:reset|retry|until|again|available)[^\n]{0,40}?"
+                    r"(\d{4}-\d\d-\d\d[T ]\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:?\d\d)?)", text, re.I)
+    if iso:
+        until = _timestamp(iso.group(1))
+    if until is None:
+        epoch = re.search(r"(?:reset[^\d\n]{0,30}|limit reached\s*\|\s*)(\d{10})(?:\d{3})?(?!\d)", text, re.I)
+        if epoch:
+            until = float(epoch.group(1))
+    if until is None:
+        span = re.search(_RESET + r"\s*(?:in|after)\s+" + _SPANS, text, re.I)
+        if span:
+            until = now + _span_seconds(span.group(1))
+    if until is None:
+        delay = re.search(r"retry[_-]?delay[\"']?\s*[:=]\s*[\"']?(\d+(?:\.\d+)?\s*(?:ms|s))(?![a-z])", text, re.I)
+        if delay:
+            until = now + _span_seconds(delay.group(1))
+    if until is None:
+        after = re.search(r"retry[- ]?after[\"']?\s*[:=]?\s*[\"']?(\d+)(?![\d:-])", text, re.I)
+        if after:
+            until = now + int(after.group(1))
+    if until is None:
+        until = _month_day(text, now)
+    if until is None:
+        clock = re.search(_RESET + r"(\s+at)?\s+" + _CLOCK, text, re.I)
+        if clock and any(clock.group(i) for i in (1, 3, 4)):
+            reading = _hour_minute(*clock.group(2, 3, 4))
+            if reading:
+                base = datetime.fromtimestamp(now)
+                at = base.replace(hour=reading[0], minute=reading[1], second=0, microsecond=0)
+                until = (at if at > base else at + timedelta(days=1)).timestamp()
+    if until is None or until <= now:
+        return None
+    return min(max(until, now + EXHAUSTED_MIN), now + EXHAUSTED_MAX)
+
+
+def read_exhausted(now=None):
+    """Active out-of-usage entries by provider. A missing or damaged file means none. Expired entries, and ones
+    with an unreadable time or one more than 7 days ahead, are dropped."""
+    now = time.time() if now is None else now
+    try:
+        entries = json.loads(exhausted_file().read_text(encoding="utf-8"))["providers"]
+        items = entries.items()
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return {}
+    return {name: entry for name, entry in items
+            if name in PROVIDERS and isinstance(entry, dict)
+            and now < (_timestamp(entry.get("until")) or 0) <= now + EXHAUSTED_MAX}
+
+
+def write_exhausted(providers):
+    """Atomically replace the state file. Failures only warn: bookkeeping must never break a dispatch."""
+    path = exhausted_file()
+    temp = None
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, prefix=path.name,
+                                         suffix=".tmp", delete=False) as f:
+            temp = f.name
+            json.dump({"providers": providers}, f, indent=2)
+        for attempt in range(5):
+            try:
+                os.replace(temp, path)
+                return True
+            except PermissionError:  # Windows: another process is reading the file
+                if attempt == 4:
+                    raise
+                time.sleep(0.05)
+    except OSError as error:
+        print(f"warning: could not write {path}: {error}", file=sys.stderr)
+        if temp:
+            Path(temp).unlink(missing_ok=True)
+    return False
+
+
+def _reason(text):
+    """A short note for the state file, without addresses, links, paths or key-like strings."""
+    text = re.sub(r"\S+@\S+|\w+://\S+|(?:[A-Za-z]:)?[\\/]\S+|[A-Za-z0-9_+=-]{24,}", "...", str(text))
+    return " ".join(re.sub(r"[^ -~\u00b7]", " ", text).split())[:200]
+
+
+def mark_exhausted(provider, until=None, source="advisor", role=None, reason="", now=None):
+    now = time.time() if now is None else now
+    entries = read_exhausted(now)
+    if until is None:
+        until = now + EXHAUSTED_DEFAULT[provider]
+        # A guess never shortens a time that is already known.
+        until = max(until, _timestamp(entries.get(provider, {}).get("until")) or 0)
+    entries[provider] = {"until": _local_iso(until), "since": _local_iso(now), "source": source,
+                         "role": role, "reason": _reason(reason)}
+    write_exhausted(entries)
+    return entries[provider]
+
+
+def note_quota(provider, role, text):
+    """Remember a usage limit reported by a provider, reading the reset time next to the limit message."""
+    hits = list(quota.finditer(text))
+    # Only the matched phrase is kept: the rest of the line may hold brief text or secrets.
+    phrase = hits[-1].group(0)[:80] if hits else "usage limit"
+    if hits:  # read the reset time next to the limit message
+        text = text[max(0, hits[-1].start() - 100):hits[-1].start() + 300]
+    entry = mark_exhausted(provider, parse_reset(text), role=role, reason=phrase)
+    print(f"{provider}: skipping it until {local_time(entry['until'])}", file=sys.stderr)
+
+
+def strip_echo(text, prompt):
+    """CLI output without the prompt it echoes back, so words in the brief aren't read as the CLI's own errors."""
+    text = text.replace("\r\n", "\n")
+    prompt = prompt.replace("\r\n", "\n")
+    text = text.replace(prompt, "\n")
+    lines = {line.strip() for line in prompt.split("\n") if line.strip()}
+    for line in sorted((x for x in lines if len(x) >= 40), key=len, reverse=True):
+        text = text.replace(line, "")  # long lines also when the CLI prefixes or quotes them
+    return "\n".join(x for x in text.split("\n") if x.strip().lstrip(">| ") not in lines)
+
+
+def until_argument(value, now=None):
+    """--until: a duration (2h, 90m, 1h30m) or an ISO time; epoch seconds, or None when unusable."""
+    now = time.time() if now is None else now
+    value = value.strip()
+    if re.fullmatch(r"(?:\d+(?:\.\d+)?\s*" + _UNIT + r"\s*)+", value, re.I):
+        until = now + _span_seconds(value)
+    else:
+        until = _timestamp(value)
+    if until is None or until <= now:
+        return None
+    return min(until, now + EXHAUSTED_MAX)
 
 
 def models_file():
@@ -492,7 +708,7 @@ def _iso(t):
 
 
 def route(role, brief, coordinator, provider="auto", ticket="UNTICKETED", coordinator_exhausted=False,
-          small=False, skills_dir=None, skill_prefix="team-", skill_map=None):
+          small=False, skills_dir=None, skill_prefix="team-", skill_map=None, ignore_exhausted=False):
     task = role_task(role)
     candidates = plan_candidates(role, coordinator, provider, small)
 
@@ -508,8 +724,22 @@ def route(role, brief, coordinator, provider="auto", ticket="UNTICKETED", coordi
     instructions = path.read_text(encoding="utf-8").split("---", 2)[2].strip()
     prompt = instructions + "\n" + task + " Use only supplied data. No tools, files or actions. Be concise. Data:\n" + brief
 
-    sub_exhausted = 0
+    sub_exhausted = set()
     for name, model in candidates:
+        out = None if ignore_exhausted else read_exhausted().get(name)
+        if out:
+            print(f"{name}: out of usage until {local_time(out['until'])}; skipped", file=sys.stderr)
+            now = _iso(time.time())
+            record_dispatch(role=role, provider=name,
+                            model=f"{opencode_provider()}/{model}" if name == "opencode" else model,
+                            coordinator=coordinator, ticket=ticket, outcome="skipped", exit=None,
+                            start=now, end=now)
+            if provider != "auto":
+                print("Pass --ignore-exhausted to try it anyway.", file=sys.stderr)
+                return 75
+            if name in SUBSCRIPTIONS:
+                sub_exhausted.add(name)
+            continue
         if name == "opencode":
             print(f"{role}: opencode {opencode_provider()}/{model} [coordinator={coordinator}]", file=sys.stderr)
         else:
@@ -533,12 +763,13 @@ def route(role, brief, coordinator, provider="auto", ticket="UNTICKETED", coordi
                 print(f"{name}: {type(error).__name__}", file=sys.stderr)
             continue
 
-        diagnostic = err + "\n" + reply if code else reply[:200]
+        diagnostic = strip_echo(err + "\n" + reply if code else reply[:200], prompt)
         is_quota = (name == "opencode" and code == 429) or bool(code and quota.search(diagnostic))
         is_auth = (name == "opencode" and code == 401) or bool(code and auth.search(diagnostic))
 
         if is_quota:
             note("quota", code)
+            note_quota(name, role, diagnostic)
         elif is_auth:
             note("auth", code)
         elif code or not reply:
@@ -570,7 +801,7 @@ def route(role, brief, coordinator, provider="auto", ticket="UNTICKETED", coordi
             return 0
 
         if is_quota:
-            sub_exhausted += 1
+            sub_exhausted.add(name)
             print(f"{name}: usage limit", file=sys.stderr)
             continue
         if is_auth:
@@ -584,7 +815,7 @@ def route(role, brief, coordinator, provider="auto", ticket="UNTICKETED", coordi
         return 0
 
     required_subs = len(SUBSCRIPTIONS - ({coordinator} if coordinator in SUBSCRIPTIONS else set()))
-    if provider == "auto" and coordinator_exhausted and sub_exhausted >= required_subs:
+    if provider == "auto" and coordinator_exhausted and len(sub_exhausted) >= required_subs:
         paid_mod = sys.modules.get("paid")
         if paid_mod is None:
             scripts_dir = str(Path(__file__).resolve().parent)
@@ -627,13 +858,45 @@ def main(argv=None, default_skills_dir=None, default_skill_prefix="team-",
                         help="Print every role's effective routing for every coordinator as JSON, then exit (no calls)")
     parser.add_argument("--dry-run", action="store_true",
                         help="Print the providers and models this call would try, in order, then exit (no brief, no calls)")
+    parser.add_argument("--ignore-exhausted", action="store_true",
+                        help="Call providers even while they are marked as out of usage")
+    state = parser.add_mutually_exclusive_group()
+    state.add_argument("--status", action="store_true",
+                       help="Print the providers that are out of usage as JSON, then exit")
+    state.add_argument("--mark-exhausted", metavar="PROVIDER", type=str.lower, choices=PROVIDERS + tuple(ALIASES),
+                       help="Record that a provider is out of usage, then exit")
+    state.add_argument("--clear-exhausted", metavar="PROVIDER", type=str.lower,
+                       choices=PROVIDERS + tuple(ALIASES) + ("all",),
+                       help="Forget that a provider (or all) is out of usage, then exit")
+    parser.add_argument("--until", help="With --mark-exhausted: a duration (2h, 90m) or ISO time; "
+                                        "default 5h, or 15m for opencode")
     parser.add_argument("--skills-dir", default=default_skills_dir,
                         help="Override root directory containing role skills")
     parser.add_argument("--skill-prefix", default=default_skill_prefix,
                         help="Override role skill directory prefix (e.g. team-)")
     args = parser.parse_args(argv)
+    if args.until and not args.mark_exhausted:
+        parser.error("--until needs --mark-exhausted")
+    if args.mark_exhausted:
+        name = ALIASES.get(args.mark_exhausted, args.mark_exhausted)
+        until = None
+        if args.until:
+            until = until_argument(args.until)
+            if until is None:
+                parser.error("--until takes a duration (2h, 90m) or a future ISO time")
+        mark_exhausted(name, until, source="manual", role=args.role, reason="marked by hand")
+    if args.clear_exhausted:
+        name = ALIASES.get(args.clear_exhausted, args.clear_exhausted)
+        entries = {} if name == "all" else read_exhausted()
+        entries.pop(name, None)
+        if not write_exhausted(entries):
+            return 1
+    if args.status or args.mark_exhausted or args.clear_exhausted:
+        print(json.dumps({"exhausted": read_exhausted()}))
+        return 0
     if args.routing_json:
-        print(json.dumps(routing_matrix(allowed_roles or tuple(roles), skill_map, args.skill_prefix)))  # custom roles added inside
+        matrix = routing_matrix(allowed_roles or tuple(roles), skill_map, args.skill_prefix)  # custom roles added inside
+        print(json.dumps({**matrix, "exhausted": read_exhausted()}))
         return 0
     if not args.role:
         parser.error("the following arguments are required: role")
@@ -647,8 +910,11 @@ def main(argv=None, default_skills_dir=None, default_skill_prefix="team-",
         source = models_file() if models_file().is_file() else "built-in defaults"
         print(f"{args.role} [coordinator={coordinator}, provider={provider}, small={args.small}] models: {source}")
         planned = plan_candidates(args.role, coordinator, provider, args.small)
+        exhausted = {} if args.ignore_exhausted else read_exhausted()
         for n, (name, model) in enumerate(planned, 1):
             shown = f"{opencode_provider()}/{model}" if name == "opencode" else (model or "(host default model)")
+            if name in exhausted:
+                shown += f" (out of usage until {local_time(exhausted[name]['until'])}, will skip)"
             print(f"  {n}. {name} {shown}")
         if not planned:
             print("  (none: no external advisor for this role; the coordinator uses its native workers)")
@@ -657,7 +923,7 @@ def main(argv=None, default_skills_dir=None, default_skill_prefix="team-",
     if not brief or len(brief) > 12000:
         parser.error("Provide 1-12000 characters on stdin.")
     return route(args.role, brief, coordinator, provider, args.ticket, args.coordinator_exhausted, args.small,
-                 args.skills_dir, args.skill_prefix, skill_map=skill_map)
+                 args.skills_dir, args.skill_prefix, skill_map=skill_map, ignore_exhausted=args.ignore_exhausted)
 
 
 if __name__ == "__main__":

@@ -872,7 +872,8 @@ function dispatchLog(home) {
     dispatchCache = {
       path,
       mtimeMs,
-      rows: fs.readFileSync(path, "utf8").split("\n").map(parse).filter(Boolean),
+      // "skipped" (provider out of usage) never ran, so it isn't shown as an agent.
+      rows: fs.readFileSync(path, "utf8").split("\n").map(parse).filter((d) => d && d.outcome !== "skipped"),
     };
   return dispatchCache.rows;
 }

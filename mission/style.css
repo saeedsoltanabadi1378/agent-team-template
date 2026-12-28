@@ -2977,6 +2977,7 @@ dialog.settings .toggle { padding: 8px 0; }
 .provider-cell > b { font-family: var(--font-display); font-size: var(--text-md); }
 .provider-cell > small { grid-column: 1 / -1; min-width: 0; color: var(--text-muted); overflow-wrap: anywhere; }
 .provider-cell > .link { grid-column: 1 / -1; justify-self: start; }
+.provider-cell .badge { white-space: normal; }
 .provider-state { align-self: center; padding: 2px 7px; border: 1px solid var(--border); border-radius: 999px; font-size: var(--text-xs); font-weight: 650; }
 .provider-state.ok { color: var(--ok); border-color: color-mix(in srgb,var(--ok) 45%,var(--border)); background: var(--ok-soft); }
 .provider-state.warn { color: var(--warn); border-color: color-mix(in srgb,var(--warn) 45%,var(--border)); background: var(--warn-soft); }
@@ -4050,6 +4051,19 @@ button.danger-text {
   .suggestion-actions { gap: 8px; }
   .suggestion-actions button { width: 36px; min-width: 36px; height: 36px; min-height: 36px; padding: 10px; }
 }
+
+/* New skill panel: the same card as a suggestion, with labeled actions. */
+.new-skill-panel { display: flex; flex-direction: column; gap: var(--space-3); }
+.new-skill-panel > * { margin: 0; }
+.new-skill-panel > .seg { align-self: flex-start; }
+.seg button[aria-checked="true"] { color: var(--text); background: var(--surface-3); border-color: var(--border-hover); }
+.new-skill-describe { display: flex; flex-direction: column; gap: 6px; }
+.new-skill-describe > label { font-size: var(--text-sm); font-weight: 600; color: var(--text-2); }
+.new-skill-describe > textarea { width: 100%; min-width: 0; }
+.new-skill-describe > textarea[aria-invalid="true"] { border-color: var(--danger); }
+.new-skill-confirm { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: var(--text-sm); }
+.suggestion.new-skill > .suggestion-why { grid-column: 1 / -1; grid-row: 2; margin: 0; }
+.suggestion.new-skill .suggestion-actions button { width: auto; gap: 6px; padding-inline: 10px; font-size: var(--text-sm); }
 
 /* Final routing overrides follow legacy advisor rules while they are removed. */
 .routes-panel > .route-columns,.route-row { grid-template-columns: 196px minmax(250px,1fr) 110px 336px 32px; }

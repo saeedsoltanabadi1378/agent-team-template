@@ -64,7 +64,9 @@ class AdvisorRoutingTests(unittest.TestCase):
         self.models_file = Path(self._tmp.name) / "models.json"
         self._env = {k: os.environ.get(k) for k in ("TEAM_DISPATCH_LOG", "CLAUDE_CODE_SESSION_ID", "T3CODE_THREAD_ID",
                                                     "TEAM_MODELS_FILE", "TEAM_CODEX_MODEL", "TEAM_OPENCODE_MODEL",
-                                                    "TEAM_NVIDIA_MODEL")}
+                                                    "TEAM_NVIDIA_MODEL", "TEAM_EXHAUSTED_FILE")}
+        self.exhausted = Path(self._tmp.name) / "exhausted.json"
+        os.environ["TEAM_EXHAUSTED_FILE"] = str(self.exhausted)  # never touch the user's real state
         os.environ["TEAM_DISPATCH_LOG"] = str(self.dispatch_log)
         os.environ["TEAM_MODELS_FILE"] = str(self.models_file)  # never read the user's real registry
         for k in ("TEAM_CODEX_MODEL", "TEAM_OPENCODE_MODEL", "TEAM_NVIDIA_MODEL"):
@@ -99,6 +101,7 @@ class AdvisorRoutingTests(unittest.TestCase):
                   coordinator_exhausted=False, responses=None, skill_prefix="team-"):
         calls, prompts, paid_calls = [], [], []
         responses = responses or {}
+        self.exhausted.unlink(missing_ok=True)  # each case starts with every provider usable
         orig_consult = self.adv.consult
 
         class FakePaid:
@@ -236,6 +239,202 @@ class AdvisorRoutingTests(unittest.TestCase):
         # A custom role is a valid CLI choice, also next to a project's allowed_roles.
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(self.adv.main(["security", "--coordinator", "claude", "--dry-run"], allowed_roles=("qa",)), 0)
+
+    def test_reset_time_parsing_and_clamping(self):
+        from datetime import datetime, timezone
+
+        now = datetime(2026, 3, 10, 12, 0).timestamp()
+        parse = lambda text: self.adv.parse_reset(text, now)
+        clock = lambda *a: datetime(2026, 3, *a).timestamp()
+        self.assertEqual(parse("usage limit reached; resets at 5pm"), clock(10, 17, 0))
+        self.assertEqual(parse("limit reset at 17:30"), clock(10, 17, 30))
+        self.assertEqual(parse("You've hit your limit \u00b7 resets 3am (Europe/Paris)"), clock(11, 3, 0))
+        self.assertEqual(parse("resets at 9:15"), clock(11, 9, 15))
+        for text, seconds in (("try again in 2h 30m", 9000), ("try again in 45 minutes", 2700),
+                              ("Try again in 3 hours.", 10800), ("resets in 4h23m12s", 15792),
+                              ("retry after 120 seconds", 120), ("Retry-After: 120", 120),
+                              ("try again in 1 day 2 hours", 93600),
+                              ("retry after 5 seconds", 60), ("try again in 30 days", 7 * 86400)):
+            with self.subTest(text=text):
+                self.assertEqual(parse(text), now + seconds)
+        at = datetime(2026, 3, 10, 18, 0, tzinfo=timezone.utc).timestamp() + 3 * 86400
+        self.assertEqual(parse("quota resets 2026-03-13T18:00:00Z"), at)
+        self.assertEqual(parse(f"usage reset {int(at)}"), at)
+        self.assertEqual(parse(f"Claude AI usage limit reached|{int(at)}"), at)
+        for text in ("usage limit reached", "resets 5 times a day", "log 2026-03-13T18:00:00Z: rate limit"):
+            with self.subTest(text=text):
+                self.assertIsNone(parse(text))
+
+    def test_more_reset_time_forms(self):
+        from datetime import datetime
+
+        now = datetime(2026, 3, 10, 12, 0).timestamp()
+        clock = lambda *a: datetime(2026, 3, *a).timestamp()
+        cases = (("try again at 5:30 PM", clock(10, 17, 30)), ("try again at 17:30", clock(10, 17, 30)),
+                 ("resets Mar 14 at 5pm", clock(14, 17, 0)), ("resets Mar 14, 5pm", clock(14, 17, 0)),
+                 ("try again at Mar 14th, 2026 9:00 AM", clock(14, 9, 0)), ("resets on March 12", clock(12, 0, 0)),
+                 ("try again in 20ms", now + 60), ("try again in 1 week", now + 7 * 86400),
+                 ('"retryDelay": "3600s"', now + 3600),
+                 ("resets Mar 9 at 5pm", None), ("try again at Mar 1st, 2026 9:00 AM", None),
+                 ("resets 2026-03-09T10:00:00", None), ("reset 1000000000", None),
+                 ("resets Feb 30 at 5pm", None), ("try again 5 times", None))
+        for text, expected in cases:
+            with self.subTest(text=text):
+                self.assertEqual(self.adv.parse_reset(text, now), expected)
+        new_year = datetime(2026, 12, 30, 12, 0).timestamp()
+        self.assertEqual(self.adv.parse_reset("resets Jan 2 at 5pm", new_year),
+                         datetime(2027, 1, 2, 17, 0).timestamp())
+
+    def test_echoed_brief_is_not_read_as_a_limit_message(self):
+        import time
+
+        brief = "Check the billing retry copy.\nThe banner says usage limit reached, resets in 6 days.\nrate limit"
+        calls = []
+
+        def fail(first):
+            def consult(provider, model, prompt):
+                calls.append(provider)
+                echo = "\n".join("> " + line for line in prompt.split("\n"))
+                return 1, "", f"{first}\nuser\n{prompt}\n{echo}\nerror: {brief.split(chr(10))[1]}"
+            return consult
+
+        for first, marked in (("model is not supported", False), ("429 Too Many Requests", True)):
+            with self.subTest(first=first), patch.object(self.adv, "consult", fail(first)), \
+                    contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                self.exhausted.unlink(missing_ok=True)
+                self.adv.route("review", brief, "antigravity", provider="codex")
+                state = self.adv.read_exhausted()
+                row = json.loads(self.dispatch_log.read_text(encoding="utf-8").splitlines()[-1])
+                self.assertEqual(row["outcome"], "quota" if marked else "error")
+                self.assertEqual(list(state), ["codex"] if marked else [])
+                if marked:
+                    self.assertAlmostEqual(self.adv._timestamp(state["codex"]["until"]), time.time() + 5 * 3600,
+                                           delta=30)
+
+    def test_only_the_limit_phrase_is_persisted(self):
+        self._route(responses={"claude": (1, "", "usage limit reached for key hunter2, try again in 1 hour")})
+        self.assertEqual(self.adv.read_exhausted()["claude"]["reason"], "usage limit reached")
+        self.assertNotIn("hunter2", self.exhausted.read_text(encoding="utf-8"))
+
+    def test_unusable_until_times_are_dropped(self):
+        import time
+
+        for until in ("9999-12-31T23:59:59+00:00", "9999-12-31T23:59:59", "0001-01-01T00:00:00",
+                      self.adv._local_iso(time.time() + 8 * 86400), 5, None):
+            with self.subTest(until=until):
+                self.exhausted.write_text(json.dumps({"providers": {"claude": {"until": until}}}), encoding="utf-8")
+                self.assertEqual(self.adv.read_exhausted(), {})
+                self.assertEqual(self._cli("review", "--coordinator", "antigravity", "--dry-run")[0], 0)
+                self.assertEqual(self._route()[:2], (0, ["claude"]))
+
+    def _route(self, role="review", coordinator="antigravity", responses=None, **kwargs):
+        calls, err = [], io.StringIO()
+        with patch.object(self.adv, "consult",
+                          lambda p, m, pr: calls.append(p) or (responses or {}).get(p, (0, "ok", ""))), \
+                contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+            rc = self.adv.route(role, "brief", coordinator, **kwargs)
+        return rc, calls, err.getvalue()
+
+    def _cli(self, *argv):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = self.adv.main(list(argv))
+        return rc, out.getvalue(), err.getvalue()
+
+    def test_quota_hit_is_remembered_across_calls_until_it_expires(self):
+        import time
+
+        limit = {"claude": (1, "", "usage limit reached, try again in 2 hours (someone@example.com)")}
+        _, calls, _ = self._route(responses=limit)
+        self.assertEqual(calls, ["claude", "codex"])
+        entry = json.loads(self.exhausted.read_text(encoding="utf-8"))["providers"]["claude"]
+        self.assertEqual((entry["source"], entry["role"]), ("advisor", "review"))
+        self.assertNotIn("example.com", entry["reason"])
+        self.assertAlmostEqual(self.adv._timestamp(entry["until"]), time.time() + 7200, delta=30)
+
+        rc, calls, err = self._route()
+        self.assertEqual((rc, calls), (0, ["codex"]))
+        self.assertIn("claude: out of usage until", err)
+        rows = [json.loads(line) for line in self.dispatch_log.read_text(encoding="utf-8").splitlines()]
+        self.assertEqual([(r["provider"], r["outcome"]) for r in rows[-2:]],
+                         [("claude", "skipped"), ("codex", "success")])
+        self.assertIn("will skip", self._cli("review", "--coordinator", "antigravity", "--dry-run")[1])
+        routing = json.loads(self._cli("--routing-json")[1])
+        self.assertEqual(list(routing["exhausted"]), ["claude"])
+
+        entry["until"] = "2000-01-01T00:00:00+00:00"
+        self.exhausted.write_text(json.dumps({"providers": {"claude": entry}}), encoding="utf-8")
+        self.assertEqual(self.adv.read_exhausted(), {})
+        self.assertEqual(self._route()[1], ["claude"])
+
+    def test_default_durations_and_opencode_is_remembered(self):
+        import time
+
+        self._route("qa", "claude", responses={"opencode": (429, "", "slow down"),
+                                               "antigravity": (1, "", "usage limit reached")})
+        state = self.adv.read_exhausted()
+        for name, seconds in (("opencode", 15 * 60), ("antigravity", 5 * 3600)):
+            self.assertAlmostEqual(self.adv._timestamp(state[name]["until"]), time.time() + seconds, delta=30)
+        self.assertEqual(self._route("qa", "claude")[1], ["codex"])
+
+    def test_explicit_provider_that_is_out_needs_ignore_flag(self):
+        self.adv.mark_exhausted("claude", source="manual")
+        rc, calls, err = self._route(provider="claude")
+        self.assertEqual((rc, calls), (75, []))
+        self.assertIn("--ignore-exhausted", err)
+        self.assertEqual(self._route(provider="claude", ignore_exhausted=True)[:2], (0, ["claude"]))
+        with patch("sys.stdin", io.StringIO("brief")), \
+                patch.object(self.adv, "consult", return_value=(0, "ok", "")) as consult:
+            rc, _, _ = self._cli("review", "--coordinator", "antigravity", "--provider", "claude",
+                                 "--ignore-exhausted")
+        self.assertEqual(rc, 0)
+        consult.assert_called_once()
+
+    def test_mark_clear_and_status_cli(self):
+        import time
+
+        status = lambda: json.loads(self._cli("--status")[1])["exhausted"]
+        self.assertEqual(status(), {})
+        self.assertEqual(self._cli("--mark-exhausted", "gemini", "--until", "2h30m")[0], 0)
+        self.assertEqual(self._cli("--mark-exhausted", "nvidia")[0], 0)
+        state = status()
+        self.assertEqual((sorted(state), state["antigravity"]["source"]), (["antigravity", "opencode"], "manual"))
+        self.assertAlmostEqual(self.adv._timestamp(state["antigravity"]["until"]), time.time() + 9000, delta=30)
+        self.assertAlmostEqual(self.adv._timestamp(state["opencode"]["until"]), time.time() + 900, delta=30)
+        soon = self.adv._local_iso(time.time() + 3600)
+        self._cli("--mark-exhausted", "codex", "--until", soon)
+        self.assertEqual(status()["codex"]["until"], soon)
+        with self.assertRaises(SystemExit):
+            self._cli("--mark-exhausted", "claude", "--until", "yesterday")
+        self._cli("--clear-exhausted", "gemini")
+        self.assertEqual(sorted(status()), ["codex", "opencode"])
+        self._cli("--clear-exhausted", "all")
+        self.assertEqual(status(), {})
+
+    def test_skipped_subscriptions_count_toward_paid_fallback(self):
+        import sys
+
+        paid = []
+
+        class FakePaid:
+            @staticmethod
+            def fallback(prompt, ticket):
+                paid.append(ticket)
+                return 0
+
+        self.adv.mark_exhausted("claude")
+        self.adv.mark_exhausted("codex")
+        with patch.dict(sys.modules, {"paid": FakePaid}):
+            rc, calls, _ = self._route(coordinator_exhausted=True)
+        self.assertEqual((rc, calls, paid), (0, [], ["UNTICKETED"]))
+        self.assertEqual(self._route()[:2], (75, []))
+
+    def test_damaged_state_file_is_treated_as_empty(self):
+        for text in ("{nope", "[]", '{"providers": []}', '{"providers": {"claude": {"until": "soon"}}}'):
+            with self.subTest(text=text):
+                self.exhausted.write_text(text, encoding="utf-8")
+                self.assertEqual(self.adv.read_exhausted(), {})
+                self.assertEqual(self._route()[:2], (0, ["claude"]))
 
     def test_qa_auto_opencode_first_then_failover(self):
         rc, calls, _, _ = self._run_case("qa", "antigravity", responses={"opencode": (429, "", "rate limit")})

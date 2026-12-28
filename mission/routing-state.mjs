@@ -21,10 +21,17 @@ const duration = (ms) => {
   return minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h ${minutes % 60} m`;
 };
 
+// The out-of-usage marks (`exhausted` from GET /advisors/health) that haven't expired yet.
+export const activeExhausted = (exhausted, now = Date.now()) =>
+  Object.fromEntries(Object.entries(exhausted || {}).filter(([, entry]) => Date.parse(entry?.until) > now));
+
 // The state of one cell of the provider strip; the first match wins.
 // `attention`, `forecast` and `providers` are the response bodies, null when not (yet) read.
-export function providerStatus(provider, { move, rolesMoved, loaded, attention, forecast, providers, stats, stamp, now = Date.now() }) {
+export function providerStatus(provider, { move, rolesMoved, loaded, attention, forecast, providers, stats, stamp, exhausted, now = Date.now() }) {
   const state = (state, tone, detail) => ({ provider, state, tone, detail });
+  // advisor.py's own mark (exhausted.json) is what it acts on, so it wins.
+  const out = activeExhausted(exhausted, now)[provider];
+  if (out) return state("Out of usage", "warn", `Out of usage until ${stamp(Date.parse(out.until))}`);
   if (move?.provider === provider) return state("Routed off", "warn", move.until ? `until ${stamp(move.until)} · ${rolesMoved || "some"} ${rolesMoved === 1 ? "role" : "roles"} moved` : "temporary route active");
   const items = (attention?.items || []).filter((x) => providerOf(x) === provider);
   const forecasts = (forecast?.forecasts || []).filter((f) => f.provider === provider);

@@ -1,11 +1,11 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { SkillTips } from "./tips";
 import { SkillDetail, builtIn } from "./skill-detail";
 import { PageHeader } from "./shell";
-import { AiProcess, aiName, aiSignIn, OPENCODE_NOTE } from "./apply";
+import { AiProcess, aiName, aiSignIn, OPENCODE_NOTE, useAiProviders } from "./apply";
 import { Sparkline, StackBar } from "./charts";
 import { InfoTip, KpiTile } from "./kit";
-import { Sparkles, Check, X, Search, ArrowRight, Loader2, Pencil, Inbox, ChevronRight, ChevronDown, Info, Wand2, EyeOff } from "lucide-react";
+import { Sparkles, Check, X, Search, ArrowRight, Loader2, Pencil, Inbox, ChevronRight, ChevronDown, Info, Wand2, EyeOff, Plus } from "lucide-react";
 
 type Draft = { name: string; description: string; body: string };
 type Errors = Partial<Record<keyof Draft | "form", string>>;
@@ -84,9 +84,12 @@ function useDismissed() {
   return [new Set(ids), dismiss] as const;
 }
 
-function Suggestion({ c, added, dismiss, note }: { c: any; added: (name: string, linked: string[]) => void; dismiss?: () => void; note?: string }) {
+// startEditing marks a new skill (AI draft or blank): the editor stays open and the actions are labeled.
+// locked freezes the card (a draft request is running); onDirty / onSaving report edits and the save in flight.
+type CardProps = { c: any; added: (name: string, linked: string[]) => void; dismiss?: () => void; note?: string; startEditing?: boolean; locked?: boolean; onDirty?: (dirty: boolean) => void; onSaving?: (saving: boolean) => void };
+function Suggestion({ c, added, dismiss, note, startEditing, locked, onDirty, onSaving }: CardProps) {
   const [form, setForm] = useState<Draft>({ ...c.draft });
-  const [editing, setEditing] = useState(false);
+  const [editing, setEditing] = useState(!!startEditing);
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [errors, setErrors] = useState<Errors>({});
@@ -100,6 +103,7 @@ function Suggestion({ c, added, dismiss, note }: { c: any; added: (name: string,
       return;
     }
     setBusy(true);
+    onSaving?.(true);
     setErrors({});
     try {
       const r = await fetch("/skills/create", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(draft) });
@@ -113,6 +117,7 @@ function Suggestion({ c, added, dismiss, note }: { c: any; added: (name: string,
       setErrors({ form: "Could not reach the local server." });
     }
     setBusy(false);
+    onSaving?.(false);
   };
   const field = (k: keyof Draft, label: string, input: React.ReactNode) => (
     <>
@@ -128,17 +133,21 @@ function Suggestion({ c, added, dismiss, note }: { c: any; added: (name: string,
   const bind = (k: keyof Draft) => ({
     id: c.id + k,
     value: form[k],
-    readOnly: busy,
+    readOnly: busy || locked,
     "aria-invalid": !!errors[k],
     onChange: (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
-      setForm({ ...form, [k]: e.target.value });
+      const next = { ...form, [k]: e.target.value };
+      setForm(next);
+      onDirty?.((Object.keys(next) as (keyof Draft)[]).some((key) => next[key] !== c.draft[key]));
       setErrors({ ...errors, [k]: undefined, form: undefined });
     },
   });
+  const approveLabel = startEditing ? "Save skill" : "Approve & add";
+  const busyLabel = startEditing ? "Saving skill" : "Adding skill";
   return (
-    <li className="suggestion">
+    <li className={"suggestion" + (startEditing ? " new-skill" : "")}>
       <div className="suggestion-head">
-        <b title={form.name}>{form.name}</b>
+        <b title={form.name}>{form.name || "New skill"}</b>
         <small className="muted">
           {note || (c.sessions ? `seen ${c.occurrences} times in ${c.sessions} sessions` : c.ai ? "AI idea" : "")}
           {c.variants ? ` · ${c.variants} similar merged` : ""}
@@ -154,17 +163,18 @@ function Suggestion({ c, added, dismiss, note }: { c: any; added: (name: string,
           ))}
         </ol>
       )}
+      {startEditing && c.why && <p className="suggestion-why">{c.why}</p>}
       <div className="suggestion-actions">
-        <button type="button" className="ghost small" aria-label={open ? "Hide details" : "Details"} title={open ? "Hide details" : "Details"} aria-expanded={open} aria-controls={open ? moreId : undefined} onClick={() => setOpen(!open)}>
+        {!startEditing && <button type="button" className="ghost small" aria-label={open ? "Hide details" : "Details"} title={open ? "Hide details" : "Details"} aria-expanded={open} aria-controls={open ? moreId : undefined} onClick={() => setOpen(!open)}>
           {open ? <ChevronDown size={14} aria-hidden="true" /> : <Info size={14} aria-hidden="true" />} {open ? "Hide details" : "Details"}
-        </button>
-        <button type="button" className="small approve" aria-label={busy ? "Adding skill" : "Approve & add"} title={busy ? "Adding skill" : "Approve & add"} disabled={busy} onClick={approve}>
+        </button>}
+        <button type="button" className="small approve" aria-label={busy ? busyLabel : approveLabel} title={busy ? busyLabel : approveLabel} disabled={busy || locked} onClick={approve}>
           {busy ? <Loader2 size={14} className="spin" aria-hidden="true" /> : <Check size={14} aria-hidden="true" />}
-          {busy ? "Adding…" : "Approve & add"}
+          {busy ? (startEditing ? "Saving…" : "Adding…") : approveLabel}
         </button>
-        <button type="button" className="ghost small" aria-label={editing ? "Hide editor" : "Edit first"} title={editing ? "Hide editor" : "Edit first"} disabled={busy} aria-expanded={editing} onClick={() => setEditing(!editing)}>
+        {!startEditing && <button type="button" className="ghost small" aria-label={editing ? "Hide editor" : "Edit first"} title={editing ? "Hide editor" : "Edit first"} disabled={busy} aria-expanded={editing} onClick={() => setEditing(!editing)}>
           <Pencil size={14} aria-hidden="true" /> {editing ? "Hide editor" : "Edit first"}
-        </button>
+        </button>}
         {dismiss && (
           <button type="button" className="ghost small" aria-label="Dismiss" title="Dismiss" disabled={busy} onClick={dismiss}>
             <X size={14} aria-hidden="true" /> Dismiss
@@ -244,23 +254,188 @@ const AI_ERRORS: Record<number, string> = {
   504: "The CLI took too long to answer.",
 };
 
+const aiError = (status: number, body: any, provider: string) =>
+  body?.code === "auth"
+    ? aiSignIn(provider)
+    : body?.code === "missing-cli"
+      ? `The ${provider} CLI wasn't found on this computer.`
+      : AI_ERRORS[status] || body?.error || `AI suggestions failed (${status}).`;
+
+// The installed AI CLIs, with the first available one preselected.
+function useAiChoice() {
+  const status = useAiProviders();
+  const [picked, setProvider] = useState("");
+  const available = (status?.providers || []).filter((p) => p.available);
+  return { status, provider: picked || available[0]?.id || "claude", setProvider, available };
+}
+
+function ProviderSelect({ ai, busy }: { ai: ReturnType<typeof useAiChoice>; busy: boolean }) {
+  return (
+    <select aria-label="AI provider" value={ai.provider} disabled={busy || !ai.available.length} onChange={(e) => ai.setProvider(e.target.value)}>
+      {(ai.status?.providers || []).map((p) => (
+        <option key={p.id} value={p.id} disabled={!p.available}>
+          {aiName(p.id as any)} CLI
+          {p.available ? "" : " (not found)"}
+        </option>
+      ))}
+    </select>
+  );
+}
+
+// "Describe it": one AI draft from the user's words, opened in the editor.
+function DescribeSkill({ ai, added, busy, setBusy, saving, onSaving }: { ai: ReturnType<typeof useAiChoice>; added: (n: string, l: string[]) => void; busy: boolean; setBusy: (b: boolean) => void; saving: boolean; onSaving: (b: boolean) => void }) {
+  const [need, setNeed] = useState("");
+  const [dirty, setDirty] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  const [error, setError] = useState("");
+  const [needError, setNeedError] = useState("");
+  const [result, setResult] = useState<any>(null);
+  const [run, setRun] = useState(0);
+  const { provider } = ai;
+  const length = need.trim().length;
+  // A response that arrives after Cancel lands on an unmounted panel and is dropped by React.
+  const ask = async () => {
+    setConfirming(false);
+    setBusy(true);
+    setError("");
+    setNeedError("");
+    try {
+      const r = await fetch("/skills/ai/draft", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ provider, need: need.trim() }) });
+      const body = await r.json().catch(() => null);
+      if (r.ok && body?.draft) {
+        setResult(body);
+        setRun((n) => n + 1);
+        setDirty(false);
+      } else if (r.status === 400 && body?.field === "need") setNeedError(body.error || "Check your description.");
+      else setError(aiError(r.status, body, provider));
+    } catch {
+      setError("Could not reach the local server.");
+    }
+    setBusy(false);
+  };
+  return (
+    <div className="new-skill-describe">
+      <label htmlFor="skill-need">What should the skill help with?</label>
+      <textarea
+        id="skill-need"
+        rows={4}
+        maxLength={2000}
+        value={need}
+        readOnly={busy}
+        aria-invalid={!!needError}
+        aria-describedby="skill-need-count"
+        onChange={(e) => {
+          setNeed(e.target.value);
+          setNeedError("");
+        }}
+      />
+      <small id="skill-need-count" className="muted">
+        {length}/2000 · at least 10 characters
+      </small>
+      {needError && (
+        <p className="idea-error" role="alert">
+          {needError}
+        </p>
+      )}
+      <div className="ai-ideas-bar">
+        <ProviderSelect ai={ai} busy={busy} />
+        <button type="button" className="small" disabled={busy || saving || !ai.available.length || length < 10} onClick={() => (dirty ? setConfirming(true) : ask())}>
+          {busy ? <Loader2 size={14} className="spin" aria-hidden="true" /> : <Sparkles size={14} aria-hidden="true" />}
+          {busy ? "Drafting… (up to 3 min)" : result ? "Draft again" : "Draft with AI"}
+        </button>
+      </div>
+      {confirming && !busy && (
+        <div className="new-skill-confirm" role="group" aria-label="Replace your edited draft?">
+          <span role="alert">Replace your edited draft?</span>
+          <button type="button" className="small" onClick={ask}>
+            Replace
+          </button>
+          <button type="button" className="ghost small" autoFocus onClick={() => setConfirming(false)}>
+            Keep editing
+          </button>
+        </div>
+      )}
+      <p className="muted small-print">
+        Runs your local CLI once. It receives your description and your skill names and descriptions.{provider === "opencode" && " " + OPENCODE_NOTE}
+      </p>
+      {error && (
+        <p className="idea-error" role="alert">
+          {error}
+        </p>
+      )}
+      <AiProcess traceKey="skill-draft" running={busy} />
+      {result && (
+        <>
+          <ul className="suggestion-list">
+            <Suggestion key={run} c={{ id: "new:" + result.draft.name, name: result.draft.name, why: result.why, draft: result.draft, ai: true }} note="AI draft" startEditing added={added} locked={busy} onDirty={setDirty} onSaving={onSaving} />
+          </ul>
+          {result.model && <p className="muted small-print">Model: {result.model}</p>}
+        </>
+      )}
+    </div>
+  );
+}
+
+const BLANK = { id: "new-manual", draft: { name: "", description: "", body: "" } };
+const MODES = [
+  ["describe", "Describe it"],
+  ["write", "Write it yourself"],
+] as const;
+
+function NewSkill({ added, close }: { added: (n: string, l: string[]) => void; close: () => void }) {
+  const ai = useAiChoice();
+  const [picked, setMode] = useState<"describe" | "write">("describe");
+  // Saving closes the panel, so it waits for a running draft, and the other way round.
+  const [drafting, setDrafting] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const enabled = ai.status?.enabled !== false;
+  const mode = enabled ? picked : "write";
+  // Radio group keyboard pattern: arrows move the selection, only the checked option is tabbable.
+  const arrows = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.key)) return;
+    e.preventDefault();
+    const next = mode === "describe" ? "write" : "describe";
+    setMode(next);
+    e.currentTarget.querySelector<HTMLButtonElement>(`[data-mode="${next}"]`)?.focus();
+  };
+  return (
+    <section className="card new-skill-panel" id="new-skill-panel" aria-label="New skill">
+      <h2 className="card-title">
+        <Wand2 size={16} aria-hidden="true" /> New skill
+        <button type="button" className="ghost small push" onClick={close}>
+          <X size={14} aria-hidden="true" /> Cancel
+        </button>
+      </h2>
+      {enabled && (
+        <div className="seg" role="radiogroup" aria-label="How to add the skill" onKeyDown={arrows}>
+          {MODES.map(([id, label]) => (
+            <button key={id} type="button" role="radio" data-mode={id} aria-checked={mode === id} tabIndex={mode === id ? 0 : -1} autoFocus={mode === id} onClick={() => setMode(id)}>
+              {label}
+            </button>
+          ))}
+        </div>
+      )}
+      {/* Both stay mounted so switching modes keeps what was typed. */}
+      {enabled && (
+        <div hidden={mode !== "describe"}>
+          <DescribeSkill ai={ai} added={added} busy={drafting} setBusy={setDrafting} saving={saving} onSaving={setSaving} />
+        </div>
+      )}
+      <div hidden={mode !== "write"}>
+        <ul className="suggestion-list">
+          <Suggestion c={BLANK} startEditing added={added} locked={drafting} onSaving={setSaving} />
+        </ul>
+      </div>
+    </section>
+  );
+}
+
 function AiIdeas({ added, names }: { added: (n: string, l: string[]) => void; names: Set<string> }) {
-  const [status, setStatus] = useState<any>(null);
-  const [provider, setProvider] = useState("claude");
+  const ai = useAiChoice();
+  const { status, provider, available } = ai;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [result, setResult] = useState<any>(null);
-  useEffect(() => {
-    fetch("/hints/ai/status")
-      .then((r) => r.json())
-      .then((d) => {
-        setStatus(d);
-        const first = d?.providers?.find((p: any) => p.available);
-        if (first) setProvider(first.id);
-      })
-      .catch(() => setStatus({ enabled: false, providers: [] }));
-  }, []);
-  const available = (status?.providers || []).filter((p: any) => p.available);
   const ask = async () => {
     setBusy(true);
     setError("");
@@ -268,13 +443,7 @@ function AiIdeas({ added, names }: { added: (n: string, l: string[]) => void; na
       const r = await fetch("/skills/ai", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ provider }) });
       const body = await r.json().catch(() => null);
       if (!r.ok) {
-        setError(
-          body?.code === "auth"
-            ? aiSignIn(provider)
-            : body?.code === "missing-cli"
-              ? `The ${provider} CLI wasn't found on this computer.`
-              : AI_ERRORS[r.status] || body?.error || `AI suggestions failed (${r.status}).`,
-        );
+        setError(aiError(r.status, body, provider));
       } else setResult(body);
     } catch {
       setError("Could not reach the local server.");
@@ -289,14 +458,7 @@ function AiIdeas({ added, names }: { added: (n: string, l: string[]) => void; na
         <b>
           <Wand2 size={15} aria-hidden="true" /> Ask AI for better ideas
         </b>
-        <select aria-label="AI provider" value={provider} disabled={busy || !available.length} onChange={(e) => setProvider(e.target.value)}>
-          {(status?.providers || []).map((p: any) => (
-            <option key={p.id} value={p.id} disabled={!p.available}>
-              {aiName(p.id)} CLI
-              {p.available ? "" : " (not found)"}
-            </option>
-          ))}
-        </select>
+        <ProviderSelect ai={ai} busy={busy} />
         <button type="button" className="small" disabled={busy || !available.length} onClick={ask}>
           {busy ? <Loader2 size={14} className="spin" aria-hidden="true" /> : <Sparkles size={14} aria-hidden="true" />}
           {busy ? "Thinking… (up to 3 min)" : result ? "Ask again" : "Suggest with AI"}
@@ -356,6 +518,12 @@ export function SkillsPage({ openSession, selected, openSkill, openAdvisors }: {
   const [dismissed, dismiss] = useDismissed();
   const [term, setTerm] = useState("");
   const [more, setMore] = useState(false);
+  const [adding, setAdding] = useState(false);
+  const newButton = useRef<HTMLButtonElement>(null);
+  const closeNew = () => {
+    setAdding(false);
+    newButton.current?.focus();
+  };
   const [created, setCreated] = useState<{ name: string; linked: string[] }[]>([]);
   // The server reads logs in slices; poll until the scan is complete.
   useEffect(() => {
@@ -407,7 +575,15 @@ export function SkillsPage({ openSession, selected, openSkill, openAdvisors }: {
   }
   return (
     <div className="skills-page">
-      <PageHeader title="Skills" subtitle="Approve a suggestion to add it as a skill for Claude Code and Codex." />
+      <PageHeader
+        title="Skills"
+        subtitle="Approve a suggestion, or add your own skill."
+        actions={
+          <button type="button" className="small" ref={newButton} aria-expanded={adding} aria-controls={adding ? "new-skill-panel" : undefined} onClick={() => setAdding(!adding)}>
+            <Plus size={14} aria-hidden="true" /> New skill
+          </button>
+        }
+      />
       <div className="stat-bar skills-kpis" role="region" aria-label="Skills summary">
         <KpiTile label="Skills" value={byName.size} />
         <KpiTile label="Used in 90 days" value={usedTotal} sparkline={hasWeeklyUse ? <Sparkline values={weeklyUse} label="Total weekly skill use" /> : undefined} />
@@ -423,6 +599,15 @@ export function SkillsPage({ openSession, selected, openSkill, openAdvisors }: {
           </span>
         </p>
       ))}
+      {adding && (
+        <NewSkill
+          close={closeNew}
+          added={(name, linked) => {
+            onAdded(name, linked);
+            closeNew();
+          }}
+        />
+      )}
       <div className="skills-top">
         <section className="card" aria-label="Suggested skills">
           <h2 className="card-title">

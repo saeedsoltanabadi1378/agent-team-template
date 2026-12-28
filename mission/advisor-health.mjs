@@ -7,6 +7,7 @@ import { chains } from "./insights.mjs";
 import { providerNames } from "./team-stats.mjs";
 import { routing, saveModels, modelsPath, modelsHash, dispatchLogPath, linkedDispatches } from "./team.mjs";
 import { routeState } from "./routes.mjs";
+import { readExhausted } from "./exhausted.mjs";
 
 const DAY = 864e5;
 const WEEK = 7 * DAY;
@@ -149,6 +150,7 @@ export function advisorHealth(home = homedir(), { days = 30, now = Date.now(), r
     total: totalHealth(recent),
     roles: roleHealth(recent),
     suggestions: suggest(rows, routing(home, run), now),
+    exhausted: readExhausted(home, now),
   };
 }
 
