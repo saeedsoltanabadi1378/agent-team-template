@@ -3066,9 +3066,6 @@ dialog.settings .toggle { padding: 8px 0; }
 .route-diff-chip.before.changed { text-decoration: line-through; }
 .route-diff-chip.after.changed { color: var(--text); background: var(--surface-2); }
 .route-diff-empty { color: var(--text-muted); }
-.add-role-card { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); align-items: end; gap: 10px; }
-.add-role-card .card-title,.add-role-card > p,.add-role-card .tip-actions { grid-column: 1 / -1; }
-.add-role-card label { display: flex; flex-direction: column; gap: 5px; min-width: 0; font-size: var(--text-xs); }
 @media (max-width: 1399px) {
   .route-columns,.route-row { grid-template-columns: 170px minmax(180px,1fr) 100px minmax(190px,240px) 32px; gap: 8px; }
   .route-health > span:not(.badge):not(.route-health-bar) { display: none; }
@@ -3821,11 +3818,32 @@ dialog.settings .toggle { padding: 8px 0; }
   align-self: flex-start;
   margin-block: var(--space-2);
 }
+/* Title and help on top; Skill | Role name | What it should do on one row; notes and actions under it. */
 .add-role-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 2fr);
+  align-items: start;
+  gap: var(--space-2) var(--space-3);
+  max-inline-size: 880px;
+}
+.add-role-card .card-title,
+.add-role-card > p,
+.add-role-card .tip-actions {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+.add-role-card label { min-inline-size: 0; }
+.add-role-card :is(input, select) {
+  inline-size: 100%;
+  min-inline-size: 0;
+}
+.add-role-card .tip-actions {
   display: flex;
-  flex-direction: column;
+  justify-content: flex-start;
   gap: var(--space-2);
-  max-inline-size: 640px;
+}
+@media (max-width: 759px) {
+  .add-role-card { grid-template-columns: minmax(0, 1fr); }
 }
 button.danger-text {
   color: var(--danger);

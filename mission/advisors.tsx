@@ -483,7 +483,6 @@ function AddRole({ taken, add, open, setOpen }: { taken: string[]; add: (role: s
           ))}
         </select>
       </label>
-      {desc && <p className="muted small-print">{desc}</p>}
       <label>
         Role name
         <input value={role} spellCheck={false} onChange={(e) => setRole(e.target.value.toLowerCase())} />
@@ -492,6 +491,7 @@ function AddRole({ taken, add, open, setOpen }: { taken: string[]; add: (role: s
         What it should do (one line, optional)
         <input value={task} maxLength={400} placeholder="Give concise, concrete advice for this task." onChange={(e) => setTask(e.target.value)} />
       </label>
+      {desc && <p className="muted small-print">{desc}</p>}
       {bad && role && <p className="muted small-print">{bad}</p>}
       <div className="tip-actions">
         <button
