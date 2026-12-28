@@ -2,7 +2,8 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowUp, ArrowDown, X, Plus, Check, RotateCcw, Loader2, Route, History, Undo2, Pencil } from "lucide-react";
 import { InfoTip } from "./kit";
 import { providerName, emitChanged, useChanged, useConfirm, postJson, roleList, sourceLabel, stamp, changeTitle, type Changes } from "./changes";
-import { activeExhausted, changedRoles, chipStates, modelLabel, providerStatus, triedChain, unavailableProviders } from "./routing-state.mjs";
+import { activeExhausted, changedRoles, exhaustedFor, chipStates, providerStatus, triedChain, unavailableProviders } from "./routing-state.mjs";
+import { ModelInput } from "./model-pick";
 
 // Advisor routing: for each advisor skill (role), the ordered list of
 // provider + model to try. Saved to models.json through PUT /team/models.
@@ -15,30 +16,9 @@ const MODES: [string, string][] = [
   ["small", "When the call passes --small"],
   ["always", "Always"],
 ];
-const KNOWN_MODELS: Record<string, string[]> = {
-  antigravity: [
-    "gemini-4-neon-low",
-    "gemini-4-neon-medium",
-    "gemini-4-neon-high",
-    "gemini-4-carbon-low",
-    "gemini-4-carbon-medium",
-    "gemini-4-carbon-high",
-    "gemini-4-helium-low",
-    "gemini-4-helium-medium",
-    "gemini-4-helium-high",
-    "gemini-4-hydrogen-low",
-    "gemini-4-hydrogen-medium",
-    "gemini-4-hydrogen-high",
-    "claude-opus-5-5-medium",
-    "claude-sonnet-5-5-medium",
-  ],
-  claude: ["sonnet", "opus", "haiku", "claude-opus-5-6", "claude-sonnet-5-6", "claude-fable-5-2", "claude-haiku-5-5"],
-  codex: ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna"],
-};
-// Offered for OpenCode only when its model list for nvidia can't be read.
-const NVIDIA_MODEL = "nvidia/nemotron-3-ultra-550b-a55b";
 
-type Step = { provider: string; model: string };
+// opencode_provider: an OpenCode step's own OpenCode provider; without one it uses the default.
+type Step = { provider: string; model: string; opencode_provider?: string };
 type Custom = { skill: string; task: string };
 type Small = { mode: string; chain: Step[] | null };
 type Draft = {
@@ -50,16 +30,45 @@ type Draft = {
   small: Record<string, Small>;
 };
 
-const steps = (chain: any[] | null | undefined): Step[] => (chain || []).map(([provider, model]: [string, string | null]) => ({ provider, model: model || "" }));
+const steps = (chain: any[] | null | undefined): Step[] =>
+  (chain || []).map(([provider, model, via]: [string, string | null, string?]) => (via ? { provider, model: model || "", opencode_provider: via } : { provider, model: model || "" }));
+// Only OpenCode steps carry an OpenCode provider.
+const cleanSteps = (chain: Step[]) => chain.map(({ opencode_provider, ...s }) => (s.provider === "opencode" && opencode_provider ? { ...s, opencode_provider } : s));
+// Every step names its model. Steps saved without one get what they ran on before: the Codex or
+// OpenCode default from models.json (OpenCode steps also its provider). Claude and Antigravity
+// steps stay empty and must be picked before saving.
+const prefill = (r: any) => (s: Step): Step => {
+  if (s.provider === "codex" && !s.model && r.codex_model) return { ...s, model: r.codex_model };
+  if (s.provider !== "opencode") return s;
+  const out = { ...s, model: s.model || r.opencode_model || "" };
+  const via = s.opencode_provider || r.opencode_provider;
+  return via ? { ...out, opencode_provider: via } : out;
+};
+// The small-task chain when small tasks are on: the one saved, else what advisor.py tries now:
+// OpenCode first, then the role chain (or the role chain alone when it starts with OpenCode).
+const smallStart = (chain: Step[], opencode: Step): Step[] =>
+  chain[0]?.provider === "opencode" ? chain.map((s) => ({ ...s })) : [opencode, ...chain.filter((s) => !(s.provider === "opencode" && s.model === opencode.model && (s.opencode_provider || "") === (opencode.opencode_provider || "")))];
+// Steps without a model, as "role step n" labels; Save waits until there are none.
+const missingModels = (d: Draft) =>
+  Object.entries(d.roles).flatMap(([role, chain]) => [
+    ...chain.flatMap((s, i) => (s.model.trim() ? [] : [`${role} step ${i + 1}`])),
+    ...(d.small[role]?.mode !== "never" ? (d.small[role]?.chain || []).flatMap((s, i) => (s.model.trim() ? [] : [`${role} small-task step ${i + 1}`])) : []),
+  ]);
 const fromRouting = (r: any): Draft => {
   const roles = Object.entries<any>(r.roles || {});
+  const fill = prefill(r);
+  const chainOf = (v: any) => steps(v.chain).map(fill);
   return {
     codex_model: r.codex_model || "",
     opencode_model: r.opencode_model || "",
     opencode_provider: r.opencode_provider && r.opencode_provider !== "nvidia" ? r.opencode_provider : "",
-    roles: Object.fromEntries(roles.map(([role, v]) => [role, steps(v.chain)])),
+    roles: Object.fromEntries(roles.map(([role, v]) => [role, chainOf(v)])),
     custom: Object.fromEntries(roles.filter(([, v]) => v.custom).map(([role, v]) => [role, { skill: v.skill || "", task: v.task || "" }])),
-    small: Object.fromEntries(roles.map(([role, v]) => [role, { mode: v.light || "never", chain: v.small_chain ? steps(v.small_chain) : null }])),
+    small: Object.fromEntries(roles.map(([role, v]) => {
+      const mode = v.light || "never";
+      const chain = v.small_chain ? steps(v.small_chain).map(fill) : mode === "never" ? null : smallStart(chainOf(v), fill({ provider: "opencode", model: "" }));
+      return [role, { mode, chain }];
+    })),
   };
 };
 const defaultMode = (info: any) => info?.light_default || "never";
@@ -69,14 +78,15 @@ const toPayload = (d: Draft, routing: any) => {
   for (const [role, s] of Object.entries(d.small)) {
     const o: any = {};
     if (s.mode !== defaultMode(routing.roles?.[role])) o.small = s.mode;
-    if (s.chain?.length) o.small_chain = s.chain;
+    // Kept with small tasks off too, so a saved small-task chain survives turning them off.
+    if (s.chain?.length) o.small_chain = cleanSteps(s.chain);
     if (Object.keys(o).length) role_options[role] = o;
   }
   return {
     codex_model: d.codex_model,
     opencode_model: d.opencode_model,
     opencode_provider: d.opencode_provider || null,
-    roles: d.roles,
+    roles: Object.fromEntries(Object.entries(d.roles).map(([role, chain]) => [role, cleanSteps(chain)])),
     custom_roles: d.custom,
     role_options,
   };
@@ -114,7 +124,7 @@ export type Health = ReturnType<typeof useHealth>;
 export const movedText = (move: any) => (move ? `Routes are temporarily moved off ${providerName(move.provider)}${move.until ? " until " + stamp(move.until) : ""}.` : "");
 
 export const chainText = (chain: any[] | null | undefined) =>
-  chain?.length ? chain.map((s) => providerName(s.provider) + (s.model ? ` (${s.model})` : "")).join(" → ") : "not set";
+  chain?.length ? chain.map((s) => providerName(s.provider) + (s.model ? ` (${s.opencode_provider ? s.opencode_provider + "/" : ""}${s.model})` : "")).join(" → ") : "not set";
 
 const metaText = (m: any) => {
   if (!m) return "not set";
@@ -188,23 +198,6 @@ function ProviderBreakdown({ role, health }: { role: string; health: Health }) {
   </tbody></table></div></section>;
 }
 
-function ModelInput({ id, provider, value, onChange, label }: { id: string; provider: string; value: string; onChange: (v: string) => void; label: string }) {
-  return (
-    <>
-      <input
-        className="model-input"
-        list={"models-" + provider}
-        aria-label={label}
-        id={id}
-        value={value}
-        placeholder={provider === "codex" ? "Codex default" : provider === "opencode" ? "OpenCode default" : "Provider default"}
-        spellCheck={false}
-        onChange={(e) => onChange(e.target.value)}
-      />
-    </>
-  );
-}
-
 // `small`: a small-task chain, where OpenCode is the usual choice.
 function ChainEditor({ id, chain, set, small = false }: { id: string; chain: Step[]; set: (c: Step[]) => void; small?: boolean }) {
   const move = (i: number, d: number) => {
@@ -222,14 +215,14 @@ function ChainEditor({ id, chain, set, small = false }: { id: string; chain: Ste
             <span className="route-n" title={i ? "Fallback" : "Tried first"}>
               {i + 1}
             </span>
-            <select aria-label={`${id} step ${i + 1} provider`} value={s.provider} onChange={(e) => update(i, { provider: e.target.value, model: "" })}>
+            <select aria-label={`${id} step ${i + 1} provider`} value={s.provider} onChange={(e) => update(i, { provider: e.target.value, model: "", opencode_provider: undefined })}>
               {PROVIDERS.map((p) => (
                 <option key={p} value={p}>
                   {providerName(p)}
                 </option>
               ))}
             </select>
-            <ModelInput id={`${id}-${i}`} provider={s.provider} value={s.model} label={`${id} step ${i + 1} model`} onChange={(v) => update(i, { model: v })} />
+            <ModelInput id={`${id}-${i}`} provider={s.provider} value={s.model} via={s.opencode_provider} label={`${id} step ${i + 1} model`} required onChange={(v) => update(i, { model: v })} onPick={(model, via) => update(i, { model, opencode_provider: via })} />
             <span className="route-tools">
               <button type="button" className="icon" aria-label="Move up" disabled={i === 0} onClick={() => move(i, -1)}>
                 <ArrowUp size={14} />
@@ -255,13 +248,17 @@ function ChainEditor({ id, chain, set, small = false }: { id: string; chain: Ste
 }
 
 // Small tasks: when the role uses its small-task chain, and which providers/models that chain tries.
-function SmallTasks({ role, info, small, set, opencodeModel, opencodeFirst }: { role: string; info: any; small: Small; set: (s: Small) => void; opencodeModel: string; opencodeFirst: boolean }) {
+function SmallTasks({ role, info, small, set, chain, first }: { role: string; info: any; small: Small; set: (s: Small) => void; chain: Step[]; first: Step }) {
   const def = defaultMode(info);
   return (
     <div className="route-small">
       <label>
         Small tasks
-        <select aria-label={`${role} small tasks`} value={small.mode} onChange={(e) => set({ ...small, mode: e.target.value })}>
+        <select aria-label={`${role} small tasks`} value={small.mode} onChange={(e) => {
+          const mode = e.target.value;
+          // Turning small tasks on starts the small-task chain as OpenCode, then the role chain.
+          set({ mode, chain: mode === "never" ? small.chain : small.chain || smallStart(chain, first) });
+        }}>
           {MODES.map(([v, label]) => (
             <option key={v} value={v}>
               {label}
@@ -270,29 +267,18 @@ function SmallTasks({ role, info, small, set, opencodeModel, opencodeFirst }: { 
           ))}
         </select>
       </label>
-      {small.mode !== "never" &&
-        (small.chain ? (
-          <>
-            <p className="muted small-print">Small-task chain, tried instead of the chain above:</p>
-            <ChainEditor id={`${role} small`} chain={small.chain} set={(c) => set({ ...small, chain: c })} small />
-            <button type="button" className="link" onClick={() => set({ ...small, chain: null })}>
-              Use the default small-task chain
-            </button>
-          </>
-        ) : (
-          <p className="muted small-print">
-            {opencodeFirst ? "Uses the chain above, which already starts with OpenCode." : `Tries OpenCode (${opencodeModel || "default model"}) first, then the chain above.`}{" "}
-            <button type="button" className="link" onClick={() => set({ ...small, chain: [{ provider: "opencode", model: "" }, { provider: "claude", model: "haiku" }] })}>
-              Pick models for small tasks
-            </button>
-          </p>
-        ))}
+      {small.mode !== "never" && small.chain && (
+        <>
+          <p className="muted small-print">Small-task chain, tried instead of the chain above:</p>
+          <ChainEditor id={`${role} small`} chain={small.chain} set={(c) => set({ ...small, chain: c })} small />
+        </>
+      )}
     </div>
   );
 }
 
-function RouteChips({ chain, skipped, routed }: { chain: Step[]; skipped: Set<string>; routed: string | null }) {
-  const states: string[][] = chipStates(chain, skipped, routed);
+function RouteChips({ chain, skipped, routed, opencode }: { chain: Step[]; skipped: Set<string>; routed: string | null; opencode: any }) {
+  const states: string[][] = chipStates(chain, skipped, routed, opencode);
   return <ol className="route-chips" aria-label="Provider chain, tried left to right">{chain.map((step, i) => {
     const state = states[i].join(", ");
     const full = step.model || "default";
@@ -303,9 +289,9 @@ function RouteChips({ chain, skipped, routed }: { chain: Step[]; skipped: Set<st
   })}</ol>;
 }
 
-function RoleCard({ role, info, chain, set, health, small, setSmall, opencodeModel, remove, open, toggle, edited, skipped, routed }: {
-  role: string; info: any; chain: Step[]; set: (c: Step[]) => void; health: Health; small: Small; setSmall: (s: Small) => void; opencodeModel: string; remove?: () => void;
-  open: boolean; toggle: () => void; edited: boolean; skipped: Set<string>; routed: string | null;
+function RoleCard({ role, info, chain, set, health, small, setSmall, opencodeModel, smallFirst, remove, open, toggle, edited, skipped, routed, opencode }: {
+  role: string; info: any; chain: Step[]; set: (c: Step[]) => void; health: Health; small: Small; setSmall: (s: Small) => void; opencodeModel: string; smallFirst: Step; remove?: () => void;
+  open: boolean; toggle: () => void; edited: boolean; skipped: Set<string>; routed: string | null; opencode: any;
 }) {
   const button = useRef<HTMLButtonElement>(null);
   const editor = useRef<HTMLDivElement>(null);
@@ -317,14 +303,14 @@ function RoleCard({ role, info, chain, set, health, small, setSmall, opencodeMod
   return <li className="card route-card" aria-label={info.skill || role} title={info.task || undefined}>
     <div className="route-row" onClick={(e) => { if (!(e.target as HTMLElement).closest("button,a,select,input,summary")) toggle(); }}>
       <div className="route-role"><strong>{info.skill || role}</strong><small>{role}</small><span className="route-flags">{info.custom && <em>Custom</em>}{edited && <em>Edited</em>}</span></div>
-      <RouteChips chain={shownChain} skipped={skipped} routed={routed} />
+      <RouteChips chain={shownChain} skipped={skipped} routed={routed} opencode={opencode} />
       <span className={`route-small-pill ${small.mode === "never" ? "hollow" : ""}`} title={smallTitle}>{small.mode === "never" ? "Never" : small.mode === "always" ? "Always" : "With --small"}</span>
       <RouteHealth role={role} health={health} />
       <button ref={button} type="button" className="icon route-edit" aria-expanded={open} aria-controls={`route-editor-${role}`} aria-label={`Edit ${info.skill || role} route`} title={open ? "Close editor" : "Edit route"} onClick={toggle}><Pencil size={14} aria-hidden="true" /></button>
     </div>
     {open && <div id={`route-editor-${role}`} ref={editor} className="route-editor" onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); toggle(); button.current?.focus(); } }}>
       <section className="route-editor-col"><h3>Chain</h3>{info.task && <p className="muted small-print">{info.task}</p>}<ChainEditor id={role} chain={chain} set={set} /></section>
-      <section className="route-editor-col"><h3>Small tasks</h3><SmallTasks role={role} info={info} small={small} set={setSmall} opencodeModel={opencodeModel} opencodeFirst={opencodeFirst} /></section>
+      <section className="route-editor-col"><h3>Small tasks</h3><SmallTasks role={role} info={info} small={small} set={setSmall} chain={chain} first={smallFirst} /></section>
       <section className="route-editor-col"><ProviderBreakdown role={role} health={health} />{remove && <button type="button" className="ghost small danger-text" onClick={remove}><X size={14} /> Remove this role</button>}</section>
     </div>}
   </li>;
@@ -536,27 +522,6 @@ function useRoutingStatus() {
   return state;
 }
 
-// The models OpenCode lists for the provider: read when the page opens and when the provider
-// field changes. null until the answer for that provider is in.
-function useOpencodeModels(provider: string | null) {
-  const [state, setState] = useState<{ provider: string; models: any[]; error?: string } | null>(null);
-  useEffect(() => {
-    if (!provider) return;
-    let live = true;
-    const timer = setTimeout(() => {
-      fetch("/providers/opencode/models?provider=" + encodeURIComponent(provider))
-        .then((r) => (r.ok ? r.json() : null))
-        .catch(() => null)
-        .then((d) => live && setState({ provider, models: d?.models || [], error: d?.error }));
-    }, 300);
-    return () => {
-      live = false;
-      clearTimeout(timer);
-    };
-  }, [provider]);
-  return state?.provider === provider ? state : null;
-}
-
 function ProviderStrip({ health, changes, status, restore }: { health: Health; changes: Changes; status: any; restore: Restore }) {
   const activeAuto = (changes.data?.changes || []).find((c: any) => c.kind === "auto" && c.active);
   const move = health.data?.route || activeAuto;
@@ -577,11 +542,11 @@ function ProviderStrip({ health, changes, status, restore }: { health: Health; c
   });
   return <>
     <section className="provider-strip" aria-label="Provider status">{items.map((x) => <div className="provider-cell" key={x.provider}><b>{providerName(x.provider)}</b>
-      {exhausted[x.provider] ? <>
+      {exhaustedFor(exhausted, x.provider) ? <>
         <small><span className="badge tone-warn">{x.detail}</span></small>
         <button type="button" className="link small" aria-label={`Clear out-of-usage mark for ${providerName(x.provider)}`} disabled={clearing === x.provider} onClick={() => clear(x.provider)}>Clear</button>
       </> : <><span className={`provider-state ${x.tone}`}>{x.state}</span><small>{x.detail}</small></>}
-      {(x.state === "Routed off" || (exhausted[x.provider] && health.data?.route?.provider === x.provider)) && <button type="button" className="link small" disabled={!!restore.disabledBy} title={restore.disabledBy || undefined} onClick={restore.run}>Restore now</button>}</div>)}</section>
+      {(x.state === "Routed off" || (exhaustedFor(exhausted, x.provider) && health.data?.route?.provider === x.provider)) && <button type="button" className="link small" disabled={!!restore.disabledBy} title={restore.disabledBy || undefined} onClick={restore.run}>Restore now</button>}</div>)}</section>
     {failed && <p className="notice" role="alert">{failed}</p>}
   </>;
 }
@@ -615,8 +580,6 @@ export function RoutingPanel({ health, changes, onDirty }: { health: Health; cha
   const [openRole, setOpenRole] = useState("");
   const [addOpen, setAddOpen] = useState(false);
   const status = useRoutingStatus();
-  const opencodeProvider = draft ? draft.opencode_provider || "nvidia" : null;
-  const opencodeModels = useOpencodeModels(opencodeProvider);
   const load = (r: any) => { setRouting(r); setDraft(fromRouting(r)); setOpenRole(""); };
   const fetchRoutes = () => fetch("/team").then((r) => r.json()).then((d) => load(d.routing || { error: d.error || "Routing unavailable" })).catch(() => load({ error: "Could not reach the local server." }));
   useEffect(() => { fetchRoutes(); }, []);
@@ -651,6 +614,8 @@ export function RoutingPanel({ health, changes, onDirty }: { health: Health; cha
   const changed: string[] = draft ? changedRoles(roles, draft, saved) : [];
   const defaultsChanged = !!draft && (draft.codex_model !== saved.codex_model || draft.opencode_model !== saved.opencode_model || draft.opencode_provider !== saved.opencode_provider);
   const unsaved = changed.length + (defaultsChanged ? 1 : 0);
+  const missing = draft ? missingModels(draft) : [];
+  const missingText = missing.length ? `Pick a model for ${missing.length === 1 ? missing[0] : `${missing.length} steps (${missing.slice(0, 3).join(", ")}${missing.length > 3 ? ", …" : ""})`} first.` : "";
   const infoOf = (role: string) => routing.roles?.[role] || { skill: draft?.custom[role]?.skill, task: draft?.custom[role]?.task, custom: true, light_default: null };
   const move = health.data?.route || (changes.data?.changes || []).find((c: any) => c.kind === "auto" && c.active);
   const blocked = dirty ? "Save or discard your route edits first." : movedText(move);
@@ -660,8 +625,6 @@ export function RoutingPanel({ health, changes, onDirty }: { health: Health; cha
   const routed = move?.provider || null;
   const noticeLine = notice && <p className={"notice routes-notice" + (notice.ok ? " ok" : "")} role={notice.ok || notice.skipped ? "status" : "alert"}>{notice.ok && <Check size={14}/>}<span>{notice.text} </span>{notice.stale && <button type="button" className="ghost small" onClick={() => { setNotice(null); fetchRoutes(); }}>Reload routes</button>}</p>;
   return <div className="advisors-page routing-page">
-    {Object.entries(KNOWN_MODELS).map(([p, list]) => <datalist id={"models-" + p} key={p}>{list.map((m) => <option key={m} value={m}/>)}</datalist>)}
-    <datalist id="models-opencode">{opencodeModels?.models.length ? opencodeModels.models.map((m: any) => <option key={m.id} value={m.id} label={modelLabel(m)}/>) : opencodeProvider === "nvidia" && <option value={NVIDIA_MODEL}/>}</datalist>
     {routing.error ? <><p className="notice">{routing.error}</p>{noticeLine}</> : <>
       {(routing.warnings || []).map((w: string) => <p className="notice" key={w}>{w}</p>)}
       <ProviderStrip health={health} changes={changes} status={status} restore={restoring}/>
@@ -672,7 +635,8 @@ export function RoutingPanel({ health, changes, onDirty }: { health: Health; cha
           <h2>Routes <small>({roles.length})</small></h2>
           <div className="route-legend" aria-label="Route chip legend"><span className="answers">Answers next</span><span className="skipped">Skipped</span><span className="routed">Routed off</span><InfoTip label="How chains work">Providers are tried left to right. The first usable provider answers next; quota and sign-in failures are skipped. The coordinator’s own provider is skipped by advisor.py.</InfoTip></div>
           {!addOpen && <button type="button" className="ghost small add-role routes-add" onClick={() => setAddOpen(true)}><Plus size={14}/> Add a skill to the advisor team</button>}
-          {dirty && <div className="routes-save"><span>{unsaved} unsaved change{unsaved === 1 ? "" : "s"}{changed.length ? ` in ${changed.join(", ")}` : defaultsChanged ? " in default models" : ""}</span>{move && <small>Saving now keeps {providerName(move.provider)} moved; the restore will be skipped.</small>}<button type="button" className="ghost small" disabled={saving} onClick={() => { setDraft(fromRouting(routing)); setOpenRole(""); setAddOpen(false); }}>Discard</button><button type="button" className="small approve" disabled={saving} onClick={() => send("PUT")}>{saving ? "Saving…" : "Save"}</button></div>}
+          {dirty && <div className="routes-save"><span>{unsaved} unsaved change{unsaved === 1 ? "" : "s"}{changed.length ? ` in ${changed.join(", ")}` : defaultsChanged ? " in default models" : ""}</span>{move && <small>Saving now keeps {providerName(move.provider)} moved; the restore will be skipped.</small>}<button type="button" className="ghost small" disabled={saving} onClick={() => { setDraft(fromRouting(routing)); setOpenRole(""); setAddOpen(false); }}>Discard</button><button type="button" className="small approve" disabled={saving || !!missing.length} title={missingText || undefined} onClick={() => send("PUT")}>{saving ? "Saving…" : "Save"}</button>{missingText && <small className="route-missing" role="status">{missingText}</small>}</div>}
+          {!dirty && missingText && <p className="notice" role="status">Every step now names its model. {missingText}</p>}
         </header>
         {noticeLine}
         {Object.keys(exhausted).length > 0 && <p className="notice routes-notice" role="status">Out of usage, so advisor calls skip it: {Object.entries(exhausted).map(([p, e]) => `${providerName(p)} until ${stamp(Date.parse(e.until))}`).join(", ")}.</p>}
@@ -683,14 +647,11 @@ export function RoutingPanel({ health, changes, onDirty }: { health: Health; cha
           <ul className="route-grid" aria-label="Advisor role routes">{roles.map((role) => {
             const info = infoOf(role); const chain = draft!.roles[role] || []; const small = draft!.small[role] || { mode: defaultMode(info), chain: null };
             const edited = !!routing.roles?.[role] && changed.includes(role);
-            return <RoleCard key={role} role={role} info={info} health={health} chain={chain} set={(c) => setDraft({ ...draft!, roles: { ...draft!.roles, [role]: c } })} small={small} setSmall={(v) => setDraft({ ...draft!, small: { ...draft!.small, [role]: v } })} opencodeModel={draft!.opencode_model} remove={draft!.custom[role] ? () => { const strip = <T,>(m: Record<string,T>) => Object.fromEntries(Object.entries(m).filter(([k]) => k !== role)); setDraft({ ...draft!, custom: strip(draft!.custom), roles: strip(draft!.roles), small: strip(draft!.small) }); setOpenRole(""); } : undefined} open={openRole === role} toggle={() => setOpenRole(openRole === role ? "" : role)} edited={edited} skipped={skipped} routed={routed}/>;
+            return <RoleCard key={role} role={role} info={info} health={health} chain={chain} set={(c) => setDraft({ ...draft!, roles: { ...draft!.roles, [role]: c } })} small={small} setSmall={(v) => setDraft({ ...draft!, small: { ...draft!.small, [role]: v } })} opencodeModel={draft!.opencode_model} smallFirst={prefill(routing)({ provider: "opencode", model: "" })} remove={draft!.custom[role] ? () => { const strip = <T,>(m: Record<string,T>) => Object.fromEntries(Object.entries(m).filter(([k]) => k !== role)); setDraft({ ...draft!, custom: strip(draft!.custom), roles: strip(draft!.roles), small: strip(draft!.small) }); setOpenRole(""); } : undefined} open={openRole === role} toggle={() => setOpenRole(openRole === role ? "" : role)} edited={edited} skipped={skipped} routed={routed} opencode={status.providers?.opencode}/>;
           })}</ul>
         </> : <p className="empty-line">No advisor roles are configured.</p>}
       </section>
-      <section className="card route-defaults" aria-label="Default models"><h2 className="card-title"><Route size={16}/>Default models<InfoTip label="Default models">Used when a route leaves a model empty, or to start small tasks in OpenCode.</InfoTip></h2>
-        <label>Codex default<ModelInput id="codex-default" provider="codex" value={draft!.codex_model} label="Codex default model" onChange={(v) => setDraft({ ...draft!, codex_model: v })}/></label>
-        <label>OpenCode model<ModelInput id="opencode-default" provider="opencode" value={draft!.opencode_model} label="OpenCode model" onChange={(v) => setDraft({ ...draft!, opencode_model: v })}/>{opencodeModels && <small className="muted">{opencodeModels.error || (opencodeModels.models.length ? `${opencodeModels.models.length} ${opencodeProvider} models suggested` : "")}</small>}</label>
-        <label>OpenCode provider<input className="model-input" value={draft!.opencode_provider} placeholder="nvidia" spellCheck={false} aria-label="OpenCode provider" onChange={(e) => setDraft({ ...draft!, opencode_provider: e.target.value.trim() })}/></label>
+      <section className="card route-defaults" aria-label="Saved routes">
         <footer><span className="muted" title={routing.models_file || undefined}>{routing.models_file ? "Custom routes in models.json" : "Using built-in defaults"}</span>{confirmReset ? <><span>Remove your custom routes?</span><button type="button" className="small danger" disabled={saving} onClick={() => send("DELETE")}>Yes, reset</button><button type="button" className="ghost small" onClick={() => setConfirmReset(false)}>Cancel</button></> : routing.models_file && <button type="button" className="ghost small" disabled={dirty} title={dirty ? blocked : undefined} onClick={() => setConfirmReset(true)}><RotateCcw size={14}/>Reset to defaults</button>}</footer>
       </section>
     </>}

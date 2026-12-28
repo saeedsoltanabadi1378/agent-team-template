@@ -86,7 +86,7 @@ export function suggest(rows, route, now = Date.now()) {
   if (!route || route.error) return out;
   for (const [role, list] of byRole(rows.filter((r) => r.t >= now - WEEK && r.t <= now))) {
     const info = route.roles?.[role];
-    const chain = (info?.chain || []).map(([provider, model]) => ({ provider, model: model ?? null }));
+    const chain = (info?.chain || []).map(([provider, model, via]) => ({ provider, model: model ?? null, ...(via ? { opencode_provider: via } : {}) }));
     if (chain.length < 2) continue;
     const coordinators = [...new Set(list.map((r) => r.coordinator).filter(Boolean))].sort();
     const seen = coordinators.length ? coordinators : [null];

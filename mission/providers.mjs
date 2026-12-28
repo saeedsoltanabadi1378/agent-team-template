@@ -157,8 +157,8 @@ function readCatalog(path, { mtimeMs, size }) {
   return catalogCache.data;
 }
 
-// The text models OpenCode lists for one provider (default: the configured one). Models that
-// can use tools or reason (chat models) come first. Never throws: `error` says what is wrong.
+// The text models OpenCode lists for one provider (default: the configured one). Free models
+// come first, then models that can use tools or reason (chat models). Never throws: `error` says what is wrong.
 export function opencodeModels(home = homedir(), provider, { route = routing } = {}) {
   const path = opencodeCatalogPath(home);
   const source = tilde(path, home);
@@ -195,7 +195,7 @@ export function opencodeModels(home = homedir(), provider, { route = routing } =
       });
     }
     const chat = (m) => Number(m.toolCall || m.reasoning);
-    models.sort((a, b) => chat(b) - chat(a) || a.name.localeCompare(b.name));
+    models.sort((a, b) => Number(b.free) - Number(a.free) || chat(b) - chat(a) || a.name.localeCompare(b.name));
     return { provider: p, models, source, updatedAt };
   } catch {
     return fail("OpenCode's model list can't be read.");

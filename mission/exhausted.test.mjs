@@ -115,3 +115,11 @@ test("POST /advisors/exhausted/clear clears a mark", () =>
       await new Promise((resolve) => server.close(resolve));
     }
   }));
+
+test("OpenCode limits per OpenCode provider are read and kept, and clearing OpenCode clears them", () =>
+  temp((home) => {
+    write(home, { "opencode/opencode": mark(HOUR), "opencode/bad id": mark(HOUR), claude: mark(HOUR) });
+    assert.deepEqual(Object.keys(readExhausted(home)).sort(), ["claude", "opencode/opencode"]);
+    assert.deepEqual(Object.keys(clearExhausted(home, "claude")), ["opencode/opencode"]);
+    assert.deepEqual(clearExhausted(home, "opencode"), {});
+  }));

@@ -73,6 +73,28 @@ export function getProject(home, id) {
   return project;
 }
 
+// Findings the user dismissed, kept by id in the project's registry entry. An id covers the
+// finding's file and line, so a finding that moves or changes shows again.
+const MAX_DISMISSED = 2000;
+const dismissedOf = (p) => new Set(Array.isArray(p.dismissed) ? p.dismissed.filter((x) => typeof x === "string") : []);
+// Marks the findings the user dismissed (AI findings are read fresh each run, so here too).
+export function markDismissed(home, id, findings) {
+  const hidden = dismissedOf(getProject(home, id));
+  return (findings || []).map((f) => (hidden.has(f.id) ? { ...f, dismissed: true } : f));
+}
+
+export function dismissFindings(home, id, ids, dismissed = true) {
+  getProject(home, id);
+  if (!Array.isArray(ids) || !ids.length || ids.length > MAX_DISMISSED || !ids.every((x) => typeof x === "string" && /^(?:ai-)?[0-9a-f]{12}$/.test(x))) throw fail("invalid", "Name the findings to dismiss.");
+  const list = loadProjects(home);
+  const p = list.find((x) => x.id === id);
+  const set = dismissedOf(p);
+  for (const x of ids) dismissed ? set.add(x) : set.delete(x);
+  p.dismissed = [...set].slice(-MAX_DISMISSED);
+  writeJson(registryPath(home), { v: 1, projects: list });
+  return { ok: true, dismissed: p.dismissed.length };
+}
+
 export function removeProject(home, id) {
   getProject(home, id);
   writeJson(registryPath(home), { v: 1, projects: loadProjects(home).filter((p) => p.id !== id) });
@@ -127,7 +149,8 @@ export async function listProjects(home = homedir()) {
     let findings = null;
     if (dir)
       try {
-        findings = staticFindings(p.path, inventory(home, p.path)).length;
+        const hidden = dismissedOf(p);
+        findings = staticFindings(p.path, inventory(home, p.path)).filter((f) => !hidden.has(f.id)).length;
       } catch {}
     return { id: p.id, name: p.name, path: tilde(p.path, home), exists, isDir: dir, ...(dir ? branchOf(p.path) : { git: false, branch: null }), lastActivity: folders.get(p.path)?.lastActivity ?? null, findings };
   });
@@ -156,10 +179,13 @@ export async function projectKnowledge(home, id) {
   const p = getProject(home, id);
   const files = inventory(home, p.path);
   const gaps = await gapFindings(home, p.path, files);
+  const hidden = dismissedOf(p);
+  const agentsText = files.find((f) => f.scope === "repo" && f.rel === "AGENTS.md")?.text || "";
   return {
-    files: files.map(publicFile),
+    // A topic file is read on demand, once AGENTS.md points to it.
+    files: files.map((f) => (f.kind === "topic" ? { ...publicFile(f), linked: !!agentsText && agentsText.includes(f.rel) } : publicFile(f))),
     totals: totalsOf(files),
-    findings: sortFindings([...staticFindings(p.path, files), ...gaps.findings]),
+    findings: sortFindings([...staticFindings(p.path, files), ...gaps.findings]).map((f) => (hidden.has(f.id) ? { ...f, dismissed: true } : f)),
     scan: gaps.scan,
   };
 }

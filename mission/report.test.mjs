@@ -370,3 +370,11 @@ test("skill tips fall back to any installed skill that does the job", () => {
   ]);
   assert.equal(fx.reviewAfterEdit, true);
 });
+
+test("routeAround keeps an OpenCode step's own provider", () => {
+  const routing = { codex_model: null, opencode_model: "m", roles: { qa: { chain: [["claude", "sonnet"], ["opencode", "big-pickle", "opencode"]] } } };
+  const fromRouting = routeAround(routing, "claude").config.roles.qa;
+  assert.deepEqual(fromRouting, [{ provider: "opencode", model: "big-pickle", opencode_provider: "opencode" }, { provider: "claude", model: "sonnet" }]);
+  const saved = { roles: { qa: [{ provider: "claude", model: "sonnet" }, { provider: "opencode", model: "big-pickle", opencode_provider: "opencode" }] } };
+  assert.deepEqual(routeAround(routing, "claude", saved).config.roles.qa, fromRouting);
+});

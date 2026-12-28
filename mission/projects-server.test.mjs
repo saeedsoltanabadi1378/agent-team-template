@@ -24,7 +24,8 @@ test("Projects over HTTP", async () => {
 
     let host = "";
     let aiArgs = null;
-    server = http.createServer(createHandler({ host: () => host, home, runKnowledgeAi: async (args) => ((aiArgs = args), { findings: [] }) }));
+    let aiResult = { findings: [] };
+    server = http.createServer(createHandler({ host: () => host, home, runKnowledgeAi: async (args) => ((aiArgs = args), aiResult) }));
     await new Promise((r) => server.listen(0, "127.0.0.1", r));
     host = "127.0.0.1:" + server.address().port;
     const call = (path, body, headers) =>
@@ -38,7 +39,7 @@ test("Projects over HTTP", async () => {
         req.end(body ? JSON.stringify(body) : undefined);
       });
 
-    for (const path of ["add", "remove", "preview", "apply", "undo", "ai"]) {
+    for (const path of ["add", "remove", "preview", "apply", "undo", "ai", "dismiss"]) {
       assert.equal((await call("/projects/" + path, { path: root }, { "Content-Type": "application/json" })).status, 403);
       assert.equal((await call("/projects/" + path, { path: root }, { "Content-Type": "application/json", Origin: "http://evil.test" })).status, 403);
     }
@@ -69,6 +70,20 @@ test("Projects over HTTP", async () => {
     assert.ok(knowledge.totals.codex > 0 && knowledge.scan.complete);
     assert.equal((await call("/projects/shared?id=" + id)).json.sources[0].rel, "AGENTS.md");
 
+    // A dismissed finding stays listed, marked, and leaves the project list's count.
+    fs.writeFileSync(join(root, "AGENTS.md"), "# app\nSee `src/gone.mjs`.\n");
+    const stale = (await call("/projects/knowledge?id=" + id)).json.findings.find((f) => f.type === "stale-path");
+    assert.equal((await call("/projects")).json.projects[0].findings, 1);
+    assert.equal((await call("/projects/dismiss", { id, findings: ["nope"] })).status, 400);
+    assert.deepEqual((await call("/projects/dismiss", { id, findings: ["ai-0123456789ab"] })).json, { ok: true, dismissed: 1 });
+    assert.deepEqual((await call("/projects/dismiss", { id, findings: ["ai-0123456789ab"], dismissed: false })).json, { ok: true, dismissed: 0 });
+    assert.deepEqual((await call("/projects/dismiss", { id, findings: [stale.id] })).json, { ok: true, dismissed: 1 });
+    assert.equal((await call("/projects/knowledge?id=" + id)).json.findings.find((f) => f.id === stale.id).dismissed, true);
+    assert.equal((await call("/projects")).json.projects[0].findings, 0);
+    assert.deepEqual((await call("/projects/dismiss", { id, findings: [stale.id], dismissed: false })).json, { ok: true, dismissed: 0 });
+    assert.equal((await call("/projects/knowledge?id=" + id)).json.findings.find((f) => f.id === stale.id).dismissed, undefined);
+    fs.writeFileSync(join(root, "AGENTS.md"), "# app\n");
+
     const req = { id, action: "topic", params: { topic: "db" } };
     const preview = (await call("/projects/preview", req)).json;
     assert.deepEqual(preview.files.map((f) => [f.rel, f.created]), [["AGENTS.md", false], ["docs/agents/db.md", true]]);
@@ -90,6 +105,11 @@ test("Projects over HTTP", async () => {
     delete process.env.MISSION_AI_HINTS;
     assert.equal((await call("/projects/ai", { id, provider: "x" })).status, 400);
     assert.deepEqual((await call("/projects/ai", { id, provider: "claude" })).json, { findings: [] });
+    // A dismissed AI finding comes back marked from the next run.
+    aiResult = { findings: [{ id: "ai-0123456789ab", type: "ai", title: "x" }, { id: "ai-ba9876543210", type: "ai", title: "y" }] };
+    await call("/projects/dismiss", { id, findings: ["ai-0123456789ab"] });
+    assert.deepEqual((await call("/projects/ai", { id, provider: "claude" })).json.findings.map((f) => f.dismissed), [true, undefined]);
+    aiResult = { findings: [] };
     assert.ok(aiArgs.files.length);
     assert.equal((await call("/ai/trace?key=projects")).status, 200);
 

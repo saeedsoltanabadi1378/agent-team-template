@@ -131,7 +131,14 @@ function cleanChain(chain, label) {
     if (!isObj(entry)) throw new Error(`${label} step ${idx + 1} must be an object`);
     const provider = typeof entry.provider === "string" ? entry.provider.trim().toLowerCase() : "";
     if (!CHAIN_PROVIDERS.has(provider)) throw new Error(`${label} step ${idx + 1} has unsupported provider "${provider}"`);
-    return { provider, model: cleanModel(entry.model, `${label} step ${idx + 1} model`) };
+    const step = { provider, model: cleanModel(entry.model, `${label} step ${idx + 1} model`) };
+    // An OpenCode step may name its own OpenCode provider; without one it uses opencode_provider.
+    const via = entry.opencode_provider;
+    if (via != null && via !== "") {
+      if (provider !== "opencode") throw new Error(`${label} step ${idx + 1}: only OpenCode steps take an OpenCode provider`);
+      step.opencode_provider = cleanProvider(via);
+    }
+    return step;
   });
 }
 
@@ -246,7 +253,11 @@ export function snapshotModels(text) {
         partial = true;
         continue;
       }
-      out.roles[role] = chain.map((s) => ({ provider: safeName(s?.provider) ? s.provider : ((partial = true), "unknown"), model: model(s?.model) }));
+      out.roles[role] = chain.map((s) => {
+        const step = { provider: safeName(s?.provider) ? s.provider : ((partial = true), "unknown"), model: model(s?.model) };
+        if (s?.opencode_provider != null) step.opencode_provider = model(s.opencode_provider);
+        return step;
+      });
     }
   }
   // Custom roles and small-task settings: names, chains and the role's one-line task only.
@@ -273,7 +284,7 @@ export function chainsOf(route) {
   const out = {};
   for (const [role, info] of Object.entries(route?.roles || {}))
     if (Array.isArray(info?.chain))
-      out[role] = info.chain.filter((s) => safeName(s?.[0])).map(([provider, model]) => ({ provider, model: safeName(model) ? model : null }));
+      out[role] = info.chain.filter((s) => safeName(s?.[0])).map(([provider, model, via]) => ({ provider, model: safeName(model) ? model : null, ...(safeName(via) ? { opencode_provider: via } : {}) }));
   return out;
 }
 

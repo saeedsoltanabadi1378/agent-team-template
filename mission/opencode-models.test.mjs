@@ -42,7 +42,7 @@ async function withHome(run) {
   }
 }
 
-test("lists text models only, chat models first, for the configured provider by default", () =>
+test("lists text models only, free models first, then chat models, for the configured provider by default", () =>
   withHome(({ home, write }) => {
     write(JSON.stringify(catalog));
     const route = () => ({ opencode_provider: "nvidia" });
@@ -51,9 +51,9 @@ test("lists text models only, chat models first, for the configured provider by 
     assert.equal(out.error, undefined);
     assert.equal(out.source, "~/.cache/opencode/models.json");
     assert.ok(out.updatedAt > 0);
-    assert.deepEqual(out.models.map((m) => m.id), ["qwen/coder", "nvidia/ultra", "nvidia/guard"]);
-    assert.deepEqual(out.models[1], { id: "nvidia/ultra", name: "Ultra", context: 1000000, free: true, toolCall: true, reasoning: true });
-    assert.deepEqual([out.models[0].free, out.models[2].context], [false, null]);
+    assert.deepEqual(out.models.map((m) => m.id), ["nvidia/ultra", "nvidia/guard", "qwen/coder"]);
+    assert.deepEqual(out.models[0], { id: "nvidia/ultra", name: "Ultra", context: 1000000, free: true, toolCall: true, reasoning: true });
+    assert.deepEqual([out.models[2].free, out.models[1].context], [false, null]);
     assert.deepEqual(opencodeModels(home, "openrouter").models.map((m) => m.id), ["a/b"]);
     // A changed file is read again.
     write(JSON.stringify({ nvidia: { models: { "nvidia/new": model("New model") } } }));

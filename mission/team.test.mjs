@@ -116,6 +116,13 @@ test("validateModelsConfig normalizes valid config and rejects bad providers, ro
     () => validateModelsConfig({ roles: { review: [{ provider: "claude", model: "bad model!" }] } }),
     /invalid characters/,
   );
+  // An OpenCode step may name its own OpenCode provider; other steps may not.
+  assert.deepEqual(
+    validateModelsConfig({ roles: { qa: [{ provider: "opencode", model: "big-pickle", opencode_provider: " opencode " }, { provider: "opencode", model: "m", opencode_provider: "" }] } }).roles.qa,
+    [{ provider: "opencode", model: "big-pickle", opencode_provider: "opencode" }, { provider: "opencode", model: "m" }],
+  );
+  assert.throws(() => validateModelsConfig({ roles: { qa: [{ provider: "claude", model: "x", opencode_provider: "nvidia" }] } }), /only OpenCode steps/);
+  assert.throws(() => validateModelsConfig({ roles: { qa: [{ provider: "opencode", model: "x", opencode_provider: "a/b" }] } }), /OpenCode provider id/);
 });
 
 test("saveModels writes models.json atomically and resetModels removes it", () => {

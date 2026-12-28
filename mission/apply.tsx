@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { Check, Loader2, Sparkles, Undo2, Wand2, BookOpen, Route, FilePlus2, Terminal, ChevronDown, Copy, CircleX, CircleCheck } from "lucide-react";
 import { postJson, emitChanged, useChanged } from "./changes";
 import { Markdown } from "./plan";
+import { ProviderSelect, useAiChoice, useAiProviders } from "./model-pick";
 
 // "Apply" for every analysis on the page. Instructions (skill tips, sideways sessions, AI
 // recommendations) become one line in a marked block of CLAUDE.md or AGENTS.md, and can be undone.
@@ -274,18 +275,10 @@ export const aiName = (id: string) => AI_NAMES[id] || id;
 // How to sign in, per CLI: OpenCode keeps a key per model provider.
 export const aiSignIn = (id: string) =>
   id === "opencode" ? "The OpenCode CLI has no key for its model provider. Run `opencode auth login` in a terminal." : `The ${id} CLI isn't signed in. Run \`${id}\` in a terminal and sign in.`;
-// OpenCode sends the summary to a third-party model (NVIDIA's free tier by default).
-export const OPENCODE_NOTE = "OpenCode sends the summary to a third-party model (the OpenCode model in Routing, NVIDIA by default).";
+// OpenCode sends the summary to a third-party model: the one picked beside the provider.
+export const OPENCODE_NOTE = "OpenCode sends the summary to a third-party model (the OpenCode model you pick).";
 
-export function useAiProviders() {
-  const [status, setStatus] = useState<{ enabled: boolean; providers: { id: string; available: boolean }[] } | null>(null);
-  useEffect(() => {
-    fetch("/hints/ai/status")
-      .then((r) => r.json())
-      .then(setStatus, () => setStatus({ enabled: false, providers: [] }));
-  }, []);
-  return status;
-}
+export { useAiProviders };
 const aiError = (r: { status: number; body: any; error: string }, provider: string) =>
   r.body?.code === "auth"
     ? aiSignIn(provider)
@@ -297,20 +290,6 @@ const aiError = (r: { status: number; body: any; error: string }, provider: stri
           ? "The CLI took too long to answer. Try again."
           : r.error;
 
-function ProviderPick({ status, provider, setProvider }: { status: any; provider: string; setProvider: (p: string) => void }) {
-  const list = (status?.providers || []).filter((p: any) => p.available);
-  if (list.length < 2) return null;
-  return (
-    <span className="seg" role="group" aria-label="Analyze with">
-      {list.map((p: any) => (
-        <button key={p.id} type="button" aria-pressed={provider === p.id} onClick={() => setProvider(p.id)}>
-          {aiName(p.id)}
-        </button>
-      ))}
-    </span>
-  );
-}
-const firstAvailable = (status: any) => status?.providers?.find((p: any) => p.available)?.id || "claude";
 const ago = (t: number) => new Date(t).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
 
 // ---- Report: analyze the last N days of sessions; every recommendation can be applied ----
@@ -378,8 +357,8 @@ function Recommendation({ it, apply, undo, busy }: { it: any; apply: (id: string
 }
 
 export function AiAnalysis({ days }: { days: number }) {
-  const status = useAiProviders();
-  const [provider, setProvider] = useState("");
+  const ai = useAiChoice("sessions");
+  const { status } = ai;
   const [data, setData] = useState<any>(null);
   const [running, setRunning] = useState(false);
   const [busy, setBusy] = useState("");
@@ -391,12 +370,12 @@ export function AiAnalysis({ days }: { days: number }) {
   }, []);
   useChanged((d) => d.kind === "rule" && d.from !== "analysis" && fetch("/analysis").then((r) => r.json()).then((x) => setData(x.analysis || null), () => {}));
   if (!status || !status.enabled) return null;
-  const chosen = provider || firstAvailable(status);
-  const none = !status.providers.some((p) => p.available);
+  const chosen = ai.provider;
+  const none = !ai.available.length;
   const run = async () => {
     setRunning(true);
     setError("");
-    const r = await postJson("/analysis/run", { provider: chosen, days });
+    const r = await postJson("/analysis/run", { ...ai.body, days });
     setRunning(false);
     if (!r.ok) return setError(aiError(r, chosen));
     setData(r.body.analysis);
@@ -416,8 +395,8 @@ export function AiAnalysis({ days }: { days: number }) {
       <h2 className="card-title">
         <Sparkles size={16} aria-hidden="true" /> Analyze with AI <small>{data?.items?.length || ""}</small>
         <span className="filters-inline">
-          <ProviderPick status={status} provider={chosen} setProvider={setProvider} />
-          <button type="button" className="small" disabled={running || none} onClick={run}>
+          <ProviderSelect ai={ai} busy={running} />
+          <button type="button" className="small" disabled={running || !ai.ready} onClick={run}>
             {running ? <Loader2 size={14} className="spin" /> : <Sparkles size={14} />} {data ? "Analyze again" : `Analyze last ${days} days`}
           </button>
         </span>
@@ -452,8 +431,8 @@ export function AiAnalysis({ days }: { days: number }) {
 
 // ---- Skill page: review one skill with AI and apply the rewrite ----
 export function SkillReview({ id, template }: { id: string; template?: boolean }) {
-  const status = useAiProviders();
-  const [provider, setProvider] = useState("");
+  const ai = useAiChoice("skill-review");
+  const { status } = ai;
   const [review, setReview] = useState<any>(null);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
@@ -466,8 +445,8 @@ export function SkillReview({ id, template }: { id: string; template?: boolean }
       .then((d) => setReview(d.review || null), () => {});
   }, [id]);
   if (!status || !status.enabled) return null;
-  const chosen = provider || firstAvailable(status);
-  const none = !status.providers.some((p) => p.available);
+  const chosen = ai.provider;
+  const none = !ai.available.length;
   const call = async (path: string, payload: any, what: string) => {
     setBusy(what);
     setError("");
@@ -482,8 +461,8 @@ export function SkillReview({ id, template }: { id: string; template?: boolean }
       <h2 className="card-title">
         <Wand2 size={16} aria-hidden="true" /> Review with AI
         <span className="filters-inline">
-          <ProviderPick status={status} provider={chosen} setProvider={setProvider} />
-          <button type="button" className="small" disabled={!!busy || none} onClick={() => call("/skills/review", { id, provider: chosen }, "review")}>
+          <ProviderSelect ai={ai} busy={!!busy} />
+          <button type="button" className="small" disabled={!!busy || !ai.ready} onClick={() => call("/skills/review", { id, ...ai.body }, "review")}>
             {busy === "review" ? <Loader2 size={14} className="spin" /> : <Sparkles size={14} />} {review ? "Review again" : "Review"}
           </button>
         </span>
@@ -491,7 +470,7 @@ export function SkillReview({ id, template }: { id: string; template?: boolean }
       <p className="muted small-print">
         Sends this skill's SKILL.md and its usage counts to your local CLI and asks for a clearer description and instructions. Nothing changes until you apply it.
         {template && " This skill comes from the agent-team template, so applying edits that copy."}
-        {!none && chosen === "opencode" && " OpenCode sends the whole SKILL.md and its counts to a third-party model (the OpenCode model in Routing, NVIDIA by default)."}
+        {!none && chosen === "opencode" && " OpenCode sends the whole SKILL.md and its counts to a third-party model (the OpenCode model you pick)."}
       </p>
       {error && <p className="notice">{error}</p>}
       <AiProcess traceKey={"skill-review:" + id} running={busy === "review"} />

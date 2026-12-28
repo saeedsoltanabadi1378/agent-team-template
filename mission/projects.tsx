@@ -1,12 +1,12 @@
 import React, { useContext, useEffect, useRef, useState } from "react";
-import { ChevronRight, Plus, FolderGit2 } from "lucide-react";
+import { ChevronLeft, ChevronRight, Plus, FolderGit2 } from "lucide-react";
 import { PageHeader } from "./shell";
 import { Panel } from "./kit";
 import { postJson, shortDay } from "./changes";
 import { Change, LoadState, ProjectContext, WrittenList, Written, messageOf, useGet } from "./projects-common";
-import { KnowledgeTab, SharedTab } from "./projects-knowledge";
+import { FilesTab, Filter, OverviewTab, ProblemsTab, SharedTab, useKnowledge } from "./projects-knowledge";
 
-// #projects (the list) and #project:<id>[/knowledge|/shared].
+// #projects (the list) and #project:<id>[/problems|/files|/profile|/shared].
 
 const ADD_ERROR: Record<string, string> = { missing: "That folder doesn't exist.", "not-dir": "That's a file. Enter a folder.", duplicate: "Already added." };
 const addFolder = async (path: string) => {
@@ -173,48 +173,64 @@ const toFields = (d: Draft) =>
   );
 const drafts = new Map<string, Draft>(); // unsaved edits, per project
 
-function ProfileTab({ detail, draft, edit, applied }: { detail: any; draft: Draft; edit: (d: Draft) => void; applied: () => void }) {
+const WIDE = new Set(["what", "keyPaths", "doNotTouch"]);
+
+function ProfileTab({ detail, draft, edit, applied, dirty }: { detail: any; draft: Draft; edit: (d: Draft) => void; applied: () => void; dirty: boolean }) {
   return (
     <Panel title="Project profile" aria-label="Project profile">
+      <p className="muted small-print">What agents should know first. Saved in a marked block at the top of AGENTS.md.</p>
       {!detail.hasAgents && <p className="notice info">No AGENTS.md yet. Saving creates it.</p>}
-      <div className="projects-form">
+      <div className="profile-grid">
         {FIELDS.map(([k, name]) => {
           const found = detail.detected?.[k];
           const hint = !detail.saved && found && draft[k] === toDraft({ [k]: found.value })[k];
           const describedBy = hint ? "profile-" + k + "-hint" : undefined;
           const props = { id: "profile-" + k, value: draft[k], maxLength: 4096, "aria-describedby": describedBy, onChange: (e: any) => edit({ ...draft, [k]: e.target.value }) };
           return (
-            <div key={k} className="projects-field">
-              <label htmlFor={"profile-" + k}>
-                {name}
-                {LISTS.has(k) && <small className="muted"> (one per line)</small>}
-              </label>
-              <div>
-                {LISTS.has(k) || k === "what" ? <textarea rows={k === "what" ? 2 : 3} dir={LISTS.has(k) ? "ltr" : "auto"} {...props} /> : <input dir="auto" {...props} />}
+            <div key={k} className={"profile-field" + (WIDE.has(k) ? " wide" : "")}>
+              <div className="profile-label">
+                <label htmlFor={"profile-" + k}>
+                  {name}
+                  {LISTS.has(k) && <small className="muted"> (one per line)</small>}
+                </label>
                 {hint && (
-                  <small id={describedBy} className="muted">
-                    Detected from <bdi dir="ltr">{found.from}</bdi>
-                  </small>
+                  <span id={describedBy} className="profile-chip" title={"Detected from " + found.from}>
+                    Detected · <bdi dir="ltr">{found.from}</bdi>
+                  </span>
                 )}
               </div>
+              {LISTS.has(k) || k === "what" ? (
+                <textarea rows={k === "what" ? 2 : 3} dir={LISTS.has(k) ? "ltr" : "auto"} placeholder={k === "what" ? "One or two sentences: what this project is and who uses it." : undefined} {...props} />
+              ) : (
+                <input dir="auto" {...props} />
+              )}
             </div>
           );
         })}
       </div>
-      <Change action="profile" params={{ fields: toFields(draft) }} label="Preview changes" target="project profile" onApplied={applied} />
+      <div className={"profile-save" + (dirty ? " dirty" : "")}>
+        <span className="muted small-print">{dirty ? "Unsaved changes." : detail.saved ? "Saved in AGENTS.md." : "Not saved yet: these values were detected."}</span>
+        <Change action="profile" params={{ fields: toFields(draft) }} label="Preview changes" target="project profile" onApplied={applied} />
+      </div>
     </Panel>
   );
 }
 
 // ---- one project ----
 const TABS = [
+  ["overview", "Overview"],
+  ["problems", "Problems"],
+  ["files", "Files"],
   ["profile", "Profile"],
-  ["knowledge", "Knowledge"],
   ["shared", "Shared knowledge"],
 ] as const;
+// Older links to the Knowledge tab open Problems.
+const tabOf = (t: string) => (t === "knowledge" ? "problems" : TABS.some(([x]) => x === t) ? t : "overview");
 
 function ProjectView({ id, tab, goto }: { id: string; tab: string; goto: (hash: string) => void }) {
   const detail = useGet("/projects/detail?id=" + encodeURIComponent(id));
+  const kn = useKnowledge(id);
+  const [filter, setFilter] = useState<Filter>({});
   const [draft, setDraft] = useState<Draft | null>(() => drafts.get(id) || null);
   const [written, setWritten] = useState<Written[]>([]);
   const [error, setError] = useState("");
@@ -253,7 +269,13 @@ function ProjectView({ id, tab, goto }: { id: string; tab: string; goto: (hash: 
   const saved = toDraft(d.profile);
   const current = draft || saved;
   const dirty = !!draft && JSON.stringify(toFields(draft)) !== JSON.stringify(toFields(saved));
-  const select = (t: string) => goto("project:" + id + (t === "profile" ? "" : "/" + t));
+  const select = (t: string) => goto("project:" + id + (t === "overview" ? "" : "/" + t));
+  const go = (t: string, f?: Filter) => {
+    if (f) setFilter(f);
+    else if (t === "problems") setFilter({});
+    select(t);
+  };
+  const counts: Record<string, number | null> = { problems: kn.data ? kn.open.length : null, files: kn.data ? kn.files.length : null };
   const keys = (e: React.KeyboardEvent) => {
     const i = TABS.findIndex(([t]) => t === tab);
     const j = e.key === "ArrowRight" ? i + 1 : e.key === "ArrowLeft" ? i - 1 : e.key === "Home" ? 0 : e.key === "End" ? TABS.length - 1 : null;
@@ -274,16 +296,9 @@ function ProjectView({ id, tab, goto }: { id: string; tab: string; goto: (hash: 
         <PageHeader
           title={d.name}
           actions={
-            <>
-              {d.exists && (
-                <button type="button" className="ghost small" title="Removes it from Mission Control only. No files are deleted." onClick={remove}>
-                  Remove from list
-                </button>
-              )}
-              <button type="button" className="ghost small" onClick={() => goto("projects")}>
-                All projects
-              </button>
-            </>
+            <button type="button" className="ghost small" onClick={() => goto("projects")}>
+              <ChevronLeft size={14} className="rtl-flip" aria-hidden="true" /> All projects
+            </button>
           }
           meta={
             <>
@@ -318,6 +333,7 @@ function ProjectView({ id, tab, goto }: { id: string; tab: string; goto: (hash: 
               {TABS.map(([t, name]) => (
                 <button key={t} id={"ptab-" + t} type="button" role="tab" aria-selected={tab === t} aria-controls={"ppanel-" + t} tabIndex={tab === t ? 0 : -1} onClick={() => select(t)}>
                   {name}
+                  {counts[t] != null && <span className={"tab-count" + (t === "problems" && counts[t] ? " warn" : "")}>{counts[t]}</span>}
                   {t === "profile" && dirty && (
                     <>
                       <i className="tab-dot accent" aria-hidden="true" />
@@ -327,11 +343,17 @@ function ProjectView({ id, tab, goto }: { id: string; tab: string; goto: (hash: 
                 </button>
               ))}
             </div>
-            {panel("profile", () => (
-              <ProfileTab detail={d} draft={current} edit={edit} applied={() => (clearDraft.current = true)} />
+            {panel("overview", () => (
+              <OverviewTab kn={kn} detail={d} go={go} remove={remove} />
             ))}
-            {panel("knowledge", () => (
-              <KnowledgeTab setUp={() => select("shared")} />
+            {panel("problems", () => (
+              <ProblemsTab kn={kn} filter={filter} setFilter={setFilter} />
+            ))}
+            {panel("files", () => (
+              <FilesTab kn={kn} setUp={() => select("shared")} />
+            ))}
+            {panel("profile", () => (
+              <ProfileTab detail={d} draft={current} edit={edit} dirty={dirty} applied={() => (clearDraft.current = true)} />
             ))}
             {panel("shared", () => (
               <SharedTab />
@@ -351,5 +373,5 @@ export function ProjectsPage({ route }: { route: string }) {
   };
   if (route === "projects") return <ProjectList open={(id) => goto("project:" + id)} />;
   const [id, tab] = route.slice("project:".length).split("/");
-  return <ProjectView key={id} id={id} tab={TABS.some(([t]) => t === tab) ? tab : "profile"} goto={goto} />;
+  return <ProjectView key={id} id={id} tab={tabOf(tab || "")} goto={goto} />;
 }

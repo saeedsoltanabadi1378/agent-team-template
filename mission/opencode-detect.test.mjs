@@ -20,9 +20,11 @@ const find = (name) => (name === "opencode" ? "/fake/opencode" : null);
 function withHome(fn) {
   return async () => {
     const home = fs.mkdtempSync(join(tmpdir(), "mc-opencode-"));
-    const saved = { XDG_DATA_HOME: process.env.XDG_DATA_HOME, TEAM_OPENCODE_BIN: process.env.TEAM_OPENCODE_BIN };
+    const saved = { XDG_DATA_HOME: process.env.XDG_DATA_HOME, TEAM_OPENCODE_BIN: process.env.TEAM_OPENCODE_BIN, TEAM_MODELS_FILE: process.env.TEAM_MODELS_FILE };
     delete process.env.XDG_DATA_HOME;
     delete process.env.TEAM_OPENCODE_BIN;
+    // advisor.py would otherwise read the real models.json, whose opencode_provider changes which provider needs a key.
+    process.env.TEAM_MODELS_FILE = join(home, ".config/agent-team/models.json");
     try {
       await fn(home);
     } finally {

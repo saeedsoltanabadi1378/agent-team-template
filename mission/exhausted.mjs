@@ -23,8 +23,10 @@ export function readExhausted(home = homedir(), now = Date.now()) {
   }
   if (!isObj(providers)) return {};
   const active = (entry) => isObj(entry) && Date.parse(entry.until) > now && Date.parse(entry.until) <= now + MAX_AHEAD;
+  // OpenCode limits are kept per OpenCode provider too ("opencode/<provider>"), as advisor.py writes them.
+  const known = (name) => PROVIDERS.includes(name) || /^opencode\/[\w.-]{1,60}$/.test(name);
   return Object.fromEntries(
-    PROVIDERS.filter((name) => active(providers[name])).map((name) => {
+    Object.keys(providers).filter((name) => known(name) && active(providers[name])).map((name) => {
       const entry = providers[name];
       return [name, { ...entry, reason: typeof entry.reason === "string" ? entry.reason.slice(0, 80) : null }];
     }),
@@ -36,7 +38,7 @@ export function clearExhausted(home = homedir(), provider, now = Date.now()) {
     throw Object.assign(new Error("Unknown provider."), { code: "invalid" });
   const left = readExhausted(home, now);
   if (provider === "all") for (const name of Object.keys(left)) delete left[name];
-  else delete left[provider];
+  else for (const name of Object.keys(left)) if (name === provider || (provider === "opencode" && name.startsWith("opencode/"))) delete left[name];
   const path = exhaustedPath(home);
   if (!fs.existsSync(path)) return left;
   const temp = `${path}.${process.pid}.tmp`;

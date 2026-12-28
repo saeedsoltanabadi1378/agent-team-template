@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { changedRoles, chipStates, modelLabel, providerStatus, triedChain, unavailableProviders } from "./routing-state.mjs";
+import { changedRoles, chipStates, exhaustedFor, modelLabel, providerStatus, triedChain, unavailableProviders } from "./routing-state.mjs";
 
 const stamp = (t) => "T" + t;
 const loaded = { loaded: true, attention: { items: [] }, forecast: { forecasts: [] }, providers: { opencode: { provider: "nvidia", connected: ["nvidia"] } }, stamp, now: 1000 };
@@ -84,7 +84,7 @@ test("an OpenCode step in a normal chain is skipped without a key, out of quota 
   const chain = [step("opencode", "nvidia/x"), step("claude")];
   const keyed = { opencode: { provider: "nvidia", connected: ["nvidia"] } };
   const bare = { opencode: { provider: "openrouter", connected: ["nvidia"] } };
-  const chips = (...args) => chipStates(chain, unavailableProviders(...args), null);
+  const chips = (...args) => chipStates(chain, unavailableProviders(...args), null, args[2]?.opencode);
   assert.deepEqual(chips([], [], keyed), [["answers next"], ["fallback"]]);
   assert.deepEqual(chips([], [], bare), [["skipped"], ["answers next"]]);
   assert.deepEqual(chips([{ id: "advisor-quota:opencode:1" }], [], keyed), [["skipped"], ["answers next"]]);
@@ -92,6 +92,26 @@ test("an OpenCode step in a normal chain is skipped without a key, out of quota 
   // Keys not read yet: nothing is called skipped.
   assert.deepEqual(chips([], [], null), [["answers next"], ["fallback"]]);
   assert.deepEqual(chipStates(chain, new Set(), "opencode"), [["routed off", "answers next"], ["fallback"]]);
+});
+
+test("each OpenCode step is checked against its own OpenCode provider", () => {
+  const nvidiaOnly = { provider: "opencode", connected: ["nvidia"] };
+  const states = (s, opencode, unavailable = new Set()) => chipStates([s, step("claude")], unavailable, null, opencode)[0];
+  // OpenCode's own service needs no key for its free models.
+  assert.deepEqual(states({ provider: "opencode", model: "big-pickle", opencode_provider: "opencode" }, nvidiaOnly), ["answers next"]);
+  // A step without its own provider uses the default one.
+  assert.deepEqual(states(step("opencode", "big-pickle"), nvidiaOnly), ["answers next"]);
+  assert.deepEqual(states({ provider: "opencode", model: "x", opencode_provider: "nvidia" }, { provider: "openrouter", connected: ["nvidia"] }), ["answers next"]);
+  assert.deepEqual(states({ provider: "opencode", model: "x", opencode_provider: "groq" }, nvidiaOnly), ["skipped"]);
+  // OpenCode Go takes the OpenCode key, saved under either name.
+  const go = { provider: "opencode", model: "kimi", opencode_provider: "opencode-go" };
+  assert.deepEqual(states(go, nvidiaOnly), ["skipped"]);
+  assert.deepEqual(states(go, { provider: "nvidia", connected: ["opencode"] }), ["answers next"]);
+  assert.deepEqual(states(go, { provider: "nvidia", connected: ["opencode-go"] }), ["answers next"]);
+  // One OpenCode provider out of usage leaves the others usable.
+  const out = new Set(["opencode/opencode"]);
+  assert.deepEqual(states({ provider: "opencode", model: "big-pickle", opencode_provider: "opencode" }, nvidiaOnly, out), ["skipped"]);
+  assert.deepEqual(states({ provider: "opencode", model: "x", opencode_provider: "nvidia" }, nvidiaOnly, out), ["answers next"]);
 });
 
 test("small mode Always lists an OpenCode model once", () => {
@@ -106,4 +126,14 @@ test("a model suggestion names the model, its context and whether it is free", (
   assert.equal(modelLabel({ id: "a", name: "Big", context: 2097152, free: false }), "Big · 2.1M ctx");
   assert.equal(modelLabel({ id: "a/b", context: 262144 }), "a/b · 262K ctx");
   assert.equal(modelLabel({ id: "a/b", context: null }), "a/b");
+});
+
+test("an OpenCode provider's usage mark shows on the OpenCode cell", () => {
+  const until = new Date(Date.now() + 3600e3).toISOString();
+  const later = new Date(Date.now() + 7200e3).toISOString();
+  const exhausted = { "opencode/opencode": { until }, "opencode/nvidia": { until: later } };
+  assert.equal(status("opencode", { exhausted }).state, "Out of usage");
+  assert.equal(exhaustedFor(exhausted, "opencode").until, later);
+  assert.equal(exhaustedFor(exhausted, "codex"), undefined);
+  assert.notEqual(status("codex", { exhausted }).state, "Out of usage");
 });

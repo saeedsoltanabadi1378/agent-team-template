@@ -10,7 +10,24 @@ export const DEFAULTS = Object.freeze({
   notify: { desktop: true, needsYou: true, problems: false, forecasts: true, checkIns: true, ntfyUrl: "", webhookUrl: "" },
   autoRoute: false, // move advisor roles off a provider that is about to hit its limit, restore after reset
   setup: { completedAt: null, coordinator: null }, // first-run setup (the Setup page)
+  ai: {}, // per AI page: the provider and model last picked there ({ provider, model, opencode_provider })
 });
+// The pages that run AI, each remembering its own pick.
+export const AI_PAGES = ["sessions", "skill-review", "skill-ideas", "skill-draft", "projects", "hints"];
+const AI_PROVIDER_IDS = new Set(["claude", "codex", "opencode"]);
+const MODEL_ID = /^[\w.:/@+-]{1,160}$/;
+const VIA_ID = /^[\w.-]{1,60}$/;
+
+// One page's pick, or null when it isn't a usable one.
+export function aiPick(v) {
+  if (!v || typeof v !== "object" || !AI_PROVIDER_IDS.has(v.provider)) return null;
+  const model = typeof v.model === "string" ? v.model.trim() : "";
+  const via = typeof v.opencode_provider === "string" ? v.opencode_provider.trim() : "";
+  if (!MODEL_ID.test(model)) return null;
+  const out = { provider: v.provider, model };
+  if (v.provider === "opencode" && VIA_ID.test(via)) out.opencode_provider = via;
+  return out;
+}
 const COORDINATORS = new Set(["claude", "codex", "antigravity", "opencode"]);
 
 export const settingsPath = (home = homedir()) => process.env.MISSION_SETTINGS_FILE || join(home, ".config/agent-team/mission-settings.json");
@@ -59,6 +76,7 @@ export function normalize(raw, { strict = false } = {}) {
       completedAt: typeof su.completedAt === "string" && Number.isFinite(Date.parse(su.completedAt)) ? new Date(su.completedAt).toISOString() : null,
       coordinator: COORDINATORS.has(su.coordinator) ? su.coordinator : null,
     },
+    ai: Object.fromEntries(AI_PAGES.map((page) => [page, aiPick(r.ai?.[page])]).filter(([, v]) => v)),
   };
 }
 
@@ -84,7 +102,7 @@ export function loadSettings(home = homedir()) {
 export function saveSettings(home = homedir(), patch = {}) {
   if (!patch || typeof patch !== "object" || Array.isArray(patch)) throw Object.assign(new Error("Expected a JSON object"), { code: "invalid" });
   const cur = loadSettings(home);
-  const next = normalize({ ...cur, ...patch, notify: { ...cur.notify, ...(patch.notify || {}) }, setup: { ...cur.setup, ...(patch.setup || {}) } }, { strict: true });
+  const next = normalize({ ...cur, ...patch, notify: { ...cur.notify, ...(patch.notify || {}) }, setup: { ...cur.setup, ...(patch.setup || {}) }, ai: { ...cur.ai, ...(patch.ai || {}) } }, { strict: true });
   const p = settingsPath(home);
   fs.mkdirSync(dirname(p), { recursive: true });
   const tmp = `${p}.${process.pid}.${Date.now()}.tmp`;

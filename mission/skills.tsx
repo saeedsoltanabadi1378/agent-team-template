@@ -2,7 +2,8 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { SkillTips } from "./tips";
 import { SkillDetail, builtIn } from "./skill-detail";
 import { PageHeader } from "./shell";
-import { AiProcess, aiName, aiSignIn, OPENCODE_NOTE, useAiProviders } from "./apply";
+import { AiProcess, aiName, aiSignIn, OPENCODE_NOTE } from "./apply";
+import { ProviderSelect, useAiChoice } from "./model-pick";
 import { Sparkline, StackBar } from "./charts";
 import { InfoTip, KpiTile } from "./kit";
 import { Sparkles, Check, X, Search, ArrowRight, Loader2, Pencil, Inbox, ChevronRight, ChevronDown, Info, Wand2, EyeOff, Plus } from "lucide-react";
@@ -261,26 +262,7 @@ const aiError = (status: number, body: any, provider: string) =>
       ? `The ${provider} CLI wasn't found on this computer.`
       : AI_ERRORS[status] || body?.error || `AI suggestions failed (${status}).`;
 
-// The installed AI CLIs, with the first available one preselected.
-export function useAiChoice() {
-  const status = useAiProviders();
-  const [picked, setProvider] = useState("");
-  const available = (status?.providers || []).filter((p) => p.available);
-  return { status, provider: picked || available[0]?.id || "claude", setProvider, available };
-}
-
-export function ProviderSelect({ ai, busy }: { ai: ReturnType<typeof useAiChoice>; busy: boolean }) {
-  return (
-    <select aria-label="AI provider" value={ai.provider} disabled={busy || !ai.available.length} onChange={(e) => ai.setProvider(e.target.value)}>
-      {(ai.status?.providers || []).map((p) => (
-        <option key={p.id} value={p.id} disabled={!p.available}>
-          {aiName(p.id as any)} CLI
-          {p.available ? "" : " (not found)"}
-        </option>
-      ))}
-    </select>
-  );
-}
+export { ProviderSelect, useAiChoice };
 
 // "Describe it": one AI draft from the user's words, opened in the editor.
 function DescribeSkill({ ai, added, busy, setBusy, saving, onSaving }: { ai: ReturnType<typeof useAiChoice>; added: (n: string, l: string[]) => void; busy: boolean; setBusy: (b: boolean) => void; saving: boolean; onSaving: (b: boolean) => void }) {
@@ -300,7 +282,7 @@ function DescribeSkill({ ai, added, busy, setBusy, saving, onSaving }: { ai: Ret
     setError("");
     setNeedError("");
     try {
-      const r = await fetch("/skills/ai/draft", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ provider, need: need.trim() }) });
+      const r = await fetch("/skills/ai/draft", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...ai.body, need: need.trim() }) });
       const body = await r.json().catch(() => null);
       if (r.ok && body?.draft) {
         setResult(body);
@@ -339,7 +321,7 @@ function DescribeSkill({ ai, added, busy, setBusy, saving, onSaving }: { ai: Ret
       )}
       <div className="ai-ideas-bar">
         <ProviderSelect ai={ai} busy={busy} />
-        <button type="button" className="small" disabled={busy || saving || !ai.available.length || length < 10} onClick={() => (dirty ? setConfirming(true) : ask())}>
+        <button type="button" className="small" disabled={busy || saving || !ai.ready || length < 10} onClick={() => (dirty ? setConfirming(true) : ask())}>
           {busy ? <Loader2 size={14} className="spin" aria-hidden="true" /> : <Sparkles size={14} aria-hidden="true" />}
           {busy ? "Drafting… (up to 3 min)" : result ? "Draft again" : "Draft with AI"}
         </button>
@@ -383,7 +365,7 @@ const MODES = [
 ] as const;
 
 function NewSkill({ added, close }: { added: (n: string, l: string[]) => void; close: () => void }) {
-  const ai = useAiChoice();
+  const ai = useAiChoice("skill-draft");
   const [picked, setMode] = useState<"describe" | "write">("describe");
   // Saving closes the panel, so it waits for a running draft, and the other way round.
   const [drafting, setDrafting] = useState(false);
@@ -431,8 +413,8 @@ function NewSkill({ added, close }: { added: (n: string, l: string[]) => void; c
 }
 
 function AiIdeas({ added, names }: { added: (n: string, l: string[]) => void; names: Set<string> }) {
-  const ai = useAiChoice();
-  const { status, provider, available } = ai;
+  const ai = useAiChoice("skill-ideas");
+  const { status, provider } = ai;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [result, setResult] = useState<any>(null);
@@ -440,7 +422,7 @@ function AiIdeas({ added, names }: { added: (n: string, l: string[]) => void; na
     setBusy(true);
     setError("");
     try {
-      const r = await fetch("/skills/ai", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ provider }) });
+      const r = await fetch("/skills/ai", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(ai.body) });
       const body = await r.json().catch(() => null);
       if (!r.ok) {
         setError(aiError(r.status, body, provider));
@@ -459,7 +441,7 @@ function AiIdeas({ added, names }: { added: (n: string, l: string[]) => void; na
           <Wand2 size={15} aria-hidden="true" /> Ask AI for better ideas
         </b>
         <ProviderSelect ai={ai} busy={busy} />
-        <button type="button" className="small" disabled={busy || !available.length} onClick={ask}>
+        <button type="button" className="small" disabled={busy || !ai.ready} onClick={ask}>
           {busy ? <Loader2 size={14} className="spin" aria-hidden="true" /> : <Sparkles size={14} aria-hidden="true" />}
           {busy ? "Thinking… (up to 3 min)" : result ? "Ask again" : "Suggest with AI"}
         </button>

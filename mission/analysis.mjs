@@ -393,7 +393,7 @@ export async function applyItem(home = homedir(), { id, targets } = {}) {
     const route = routing(home);
     const roles = { ...(current.roles || {}) };
     if (a.chain) roles[a.role] = a.chain;
-    else if (!roles[a.role] && route.roles?.[a.role]) roles[a.role] = route.roles[a.role].chain.map(([provider, model]) => ({ provider, model }));
+    else if (!roles[a.role] && route.roles?.[a.role]) roles[a.role] = route.roles[a.role].chain.map(([provider, model, via]) => ({ provider, model, ...(via ? { opencode_provider: via } : {}) }));
     const options = { ...(current.role_options || {}) };
     if (a.small) options[a.role] = { ...(options[a.role] || {}), small: a.small };
     const saved = saveModels({ ...current, roles, role_options: options }, home, undefined, { source: "analysis", ref: id, base: modelsHash(home) });

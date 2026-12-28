@@ -1,5 +1,5 @@
-// The only writes into a project: marked blocks in AGENTS.md and topic files, and pointer
-// files. Every action is previewed, written all-or-nothing, recorded with the prior content
+// The only writes into a project: marked blocks in AGENTS.md and topic files, pointer
+// files, and single lines of the repository's instruction files that a finding points to. Every action is previewed, written all-or-nothing, recorded with the prior content
 // (mission-project-changes.json) and undone byte for byte. The ledger gets ids only.
 import fs from "node:fs";
 import { dirname, join } from "node:path";
@@ -14,6 +14,9 @@ import { getProject, writeJson, fail } from "./projects.mjs";
 const statePath = (home) => join(home, ".config/agent-team/mission-project-changes.json");
 const MAX_FIELD = 4096;
 const TOPIC = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+// Mission Control's own block markers, in AGENTS.md and in pointer files.
+const MARKER = /<!--\s*mission[:-]/;
+const LINE_KINDS = new Set(["instructions", "rules", "import", "topic", "skill"]);
 const DEST = /^docs\/agents\/[a-z0-9]+(-[a-z0-9]+)*\.md$/;
 const sha = (s) => createHash("sha256").update(s).digest("hex");
 
@@ -296,6 +299,22 @@ export function shared(home, id) {
 
 // ---- the actions ----
 // Returns [{ rel, before, after }] for every file the action reads to decide, in write order.
+// How many lines after a list item belong to it: its wrapped text and nested items.
+function wrapped(segs, i) {
+  const item = /^(\s*)(?:[-*+]|\d+[.)])\s/.exec(bare(segs[i]));
+  if (!item) return 0;
+  let n = 0;
+  for (let j = i + 1; j < segs.length; j++) {
+    const line = bare(segs[j]);
+    if (!line.trim() || line.length - line.trimStart().length <= item[1].length) break;
+    n++;
+  }
+  return n;
+}
+
+// The repository's own instruction files, which the "lines" action may edit.
+const lineFiles = (home, root) => new Set(inventory(home, root).filter((f) => f.scope === "repo" && !f.personal && LINE_KINDS.has(f.kind)).map((f) => f.rel));
+
 function build(home, project, action, params) {
   const root = project.path;
   const p = params && typeof params === "object" ? params : {};
@@ -343,12 +362,15 @@ function build(home, project, action, params) {
       const keep = globalBlocks(old).map((b) => nl + b + nl);
       own.after = `@AGENTS.md${nl}${keep.join("")}`;
     }
-  } else if (action === "topic") {
+  } else if (action === "topic" || action === "link") {
     const topic = typeof p.topic === "string" ? p.topic : "";
     if (!TOPIC.test(topic) || topic.length > 60) throw fail("invalid", "A topic name is lowercase words joined by dashes.");
     const rel = `docs/agents/${topic}.md`;
     const link = `- [${topic}](${rel})`;
+    // "link" lists a topic file that already exists, so agents know to read it.
+    if (action === "link" && current(root, rel) == null) throw fail("invalid", `${rel} does not exist.`, { rel });
     change("AGENTS.md", (t) => (t.split(/\r?\n/).includes(link) ? t : appendToBlock(t, "topics", "Shared knowledge", "Read the topic file that matches your task.", [link])));
+    if (action === "link") return edits;
     const file = open(rel);
     if (file.before != null) throw fail("exists", `${rel} already exists.`, { rel });
     if (p.text != null && typeof p.text !== "string") throw fail("invalid", "Text must be text.");
@@ -367,6 +389,43 @@ function build(home, project, action, params) {
     if (dest !== "AGENTS.md" && !(typeof dest === "string" && DEST.test(dest))) throw fail("invalid", "Pick where the text goes.");
     if (dest !== "AGENTS.md" && open(dest).before == null) throw fail("invalid", `${dest} does not exist. Create the topic first.`);
     addLine(dest, "- " + text);
+  } else if (action === "lines") {
+    // Change or remove lines a finding points to. Each names the text it expects, so a file
+    // that moved on since the page was read is refused, not edited in the wrong place.
+    const list = Array.isArray(p.lines) ? p.lines : [];
+    if (!list.length || list.length > 20) throw fail("invalid", "Name the lines to change.");
+    const editable = lineFiles(home, root);
+    const byFile = new Map();
+    for (const it of list) {
+      const ok = it && typeof it.rel === "string" && Number.isInteger(it.line) && it.line > 0 && typeof it.from === "string" && (it.to === null || typeof it.to === "string");
+      if (!ok) throw fail("invalid", "Name each line by file, number and text.");
+      if (!editable.has(it.rel)) throw fail("invalid", `${it.rel} can't be edited here.`, { rel: it.rel });
+      if (it.to !== null && (/[\r\n]/.test(it.to) || Buffer.byteLength(it.to) > MAX_FIELD)) throw fail("invalid", "A line can't hold line breaks or more than 4 KB.");
+      if (MARKER.test(it.from) || (it.to !== null && /<!--|-->/.test(it.to))) throw fail("invalid", "Lines with Mission Control markers can't be edited here.");
+      const items = byFile.get(it.rel) || byFile.set(it.rel, []).get(it.rel);
+      if (items.some((x) => x.line === it.line)) throw fail("invalid", "Each line can be changed once.");
+      items.push(it);
+    }
+    for (const [rel, items] of byFile)
+      change(rel, (t) => {
+        const segs = segments(t);
+        // Check every line against the file as it is, before changing any of them.
+        const spans = items.map((it) => {
+          const seg = segs[it.line - 1];
+          if (seg === undefined || bare(seg) !== it.from) throw fail("conflict", `${rel} line ${it.line} changed since this page was read. Reload it.`, { rel });
+          const n = it.to === null ? 1 + wrapped(segs, it.line - 1) : 1;
+          if (segs.slice(it.line - 1, it.line - 1 + n).some((x) => MARKER.test(x))) throw fail("invalid", "Lines with Mission Control markers can't be edited here.");
+          return { it, n };
+        });
+        for (const { it, n } of spans) if (items.some((o) => o !== it && o.line > it.line && o.line < it.line + n)) throw fail("invalid", `Line ${it.line} of ${rel} is removed with the lines under it, so they can't be changed too.`);
+        // From the bottom up, so removing a line leaves the numbers above it as they were.
+        for (const { it, n } of spans.sort((a, b) => b.it.line - a.it.line)) {
+          const seg = segs[it.line - 1];
+          if (it.to === null) segs.splice(it.line - 1, n);
+          else segs[it.line - 1] = it.to + seg.slice(bare(seg).length);
+        }
+        return segs.join("");
+      });
   } else throw fail("invalid", "Unknown action.");
   return edits;
 }
@@ -411,8 +470,9 @@ export function applyAction(home, { id, action, params, base } = {}) {
   }
   const given = base && typeof base === "object" ? base : {};
   // Compare before building: a changed file would otherwise show up as a different error.
+  const lines = action === "lines" ? lineFiles(home, project.path) : new Set();
   for (const [rel, hash] of Object.entries(given)) {
-    if (rel !== "AGENTS.md" && rel !== "CLAUDE.md" && rel !== "GEMINI.md" && !DEST.test(rel)) throw fail("conflict", "The files changed. Preview again.", { rel });
+    if (rel !== "AGENTS.md" && rel !== "CLAUDE.md" && rel !== "GEMINI.md" && !DEST.test(rel) && !lines.has(rel)) throw fail("conflict", "The files changed. Preview again.", { rel });
     refuseLinks(project.path, rel);
     if (hashOf(current(project.path, rel)) !== hash) throw fail("conflict", `${rel} changed since the preview.`, { rel });
   }

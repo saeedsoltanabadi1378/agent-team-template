@@ -133,4 +133,30 @@ test("AI prompt holds only repository files; answers are filtered", () => {
   assert.equal(findings[0].type, "ai");
   assert.equal(findings[0].severity, "low");
   assert.deepEqual(findings[0].refs, [{ rel: "AGENTS.md", line: 2 }]);
+  assert.equal(findings[0].fix, undefined);
+  const noted = parseKnowledgeFindings(
+    JSON.stringify({ findings: [{ title: "A", note: "Run dotnet test.", file: "AGENTS.md" }, { title: "B", note: "Use x.", file: "../etc/passwd" }, { title: "C", note: "  " }] }),
+    files,
+  ).findings;
+  assert.deepEqual(noted.map((f) => f.fix), [{ action: "note", params: { text: "Run dotnet test.", dest: "AGENTS.md" } }, { action: "note", params: { text: "Use x.", dest: "AGENTS.md" } }, undefined]);
+});
+
+test("placeholders, bare extensions, code and paths inside a sub-repository are not stale paths", () => {
+  const restore = env();
+  try {
+    const home = realpath(fs.mkdtempSync(join(tmpdir(), "mission-stale-")));
+    const root = tree(join(home, "work"), {
+      "svc-a/src/Host/Host.csproj": "",
+      "svc-a/src/Migrations/x.cs": "",
+      "AGENTS.md":
+        "See `.cs`, `.csproj`, `.git/HEAD`, `migrationBuilder.Sql`, `.agents/plans/EB-xxxx/`, `yyyyMMddHHmm_Name.cs`.\nBuild `src/Host/Host.csproj` and `Migrations/`, not `src/Gone/Gone.csproj`.\nOld: `Old/Host.csproj`.\n",
+    });
+    const stale = staticFindings(root, inventory(home, root)).filter((f) => f.type === "stale-path");
+    assert.deepEqual(stale.map((f) => f.title), ["Missing path: src/Gone/Gone.csproj", "Missing path: Old/Host.csproj"]);
+    // Each names its line exactly, and where a file of the same name now is.
+    assert.equal(stale[1].refs[0].raw, "Old: `Old/Host.csproj`.");
+    assert.deepEqual([stale[0].suggest, stale[1].suggest, stale[1].path], [undefined, ["svc-a/src/Host/Host.csproj"], "Old/Host.csproj"]);
+  } finally {
+    restore();
+  }
 });

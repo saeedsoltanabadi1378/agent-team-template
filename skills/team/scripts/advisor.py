@@ -199,8 +199,25 @@ def read_exhausted(now=None):
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return {}
     return {name: entry for name, entry in items
-            if name in PROVIDERS and isinstance(entry, dict)
+            if exhausted_name(name) and isinstance(entry, dict)
             and now < (_timestamp(entry.get("until")) or 0) <= now + EXHAUSTED_MAX}
+
+
+def exhausted_name(name):
+    """A provider, or "opencode/<OpenCode provider>": OpenCode limits are per OpenCode provider, so one
+    provider's limit (such as OpenCode's own free tier) doesn't pause steps that call another."""
+    return name in PROVIDERS or bool(isinstance(name, str) and re.fullmatch(r"opencode/[\w.-]{1,60}", name))
+
+
+def opencode_exhausted_key(via=None):
+    return f"opencode/{via or opencode_provider()}"
+
+
+def step_exhausted(entries, name, via=None):
+    """The out-of-usage entry that stops a step, if any: its provider's, or for OpenCode its OpenCode provider's."""
+    if name in entries:
+        return entries[name]
+    return entries.get(opencode_exhausted_key(via)) if name == "opencode" else None
 
 
 def write_exhausted(providers):
@@ -238,7 +255,7 @@ def mark_exhausted(provider, until=None, source="advisor", role=None, reason="",
     now = time.time() if now is None else now
     entries = read_exhausted(now)
     if until is None:
-        until = now + EXHAUSTED_DEFAULT[provider]
+        until = now + EXHAUSTED_DEFAULT[provider.split("/")[0]]
         # A guess never shortens a time that is already known.
         until = max(until, _timestamp(entries.get(provider, {}).get("until")) or 0)
     entries[provider] = {"until": _local_iso(until), "since": _local_iso(now), "source": source,
@@ -365,16 +382,26 @@ def _chain(role, chain, allowed, label):
         name = ALIASES.get(str(item.get("provider", "")).lower(), str(item.get("provider", "")).lower()) \
             if isinstance(item, dict) else None
         model = item.get("model") if isinstance(item, dict) else None
-        if name not in allowed or not (model is None or (isinstance(model, str) and model.strip())):
+        # An OpenCode step may name its own provider; otherwise it uses opencode_provider.
+        via = item.get("opencode_provider") if isinstance(item, dict) and name == "opencode" else None
+        if name not in allowed or not (model is None or (isinstance(model, str) and model.strip())) or not (
+            via is None or (isinstance(via, str) and OPENCODE_PROVIDER_RE.fullmatch(via.strip()))
+        ):
             print(f"warning: models.json {label} {role!r} has an invalid entry {item!r}; using the default",
                   file=sys.stderr)
             return None
-        out.append((name, model.strip() if model else None))
+        step = (name, model.strip() if model else None)
+        out.append(step + (via.strip(),) if via else step)
     return out or None
 
 
+def step_via(step):
+    """The OpenCode provider a chain step names itself, or None to use opencode_provider()."""
+    return step[2] if len(step) > 2 else None
+
+
 def role_candidates(role, models=None):
-    """Ordered (provider, model) chain for a role: models.json "roles" entry (may include opencode) or the
+    """Ordered (provider, model[, opencode provider]) chain for a role: models.json "roles" entry (may include opencode) or the
     built-in one, which holds subscriptions only."""
     models = load_models() if models is None else models
     default = list(roles[role][0]) if role in roles else list(DEFAULT_CUSTOM_CHAIN)
@@ -411,20 +438,30 @@ def plan_candidates(role, coordinator, provider="auto", small=False):
         else:
             candidates = role_candidates(role)
     planned = []
-    for name, model in candidates:
+    for step in candidates:
+        name, model, via = step[0], step[1], step_via(step)
         if provider == "auto" and name == coordinator:
             continue  # the coordinator's own provider is reserved for the coordinator and its native workers
         if provider not in ("auto", name):
             continue
         if name == "opencode":
             model = model or opencode_model()
+            via = via if via and via != opencode_provider() else None
             # The default small chain is OpenCode plus the role chain, which may name the same model.
-            if (name, model) in planned:
+            if ((name, model, via) if via else (name, model)) in planned:
                 continue
-        else:
-            model = model or (codex_model() if name == "codex" else None)
+            planned.append((name, model, via) if via else (name, model))
+            continue
+        model = model or (codex_model() if name == "codex" else None)
         planned.append((name, model))
     return planned
+
+
+def shown_model(step):
+    """How a planned step's model is shown and logged: OpenCode models with their provider."""
+    if step[0] == "opencode":
+        return f"{step_via(step) or opencode_provider()}/{step[1]}"
+    return step[1]
 
 
 def routing_matrix(role_names=None, skill_map=None, skill_prefix="team-"):
@@ -446,10 +483,10 @@ def routing_matrix(role_names=None, skill_map=None, skill_prefix="team-"):
             "custom": role not in roles,
             "light": light,
             "light_default": "always" if role in LIGHT_ROLES_ALWAYS else "small" if role in LIGHT_ROLES_SMALL else None,
-            "chain": [[n, m] for n, m in role_candidates(role, models)],
-            "small_chain": [[n, m] for n, m in small_candidates(role, models)] if small_chain is not None else None,
-            "plans": {c: {"normal": [[n, m] for n, m in plan_candidates(role, c)],
-                          "small": [[n, m] for n, m in plan_candidates(role, c, small=True)] if light == "small" else None}
+            "chain": [list(s) for s in role_candidates(role, models)],
+            "small_chain": [list(s) for s in small_candidates(role, models)] if small_chain is not None else None,
+            "plans": {c: {"normal": [list(s) for s in plan_candidates(role, c)],
+                          "small": [list(s) for s in plan_candidates(role, c, small=True)] if light == "small" else None}
                       for c in PROVIDERS},
         }
     return out
@@ -560,12 +597,15 @@ def opencode_cli():
     return "opencode-cli"
 
 
+OPENCODE_PROVIDER_RE = re.compile(r"[\w.-]{1,60}")
+
+
 def opencode_provider():
     """OpenCode provider id the light model is called through (models.json "opencode_provider", default nvidia)."""
     configured = load_models().get("opencode_provider")
     configured = configured.strip() if isinstance(configured, str) else ""
     value = os.environ.get("TEAM_OPENCODE_PROVIDER") or configured or "nvidia"
-    return value if re.fullmatch(r"[\w.-]{1,60}", value) else "nvidia"
+    return value if OPENCODE_PROVIDER_RE.fullmatch(value) else "nvidia"
 
 
 def opencode_model():
@@ -600,12 +640,13 @@ def _wake_opencode_service():
     return _read_opencode_service()
 
 
-def consult_opencode(model, prompt):
-    """Return (returncode, reply, stderr) via OpenCode's stateless generate endpoint."""
+def consult_opencode(model, prompt, via=None):
+    """Return (returncode, reply, stderr) via OpenCode's stateless generate endpoint. `via`: the provider
+    to call the model through, default opencode_provider()."""
     svc = _read_opencode_service() or _wake_opencode_service()
     if not svc:
         return 1, "", "OpenCode service state missing; check opencode-cli"
-    body = json.dumps({"prompt": prompt, "model": {"providerID": opencode_provider(), "id": model}}).encode("utf-8")
+    body = json.dumps({"prompt": prompt, "model": {"providerID": via or opencode_provider(), "id": model}}).encode("utf-8")
     for attempt in range(2):
         url, password = svc
         token = base64.b64encode(f"opencode:{password}".encode("utf-8")).decode("ascii")
@@ -639,10 +680,10 @@ def consult_opencode(model, prompt):
     return 1, "", "OpenCode request failed"
 
 
-def consult(provider, model, prompt):
-    """Return (returncode, reply, stderr)."""
+def consult(provider, model, prompt, via=None):
+    """Return (returncode, reply, stderr). `via`: an OpenCode step's own provider."""
     if provider == "opencode":
-        return consult_opencode(model, prompt)
+        return consult_opencode(model, prompt, via) if via else consult_opencode(model, prompt)
     with tempfile.TemporaryDirectory() as cwd:
         stdin, timeout, last = prompt, 150, None
         if provider == "antigravity":
@@ -725,13 +766,15 @@ def route(role, brief, coordinator, provider="auto", ticket="UNTICKETED", coordi
     prompt = instructions + "\n" + task + " Use only supplied data. No tools, files or actions. Be concise. Data:\n" + brief
 
     sub_exhausted = set()
-    for name, model in candidates:
-        out = None if ignore_exhausted else read_exhausted().get(name)
+    for step in candidates:
+        name, model, via = step[0], step[1], step_via(step)
+        out = None if ignore_exhausted else step_exhausted(read_exhausted(), name, via)
         if out:
-            print(f"{name}: out of usage until {local_time(out['until'])}; skipped", file=sys.stderr)
+            shown_name = opencode_exhausted_key(via) if name == "opencode" and name not in read_exhausted() else name
+            print(f"{shown_name}: out of usage until {local_time(out['until'])}; skipped", file=sys.stderr)
             now = _iso(time.time())
             record_dispatch(role=role, provider=name,
-                            model=f"{opencode_provider()}/{model}" if name == "opencode" else model,
+                            model=shown_model(step),
                             coordinator=coordinator, ticket=ticket, outcome="skipped", exit=None,
                             start=now, end=now)
             if provider != "auto":
@@ -741,12 +784,12 @@ def route(role, brief, coordinator, provider="auto", ticket="UNTICKETED", coordi
                 sub_exhausted.add(name)
             continue
         if name == "opencode":
-            print(f"{role}: opencode {opencode_provider()}/{model} [coordinator={coordinator}]", file=sys.stderr)
+            print(f"{role}: opencode {shown_model(step)} [coordinator={coordinator}]", file=sys.stderr)
         else:
             print(f"{role}: {name} {model or '(default model)'} [coordinator={coordinator}]", file=sys.stderr)
 
         started = time.time()
-        shown = f"{opencode_provider()}/{model}" if name == "opencode" else model
+        shown = shown_model(step)
 
         def note(outcome, exit_code=None, _name=name, _model=shown, _start=started):
             record_dispatch(role=role, provider=_name, model=_model, coordinator=coordinator,
@@ -754,7 +797,7 @@ def route(role, brief, coordinator, provider="auto", ticket="UNTICKETED", coordi
                             start=_iso(_start), end=_iso(time.time()))
 
         try:
-            code, reply, err = consult(name, model, prompt)
+            code, reply, err = consult(name, model, prompt, via=via) if via else consult(name, model, prompt)
         except (OSError, subprocess.TimeoutExpired) as error:
             note("error")
             if name == "opencode" and provider == "auto":
@@ -769,7 +812,8 @@ def route(role, brief, coordinator, provider="auto", ticket="UNTICKETED", coordi
 
         if is_quota:
             note("quota", code)
-            note_quota(name, role, diagnostic)
+            # An OpenCode limit belongs to the OpenCode provider that reported it.
+            note_quota(opencode_exhausted_key(via) if name == "opencode" else name, role, diagnostic)
         elif is_auth:
             note("auth", code)
         elif code or not reply:
@@ -788,14 +832,14 @@ def route(role, brief, coordinator, provider="auto", ticket="UNTICKETED", coordi
                 if provider == "auto":
                     print("opencode: unavailable/not signed in; falling back", file=sys.stderr)
                     continue
-                print(f"opencode: not signed in / {opencode_provider()} key missing in OpenCode", file=sys.stderr)
+                print(f"opencode: not signed in / {via or opencode_provider()} key missing in OpenCode", file=sys.stderr)
                 return 1
             if code or not reply:
                 detail = f"exit {code}" if code else "empty reply"
                 if provider == "auto":
                     print(f"opencode: unavailable/failed ({detail}); falling back", file=sys.stderr)
                     continue
-                print(f"opencode: failed ({detail}); check the OpenCode {opencode_provider()} provider", file=sys.stderr)
+                print(f"opencode: failed ({detail}); check the OpenCode {via or opencode_provider()} provider", file=sys.stderr)
                 return 1
             print(reply)
             return 0
@@ -889,6 +933,8 @@ def main(argv=None, default_skills_dir=None, default_skill_prefix="team-",
         name = ALIASES.get(args.clear_exhausted, args.clear_exhausted)
         entries = {} if name == "all" else read_exhausted()
         entries.pop(name, None)
+        if name == "opencode":  # also each OpenCode provider's own limit
+            entries = {k: v for k, v in entries.items() if not k.startswith("opencode/")}
         if not write_exhausted(entries):
             return 1
     if args.status or args.mark_exhausted or args.clear_exhausted:
@@ -911,10 +957,12 @@ def main(argv=None, default_skills_dir=None, default_skill_prefix="team-",
         print(f"{args.role} [coordinator={coordinator}, provider={provider}, small={args.small}] models: {source}")
         planned = plan_candidates(args.role, coordinator, provider, args.small)
         exhausted = {} if args.ignore_exhausted else read_exhausted()
-        for n, (name, model) in enumerate(planned, 1):
-            shown = f"{opencode_provider()}/{model}" if name == "opencode" else (model or "(host default model)")
-            if name in exhausted:
-                shown += f" (out of usage until {local_time(exhausted[name]['until'])}, will skip)"
+        for n, step in enumerate(planned, 1):
+            name = step[0]
+            shown = shown_model(step) or "(host default model)"
+            out = step_exhausted(exhausted, name, step_via(step))
+            if out:
+                shown += f" (out of usage until {local_time(out['until'])}, will skip)"
             print(f"  {n}. {name} {shown}")
         if not planned:
             print("  (none: no external advisor for this role; the coordinator uses its native workers)")

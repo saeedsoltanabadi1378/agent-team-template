@@ -59,7 +59,7 @@ function duplicates(files) {
     // Repeats among the user's own files are not this project's business.
     if (involved.every((f) => f.scope === "user")) continue;
     const together = involved.some((a, i) => involved.slice(i + 1).some((b) => !nested(a) && !nested(b) && a.agents.some((x) => b.agents.includes(x))));
-    const refs = list.slice(0, 5).flatMap((where) => [...where].map(([f, line]) => ({ rel: f.rel, line, text: excerpt(lines(f)[line - 1]) })));
+    const refs = list.slice(0, 5).flatMap((where) => [...where].map(([f, line]) => ({ rel: f.rel, line, text: excerpt(lines(f)[line - 1]), raw: lines(f)[line - 1] })));
     out.push(
       finding(
         "duplicate",
@@ -91,7 +91,7 @@ function contradictions(files) {
       }
     });
   }
-  const ref = (h) => ({ rel: h.f.rel, line: h.line, text: excerpt(h.text) });
+  const ref = (h) => ({ rel: h.f.rel, line: h.line, text: excerpt(h.text), raw: h.text });
   const out = [];
   const pairs = named
     .filter((a) => !nested(a.f))
@@ -132,9 +132,44 @@ function spans(f) {
   return out;
 }
 
+// Placeholders such as `EB-xxxx/` or `yyyyMMddHHmm_Name.cs`, not real paths.
+const PLACEHOLDER = /x{3,}|X{3,}|y{4}|Y{4}|N{3,}|\bfoo\b|\bbar\b|your[-_]|<|>/;
+// `.cs`, `.git/HEAD`: an extension alone, or git's own folder.
+const NOT_A_PATH = /^\.[A-Za-z0-9]+$|^\.git(?:\/|$)/;
+// `migrationBuilder.Sql`: code, since file extensions are written in one case.
+const mixedExt = (p) => {
+  const ext = /\.([A-Za-z0-9]+)$/.exec(p)?.[1];
+  return !!ext && ext !== ext.toLowerCase() && ext !== ext.toUpperCase();
+};
+
 function stalePaths(root, repoFiles) {
-  let names = null;
-  const anywhere = (name) => (names ||= new Set(walk(root, () => true, 6, [], 20000).map((p) => p.split(/[\\/]/).pop().toLowerCase()))).has(name.toLowerCase());
+  let tree = null;
+  // Every file and folder up to 6 levels down, as lowercase paths relative to the root.
+  const index = () => {
+    if (tree) return tree;
+    const names = new Set();
+    const paths = new Set();
+    for (const abs of walk(root, () => true, 6, [], 20000)) {
+      const parts = posix(relative(root, abs)).split("/");
+      names.add(parts[parts.length - 1].toLowerCase());
+      for (let i = 1; i <= parts.length; i++) paths.add(parts.slice(0, i).join("/"));
+    }
+    const all = [...paths];
+    return (tree = { names, all, paths: all.map((p) => p.toLowerCase()) });
+  };
+  const anywhere = (name) => index().names.has(name.toLowerCase());
+  // In a folder of several repositories, `src/Host/` usually means one of them.
+  const below = (rel) => {
+    const tail = "/" + rel.toLowerCase();
+    return index().paths.some((p) => p.endsWith(tail));
+  };
+  // Where a missing file or folder may have gone: up to 3 paths with the same name.
+  const moved = (rel) => {
+    const name = rel.split("/").pop().toLowerCase();
+    // Not from hidden folders (.tmp-*, .git), unless the path named one itself.
+    const hidden = (p) => !rel.startsWith(".") && p.split("/").some((x) => x.startsWith("."));
+    return index().all.filter((p, i) => index().paths[i].split("/").pop() === name && !hidden(p)).slice(0, 3);
+  };
   const out = [];
   for (const f of repoFiles) {
     const seen = new Set();
@@ -142,6 +177,7 @@ function stalePaths(root, repoFiles) {
       if (s.block) continue;
       const p = s.code.replace(/#.*$/, "").replace(/:\d+(?:[-:]\d+)?$/, "");
       if (!p || seen.has(p) || /[\s*?{}<>[\]$%|=,;()'"]|:\/\/|^[~/@\\#-]|^[A-Za-z]:|^mailto:|\.\.\.|…/.test(p)) continue;
+      if (PLACEHOLDER.test(p) || NOT_A_PATH.test(p.replace(/^\.\//, "")) || mixedExt(p)) continue;
       const slash = p.includes("/");
       const known = KNOWN_EXT.test(p);
       if (!slash && !known) continue;
@@ -152,8 +188,10 @@ function stalePaths(root, repoFiles) {
       if (slash && !known && !p.endsWith("/") && !s.link && !bases.some((b) => fs.existsSync(join(b, clean.split("/")[0])))) continue;
       // A bare file name may live anywhere in the project.
       if (!slash && (!clean || anywhere(clean))) continue;
+      if (slash && below(clean)) continue;
       seen.add(p);
-      out.push(finding("stale-path", "medium", `Missing path: ${p}`, `${f.rel} mentions a file or folder that does not exist.`, [{ rel: f.rel, line: s.line, text: excerpt(s.raw) }]));
+      const suggest = moved(clean);
+      out.push(finding("stale-path", "medium", `Missing path: ${p}`, `${f.rel} mentions a file or folder that does not exist.`, [{ rel: f.rel, line: s.line, text: excerpt(s.raw), raw: s.raw }], { path: p, ...(suggest.length ? { suggest } : {}) }));
     }
   }
   return out;
@@ -179,7 +217,7 @@ function staleCommands(root, repoFiles) {
         if (!tool.includes(" ") && fs.existsSync(join(root, "node_modules/.bin", script))) continue;
         if (scripts.has(script) || seen.has(script)) continue;
         seen.add(script);
-        out.push(finding("stale-command", "high", `Missing script: ${tool} ${script}`, `No package.json here has a "${script}" script.`, [{ rel: f.rel, line: s.line, text: excerpt(s.raw) }]));
+        out.push(finding("stale-command", "high", `Missing script: ${tool} ${script}`, `No package.json here has a "${script}" script.`, [{ rel: f.rel, line: s.line, text: excerpt(s.raw), raw: s.raw }]));
       }
     }
   }

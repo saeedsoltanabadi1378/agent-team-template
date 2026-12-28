@@ -2,6 +2,7 @@
 // Sends only a sanitized session summary (stage counts, facet counts, rule
 // hint ids, installed skill names/descriptions) over stdin in a temporary
 // working directory with API-key env vars scrubbed.
+import { AsyncLocalStorage } from "node:async_hooks";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
@@ -527,9 +528,18 @@ export function checkJsonPost(req, host) {
 
 export const checkAiRequest = checkJsonPost;
 
-function cliArgs(provider) {
+// The model an AI page picked for this run: { model, via } (via: an OpenCode model's provider).
+// Kept per request, so every runner below uses it without passing it down. No model: the CLI's default.
+const picked = new AsyncLocalStorage();
+export const AI_MODEL_RE = /^[\w.:/@+-]{1,160}$/;
+export const AI_VIA_RE = /^[\w.-]{1,60}$/;
+export const withAiModel = (choice, fn) => picked.run(choice && choice.model ? choice : {}, fn);
+
+function cliArgs(provider, model = "") {
+  const m = model ? [provider === "claude" ? "--model" : "-m", model] : [];
   if (provider === "claude") {
     return [
+      ...m,
       "-p",
       "--output-format",
       "stream-json",
@@ -553,6 +563,7 @@ function cliArgs(provider) {
     "--skip-git-repo-check",
     "-s",
     "read-only",
+    ...m,
     "-",
   ];
 }
@@ -782,12 +793,14 @@ export async function runCliPrompt({ provider, prompt: makePrompt, timeoutMs = 1
     throw aiError("busy", "An AI hints run is already in progress");
   }
 
+  const choice = picked.getStore() || {};
   if (provider === "opencode") {
     const bin = resolveBin ? resolveBin(provider) : resolvedBins().opencode;
     if (!bin) throw aiError("missing-cli", "opencode CLI not found");
     activeRun = true;
     try {
-      return await runOpencode({ bin, prompt: makePrompt(), timeoutMs, trace, ...opencode });
+      const target = choice.model ? { providerID: choice.via || opencodeTarget().providerID, id: choice.model } : undefined;
+      return await runOpencode({ bin, prompt: makePrompt(), timeoutMs, trace, ...(target ? { target } : {}), ...opencode });
     } finally {
       activeRun = false;
     }
@@ -804,7 +817,7 @@ export async function runCliPrompt({ provider, prompt: makePrompt, timeoutMs = 1
   activeRun = true;
   const cwd = fs.mkdtempSync(join(tmpdir(), "mission-ai-hints-"));
   const prompt = makePrompt();
-  const args = cliArgs(provider);
+  const args = cliArgs(provider, choice.model);
   const env = scrubEnv(process.env);
   if (trace) {
     trace.command = shown(bin, args) + " < prompt";

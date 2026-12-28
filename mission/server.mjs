@@ -10,12 +10,12 @@ import { attention } from "./attention.mjs";
 import { skills, skillText, skillFile, inventory, userRoots, projectRoots } from "./skills.mjs";
 import { insights } from "./insights-data.mjs";
 import { skillHints, installedSkills, modelRightsize } from "./hints-data.mjs";
-import { aiStatus, aiBusy, checkJsonPost, summarize, runAiHints, skillIdeasSummary, runAiSkillIdeas, validateNeed, runAiSkillDraft, isAiProvider } from "./ai-hints.mjs";
+import { aiStatus, aiBusy, checkJsonPost, summarize, runAiHints, skillIdeasSummary, runAiSkillIdeas, validateNeed, runAiSkillDraft, isAiProvider, withAiModel } from "./ai-hints.mjs";
 import { startTrace, finishTrace, getTrace, activeTrace, step as traceStep } from "./ai-trace.mjs";
 import { createSkill, validateSkill } from "./skill-create.mjs";
 import { buildFixes, applyFix, undoFix, appliedAt } from "./model-fixes.mjs";
 import { report, previousReport, forecast, correctionTheme, isWindow } from "./report-data.mjs";
-import { loadSettings, saveSettings, publicSettings } from "./settings.mjs";
+import { loadSettings, saveSettings, publicSettings, aiPick } from "./settings.mjs";
 import { send as sendNotification, startNotifier } from "./notify.mjs";
 import { applyRule, undoRule, ruleTargets, adviceId, learnedState } from "./rules.mjs";
 import { cleanRule } from "./corrections.mjs";
@@ -24,7 +24,7 @@ import { providersState, detectOpencode, saveOpencode, removeOpencodeKey, openco
 import { routeState, previewRoute, applyRoute, restoreRoute, restoreIfDue } from "./routes.mjs";
 import { forecastAttention } from "./limits.mjs";
 import { setupState, cliStatus, startLogin, runInstall, previewRoutes, writeRoutes, checkCoordinator, savePaidKey, initProject, setupNeeded } from "./setup.mjs";
-import { addProject, removeProject, getProject, listProjects, projectDetail, projectKnowledge } from "./projects.mjs";
+import { addProject, removeProject, dismissFindings, markDismissed, getProject, listProjects, projectDetail, projectKnowledge } from "./projects.mjs";
 import { shared, previewAction, applyAction, undoAction } from "./knowledge-write.mjs";
 import { inventory as knowledgeInventory } from "./knowledge.mjs";
 import { runAiKnowledge } from "./knowledge-ai.mjs";
@@ -252,7 +252,7 @@ async function analysisRoutes(req, res, path, home) {
     if (path === "/analysis/run") {
       const days = isWindow(body.days);
       const settings = loadSettings(home);
-      const out = await traced(home, { key: "sessions", kind: "sessions", provider, title: `Analyze the last ${days} days` }, async (trace) => {
+      const out = await withPick(home, "sessions", body, () => traced(home, { key: "sessions", kind: "sessions", provider, title: `Analyze the last ${days} days` }, async (trace) => {
         traceStep(trace, `Reading the last ${days} days of session logs`, settings.readMessages ? "corrections included (Learn from my corrections is on)" : "no message text");
         const [r, installed, health] = await Promise.all([
           report(home, days, { readMessages: settings.readMessages }),
@@ -260,7 +260,7 @@ async function analysisRoutes(req, res, path, home) {
           Promise.resolve().then(() => advisorHealth(home, { days })).catch(() => null),
         ]);
         return analyzeSessions(home, { provider, days, report: r, installed, health, trace });
-      });
+      }));
       return json(res, 200, out);
     }
     if (path === "/analysis/apply") return json(res, 200, await applyItem(home, { id: body.id, targets: body.targets }));
@@ -283,11 +283,11 @@ async function analysisRoutes(req, res, path, home) {
       skill.id = body.id;
       if (path === "/skills/review/apply") return json(res, 200, applySkillReview(home, body.id, skill));
       if (path === "/skills/review/undo") return json(res, 200, undoSkillReview(home, body.id, skill));
-      const out = await traced(home, { key: "skill-review:" + body.id, kind: "skill-review", provider, title: `Review ${skill.name}` }, async (trace) => {
+      const out = await withPick(home, "skill-review", body, () => traced(home, { key: "skill-review:" + body.id, kind: "skill-review", provider, title: `Review ${skill.name}` }, async (trace) => {
         traceStep(trace, "Counting how the skill was used");
         const usage = (await skills(home)).skills.find((x) => x.id === body.id)?.usage || {};
         return reviewSkill(home, { provider, skill, trace, usage: { invoked: usage.invoked || 0, read_as_file: usage.read || 0, advisor_calls: usage.advisor || 0, sessions: usage.sessionCount || 0 } });
-      });
+      }));
       return json(res, 200, out);
     }
     // Saving asks OpenCode again rather than using the cached answer.
@@ -302,7 +302,7 @@ async function analysisRoutes(req, res, path, home) {
 }
 
 // ---- Projects and their knowledge (projects.mjs, knowledge*.mjs) ----
-const PROJECT_POSTS = new Set(["/projects/add", "/projects/remove", "/projects/preview", "/projects/apply", "/projects/undo", "/projects/ai"]);
+const PROJECT_POSTS = new Set(["/projects/add", "/projects/remove", "/projects/preview", "/projects/apply", "/projects/undo", "/projects/ai", "/projects/dismiss"]);
 const PROJECT_GETS = new Set(["/projects", "/projects/detail", "/projects/knowledge", "/projects/shared"]);
 const PROJECT_STATUS = { "not-found": 404, invalid: 400, missing: 400, "not-dir": 400, duplicate: 400, exists: 400, symlink: 400, "confirm-required": 400, home: 400, "broken-block": 400, conflict: 409, edited: 409, "write-failed": 500 };
 async function projectRoutes(req, res, path, home, runAi) {
@@ -321,15 +321,16 @@ async function projectRoutes(req, res, path, home, runAi) {
     if (path === "/projects/preview") return json(res, 200, previewAction(home, body));
     if (path === "/projects/apply") return json(res, 200, applyAction(home, body));
     if (path === "/projects/undo") return json(res, 200, undoAction(home, body.changeId));
+    if (path === "/projects/dismiss") return json(res, 200, dismissFindings(home, body.id, body.findings, body.dismissed !== false));
     if (!aiStatus().enabled) return json(res, 403, { error: "disabled", message: "AI suggestions are disabled (MISSION_AI_HINTS=0)." });
     const provider = body.provider;
     if (!isAiProvider(provider)) return json(res, 400, { error: "invalid", message: "Pick Claude Code, Codex or OpenCode." });
     const project = getProject(home, body.id);
-    const out = await traced(home, { key: "projects", kind: "projects", provider, title: `Review the knowledge of ${project.name}` }, async (trace) => {
+    const out = await withPick(home, "projects", body, () => traced(home, { key: "projects", kind: "projects", provider, title: `Review the knowledge of ${project.name}` }, async (trace) => {
       traceStep(trace, "Reading the project's instruction files", "secrets redacted; no memory or user-level files");
       return runAi({ provider, files: knowledgeInventory(home, project.path), trace });
-    });
-    return json(res, 200, out);
+    }));
+    return json(res, 200, { ...out, findings: markDismissed(home, body.id, out?.findings) });
   } catch (e) {
     if (e?.code === "too-large") return json(res, 413, { error: "too-large", message: e.message });
     const status = PROJECT_STATUS[e?.code] || AI_STATUS[e?.code] || 500;
@@ -369,6 +370,18 @@ async function setupRoutes(req, res, path, home) {
     if (e?.code === "too-large") return json(res, 413, { error: e.message });
     return json(res, { busy: 409, failed: 502 }[e?.code] || statusOf(e), { error: e?.message || "Setup step failed" });
   }
+}
+
+// Runs an AI page's request with the model picked there ({ provider, model, opencode_provider } in
+// the body) and remembers that pick for the page. Without a usable model the CLI's default is used.
+function withPick(home, page, body, fn) {
+  const pick = aiPick(body);
+  if (pick) {
+    try {
+      saveSettings(home, { ai: { [page]: pick } });
+    } catch {}
+  }
+  return withAiModel(pick && { model: pick.model, via: pick.opencode_provider }, fn);
 }
 
 export function createHandler({ host, home, js = "", css = "", clients = null, update = () => {}, getForecastItems = () => [], runSkillDraft = runAiSkillDraft, runKnowledgeAi = runAiKnowledge }) {
@@ -473,13 +486,13 @@ export function createHandler({ host, home, js = "", css = "", clients = null, u
             return res.end(JSON.stringify({ error: "Invalid provider" }));
           }
           try {
-            const result = await traced(userHome, { key: "skill-ideas", kind: "skill-ideas", provider, title: "New skill ideas" }, async (trace) => {
+            const result = await withPick(userHome, "skill-ideas", payload, () => traced(userHome, { key: "skill-ideas", kind: "skill-ideas", provider, title: "New skill ideas" }, async (trace) => {
               traceStep(trace, "Finding step sequences your agents repeat");
               const [hints, installed] = await Promise.all([skillHints(home), Promise.resolve(installedSkills(home))]);
               const summary = skillIdeasSummary(hints.patterns, installed);
               traceStep(trace, "Built the summary the model sees", `${summary.patterns?.length ?? summary.steps?.length ?? 0} repeated patterns, ${installed.length} installed skills`);
               return runAiSkillIdeas({ provider, summary, installed, validate: validateSkill, trace });
-            });
+            }));
             res.end(JSON.stringify(result));
           } catch (e) {
             const code = e?.code || "bad-output";
@@ -513,11 +526,11 @@ export function createHandler({ host, home, js = "", css = "", clients = null, u
             return res.end(JSON.stringify({ error: checked.error, code: "invalid", field: checked.field }));
           }
           try {
-            const result = await traced(userHome, { key: "skill-draft", kind: "skill-draft", provider, title: "Draft a skill" }, async (trace) => {
+            const result = await withPick(userHome, "skill-draft", payload, () => traced(userHome, { key: "skill-draft", kind: "skill-draft", provider, title: "Draft a skill" }, async (trace) => {
               const installed = installedSkills(home);
               traceStep(trace, "Built the prompt the model sees", `your description and ${installed.length} installed skills`);
               return runSkillDraft({ provider, need: checked.need, installed, validate: validateSkill, trace });
-            });
+            }));
             res.end(JSON.stringify(result));
           } catch (e) {
             const code = e?.code || "bad-output";
@@ -561,7 +574,7 @@ export function createHandler({ host, home, js = "", css = "", clients = null, u
           try {
             const installed = sessionInstalledSkills(entry.cwd, home);
             const summary = summarize(snap.details, installed);
-            const result = await runAiHints({ provider, summary, installed, sessionKey: session });
+            const result = await withPick(home, "hints", payload, () => runAiHints({ provider, summary, installed, sessionKey: session }));
             res.end(JSON.stringify(result));
           } catch (e) {
             const code = e?.code || "bad-output";

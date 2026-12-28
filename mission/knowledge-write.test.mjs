@@ -104,6 +104,17 @@ test("topic creates the file and index, undo removes the folders it made", () =>
   assert.throws(() => previewAction(ctx.home, { id: ctx.id, action: "topic", params: { topic: "db" } }), { code: "exists" });
 });
 
+test("link lists an existing topic file in AGENTS.md and nothing else", () => {
+  const ctx = setup({ "AGENTS.md": "# app\n" });
+  assert.throws(() => previewAction(ctx.home, { id: ctx.id, action: "link", params: { topic: "db" } }), { code: "invalid" });
+  tree(ctx.root, { "docs/agents/db.md": "# Db\n" });
+  const preview = previewAction(ctx.home, { id: ctx.id, action: "link", params: { topic: "db" } });
+  assert.deepEqual(preview.files.map((f) => f.rel), ["AGENTS.md"]);
+  assert.match(preview.files[0].after, /- \[db\]\(docs\/agents\/db\.md\)/);
+  applyAction(ctx.home, { id: ctx.id, action: "link", params: { topic: "db" }, base: preview.base });
+  assert.equal(previewAction(ctx.home, { id: ctx.id, action: "link", params: { topic: "db" } }).noop, true);
+});
+
 test("promote needs confirm for personal memory and never edits memory", () => {
   const ctx = setup({ "AGENTS.md": "# app\n" });
   const memory = join(ctx.home, ".claude/projects", ctx.root.replace(/[^A-Za-z0-9]/g, "-"), "memory");
@@ -253,4 +264,49 @@ test("a learned rule from all projects needs confirm", () => {
   const params = { itemId: item.id, text: item.text, dest: "AGENTS.md" };
   assert.throws(() => run(ctx, "promote", params), { code: "confirm-required" });
   assert.ok(run(ctx, "promote", { ...params, confirm: true }).changeId);
+});
+
+test("lines changes or removes the lines a finding names, keeps line endings, and undoes", () => {
+  const ctx = setup({ "AGENTS.md": "# app\r\nSee `src/old.mjs`.\r\nRepeated line here.\r\nEnd\r\n", ".claude/skills/x/SKILL.md": "---\nname: x\n---\nRun `bin/gone.sh`.\n", "CLAUDE.local.md": "mine\n" });
+  const before = bytes(ctx.root);
+  const params = {
+    lines: [
+      { rel: "AGENTS.md", line: 2, from: "See `src/old.mjs`.", to: "See `src/new.mjs`." },
+      { rel: "AGENTS.md", line: 3, from: "Repeated line here.", to: null },
+      { rel: ".claude/skills/x/SKILL.md", line: 4, from: "Run `bin/gone.sh`.", to: "Run `bin/run.sh`." },
+    ],
+  };
+  const preview = previewAction(ctx.home, { id: ctx.id, action: "lines", params });
+  assert.deepEqual(bytes(ctx.root), before, "preview writes nothing");
+  const done = applyAction(ctx.home, { id: ctx.id, action: "lines", params, base: preview.base });
+  assert.equal(fs.readFileSync(join(ctx.root, "AGENTS.md"), "utf8"), "# app\r\nSee `src/new.mjs`.\r\nEnd\r\n");
+  assert.equal(fs.readFileSync(join(ctx.root, ".claude/skills/x/SKILL.md"), "utf8"), "---\nname: x\n---\nRun `bin/run.sh`.\n");
+  // The file moved on: the old text no longer matches.
+  assert.throws(() => previewAction(ctx.home, { id: ctx.id, action: "lines", params }), { code: "conflict" });
+  undoAction(ctx.home, done.changeId);
+  assert.deepEqual(bytes(ctx.root), before);
+
+  const one = (it) => () => previewAction(ctx.home, { id: ctx.id, action: "lines", params: { lines: [it] } });
+  assert.throws(one({ rel: "CLAUDE.local.md", line: 1, from: "mine", to: "x" }), { code: "invalid" });
+  assert.throws(one({ rel: "keep.txt", line: 1, from: "", to: "x" }), { code: "invalid" });
+  assert.throws(one({ rel: "AGENTS.md", line: 2, from: "See `src/old.mjs`.", to: "a\nb" }), { code: "invalid" });
+  assert.throws(one({ rel: "AGENTS.md", line: 2, from: "See `src/old.mjs`.", to: "<!-- mission:notes:end -->" }), { code: "invalid" });
+  assert.throws(one({ rel: "AGENTS.md", line: 99, from: "x", to: null }), { code: "conflict" });
+});
+
+test("removing a list item removes its wrapped lines and nested items too", () => {
+  const ctx = setup({ "AGENTS.md": "## DI\n\n- First `x.cs` item\n  wraps here\n  - nested\n- Second item\n" });
+  const params = { lines: [{ rel: "AGENTS.md", line: 3, from: "- First `x.cs` item", to: null }] };
+  const preview = previewAction(ctx.home, { id: ctx.id, action: "lines", params });
+  assert.equal(preview.files[0].after, "## DI\n\n- Second item\n");
+  // A line removed along with an item can't be edited in the same change.
+  const both = { lines: [...params.lines, { rel: "AGENTS.md", line: 4, from: "  wraps here", to: "  x" }] };
+  assert.throws(() => previewAction(ctx.home, { id: ctx.id, action: "lines", params: both }), { code: "invalid" });
+});
+
+test("lines never removes or edits Mission Control markers, even under a list item", () => {
+  const ctx = setup({ "AGENTS.md": "- Item\n  <!-- mission:notes:start -->\n  - n\n  <!-- mission:notes:end -->\n", "CLAUDE.md": "@AGENTS.md\n<!-- mission-control:x start -->\nkeep\n<!-- mission-control:x end -->\n" });
+  const one = (it) => () => previewAction(ctx.home, { id: ctx.id, action: "lines", params: { lines: [it] } });
+  assert.throws(one({ rel: "AGENTS.md", line: 1, from: "- Item", to: null }), { code: "invalid" });
+  assert.throws(one({ rel: "CLAUDE.md", line: 2, from: "<!-- mission-control:x start -->", to: null }), { code: "invalid" });
 });

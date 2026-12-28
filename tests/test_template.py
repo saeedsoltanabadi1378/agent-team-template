@@ -373,9 +373,24 @@ class AdvisorRoutingTests(unittest.TestCase):
         self._route("qa", "claude", responses={"opencode": (429, "", "slow down"),
                                                "antigravity": (1, "", "usage limit reached")})
         state = self.adv.read_exhausted()
-        for name, seconds in (("opencode", 15 * 60), ("antigravity", 5 * 3600)):
+        # An OpenCode limit pauses only the OpenCode provider that reported it (nvidia by default).
+        self.assertNotIn("opencode", state)
+        for name, seconds in (("opencode/nvidia", 15 * 60), ("antigravity", 5 * 3600)):
             self.assertAlmostEqual(self.adv._timestamp(state[name]["until"]), time.time() + seconds, delta=30)
         self.assertEqual(self._route("qa", "claude")[1], ["codex"])
+
+    def test_an_opencode_limit_pauses_only_its_opencode_provider(self):
+        self.models_file.write_text(json.dumps({"roles": {"qa": [
+            {"provider": "opencode", "model": "big-pickle", "opencode_provider": "opencode"},
+            {"provider": "opencode", "model": "nvidia/x", "opencode_provider": "nvidia"},
+            {"provider": "claude", "model": "sonnet"}]}}), encoding="utf-8")
+        self.adv.mark_exhausted("opencode/opencode")
+        out = self.adv.read_exhausted()
+        planned = self.adv.plan_candidates("qa", "codex")
+        self.assertEqual([self.adv.step_exhausted(out, s[0], self.adv.step_via(s)) is not None for s in planned],
+                         [True, False, False])
+        rc, calls, err = self._cli("--clear-exhausted", "opencode")
+        self.assertEqual((rc, json.loads(calls)["exhausted"]), (0, {}))
 
     def test_explicit_provider_that_is_out_needs_ignore_flag(self):
         self.adv.mark_exhausted("claude", source="manual")
@@ -546,6 +561,40 @@ class AdvisorRoutingTests(unittest.TestCase):
         with contextlib.redirect_stderr(io.StringIO()) as err:
             self.assertEqual(self.adv.role_candidates("review"), list(self.adv.roles["review"][0]))
         self.assertIn("invalid entry", err.getvalue())
+
+    def test_opencode_step_with_its_own_provider(self):
+        from unittest.mock import patch
+
+        self.models_file.write_text(json.dumps({"opencode_model": "nvidia/default", "roles": {"review": [
+            {"provider": "opencode", "model": "big-pickle", "opencode_provider": "opencode"},
+            {"provider": "opencode", "model": "nvidia/x", "opencode_provider": "nvidia"},
+            {"provider": "claude", "model": "opus"}]}}), encoding="utf-8")
+        self.assertEqual(self.adv.role_candidates("review"),
+                         [("opencode", "big-pickle", "opencode"), ("opencode", "nvidia/x", "nvidia"), ("claude", "opus")])
+        # The global provider needs no per-step copy, so plans name only providers that differ.
+        self.assertEqual(self.adv.plan_candidates("review", "codex"),
+                         [("opencode", "big-pickle", "opencode"), ("opencode", "nvidia/x"), ("claude", "opus")])
+        matrix = self.adv.routing_matrix()["roles"]["review"]
+        self.assertEqual(matrix["chain"][0], ["opencode", "big-pickle", "opencode"])
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.adv.main(["review", "--coordinator", "codex", "--dry-run"])
+        self.assertIn("1. opencode opencode/big-pickle", out.getvalue())
+        self.assertIn("2. opencode nvidia/nvidia/x", out.getvalue())
+        sent = []
+        fake = lambda req, timeout: (sent.append(json.loads(req.data)) or io.BytesIO(b'{"data": {"text": "ok"}}'))
+        with patch.object(self.adv, "_read_opencode_service", return_value=("http://127.0.0.1:1", "x")), \
+                patch.object(self.adv.urllib.request, "urlopen", side_effect=fake):
+            self.assertEqual(self.adv.consult("opencode", "big-pickle", "p", via="opencode")[:2], (0, "ok"))
+            self.adv.consult("opencode", "nvidia/x", "p")
+        self.assertEqual([s["model"] for s in sent],
+                         [{"providerID": "opencode", "id": "big-pickle"}, {"providerID": "nvidia", "id": "nvidia/x"}])
+        for bad in ("a/b", "", 3):
+            self.models_file.write_text(json.dumps({"roles": {"review": [
+                {"provider": "opencode", "model": "m", "opencode_provider": bad}]}}), encoding="utf-8")
+            with contextlib.redirect_stderr(io.StringIO()) as err:
+                self.assertEqual(self.adv.role_candidates("review"), list(self.adv.roles["review"][0]))
+            self.assertIn("invalid entry", err.getvalue())
 
     def test_opencode_failures_in_a_normal_chain_fall_through_without_counting_for_paid_fallback(self):
         self.models_file.write_text(json.dumps({"roles": {"review": [

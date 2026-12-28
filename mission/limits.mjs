@@ -111,17 +111,18 @@ export function claudeForecast(hits, hourly, now = Date.now()) {
 export function routeAround(routing, provider, current = null) {
   const roles = routing?.roles && typeof routing.roles === "object" ? routing.roles : {};
   const base = current && typeof current === "object" ? current : {};
-  const next = { codex_model: base.codex_model ?? routing?.codex_model ?? null, opencode_model: base.opencode_model ?? routing?.opencode_model ?? null, roles: { ...(base.roles || {}) } };
+  const next = { codex_model: base.codex_model ?? routing?.codex_model ?? null, opencode_model: base.opencode_model ?? routing?.opencode_model ?? null, opencode_provider: base.opencode_provider ?? routing?.opencode_provider ?? null, roles: { ...(base.roles || {}) } };
   const changed = [];
   for (const [role, info] of Object.entries(roles)) {
-    const chain = (Array.isArray(base.roles?.[role]) ? base.roles[role].map((s) => [s.provider, s.model ?? null]) : info?.chain) || [];
+    const chain = (Array.isArray(base.roles?.[role]) ? base.roles[role].map((s) => [s.provider, s.model ?? null, s.opencode_provider]) : info?.chain) || [];
     if (!chain.length || chain[0]?.[0] !== provider || chain.every((s) => s[0] === provider)) continue;
     const rest = chain.filter((s) => s[0] !== provider);
     // An OpenCode fallback stays behind the first healthy subscription in the chain.
     const sub = rest.findIndex((s) => s[0] !== "opencode");
     if (sub > 0) rest.unshift(...rest.splice(sub, 1));
     const reordered = [...rest, ...chain.filter((s) => s[0] === provider)];
-    next.roles[role] = reordered.map(([p, m]) => ({ provider: p, model: m ?? null }));
+    // An OpenCode step keeps its own OpenCode provider.
+    next.roles[role] = reordered.map(([p, m, via]) => ({ provider: p, model: m ?? null, ...(via ? { opencode_provider: via } : {}) }));
     changed.push({ role, from: chain[0][0], to: reordered[0][0] });
   }
   return { config: next, changed };
