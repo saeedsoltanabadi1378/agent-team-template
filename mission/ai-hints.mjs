@@ -1,4 +1,4 @@
-// On-demand, opt-in AI skill hints via local Claude Code or Codex CLI.
+// On-demand, opt-in AI skill hints via local Claude Code, Codex or OpenCode CLI.
 // Sends only a sanitized session summary (stage counts, facet counts, rule
 // hint ids, installed skill names/descriptions) over stdin in a temporary
 // working directory with API-key env vars scrubbed.
@@ -8,6 +8,8 @@ import fs from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, delimiter, join } from "node:path";
 import { step as traceStep, chunk as traceChunk } from "./ai-trace.mjs";
+import { cliById, resolveCli, run as runCli } from "./setup.mjs";
+import { modelsPath } from "./team.mjs";
 
 const SAFE_NAME = /^[\w.:-]{1,80}$/;
 const SAFE_STAGE = /^[a-z0-9_-]{1,32}$/i;
@@ -42,10 +44,11 @@ const SCRUB_EXACT = new Set([
   "CLAUDE_CODE_SESSION_ID",
   "CODEX_THREAD_ID",
   "CODEX_SANDBOX",
+  "OPENCODE_SESSION_ID",
 ]);
 
 const AUTH_ERROR_RE =
-  /\b(not logged in|please log ?in|login required|authentication (?:failed|error|required)|unauthorized|invalid api key|expired.*token|re-?authenticate|run [`'"]?(?:claude|codex) (?:auth )?login)\b/i;
+  /\b(not logged in|please log ?in|login required|authentication (?:failed|error|required)|unauthorized|invalid api key|expired.*token|re-?authenticate|run [`'"]?(?:claude|codex|opencode(?:-cli)?) (?:auth )?login)\b/i;
 
 function aiError(code, message) {
   const err = new Error(message);
@@ -157,6 +160,15 @@ export function resolveExecutable(
     return null;
   }
 
+  if (provider === "opencode") {
+    // Same order as Setup and advisor.py: TEAM_OPENCODE_BIN, OpenCode Desktop's CLI, then PATH.
+    try {
+      return resolveCli(cliById("opencode"), home) || null;
+    } catch {
+      return null;
+    }
+  }
+
   return null;
 }
 
@@ -166,6 +178,7 @@ function resolvedBins() {
     cachedBins = {
       claude: resolveExecutable("claude"),
       codex: resolveExecutable("codex"),
+      opencode: resolveExecutable("opencode"),
     };
   }
   return cachedBins;
@@ -178,6 +191,7 @@ export function aiStatus() {
     providers: [
       { id: "claude", available: Boolean(bins.claude) },
       { id: "codex", available: Boolean(bins.codex) },
+      { id: "opencode", available: Boolean(bins.opencode) },
     ],
   };
 }
@@ -608,8 +622,9 @@ export async function runAiHints({
   timeoutMs = 120000,
   spawnImpl = spawn,
   resolveBin,
+  opencode,
 } = {}) {
-  const stdout = await runCliPrompt({ provider, prompt: () => buildPrompt(summary), timeoutMs, spawnImpl, resolveBin });
+  const stdout = await runCliPrompt({ provider, prompt: () => buildPrompt(summary), timeoutMs, spawnImpl, resolveBin, opencode });
   const parsed = parseOutputInternal(stdout, installed, sessionKey);
   return {
     provider,
@@ -625,12 +640,157 @@ export const aiBusy = () => activeRun;
 // How a command line looks in the process view: arguments that are empty or have spaces are quoted.
 const shown = (bin, args) => [basename(bin), ...args.map((a) => (a === "" || /\s/.test(a) ? JSON.stringify(a) : a))].join(" ");
 
-export async function runCliPrompt({ provider, prompt: makePrompt, timeoutMs = 120000, spawnImpl = spawn, resolveBin, trace = null } = {}) {
-  if (provider !== "claude" && provider !== "codex") {
+export const AI_PROVIDERS = ["claude", "codex", "opencode"];
+export const isAiProvider = (p) => AI_PROVIDERS.includes(p);
+
+// ---- OpenCode: its stateless generate endpoint (as advisor.py), so no session or tools ----
+const OPENCODE_DEFAULT_PROVIDER = "nvidia";
+const OPENCODE_DEFAULT_MODEL = "nvidia/nemotron-3-ultra-550b-a55b";
+const OPENCODE_ID = /^[\w.-]{1,60}$/;
+const OPENCODE_MODEL_ID = /^[\w.:/@+-]{1,160}$/;
+
+// Which OpenCode provider and model to call: env, then models.json, then the NVIDIA default.
+export function opencodeTarget({ env = process.env, home = homedir() } = {}) {
+  let saved = {};
+  try {
+    saved = JSON.parse(fs.readFileSync(modelsPath(home), "utf8")) || {};
+  } catch {}
+  const pick = (re, ...vals) => vals.map((v) => (typeof v === "string" ? v.trim() : "")).find((v) => v && re.test(v)) || "";
+  return {
+    providerID: pick(OPENCODE_ID, env.TEAM_OPENCODE_PROVIDER, saved.opencode_provider) || OPENCODE_DEFAULT_PROVIDER,
+    id: pick(OPENCODE_MODEL_ID, env.TEAM_OPENCODE_MODEL, env.TEAM_NVIDIA_MODEL, saved.opencode_model) || OPENCODE_DEFAULT_MODEL,
+  };
+}
+
+export function opencodeServiceFile({ env = process.env, home = homedir() } = {}) {
+  return join(env.XDG_STATE_HOME || join(home, ".local", "state"), "opencode", "service.json");
+}
+
+function readOpencodeService(file) {
+  try {
+    const data = JSON.parse(fs.readFileSync(file, "utf8"));
+    return typeof data?.url === "string" && /^https?:\/\//.test(data.url) && typeof data?.password === "string" && data.password
+      ? { url: data.url, password: data.password }
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+const OPENCODE_AUTH_RE = /\b(unauthori[sz]ed|invalid api key|api key|no credentials|not (?:logged in|connected|authenticated)|authentication)\b/i;
+
+async function runOpencode({ bin, prompt, timeoutMs, fetchImpl = globalThis.fetch, wake, serviceFile, target, trace }) {
+  const file = serviceFile || opencodeServiceFile();
+  const to = target || opencodeTarget();
+  const wakeCli = wake || (() => runCli(bin, ["api", "GET", "/api/info"], { timeout: 20000 }));
+  // Never wait past the deadline: a service that keeps the wake command's pipes open would hold the lock.
+  const wakeUp = async () => {
+    let timer;
+    const left = Math.max(0, deadline - Date.now());
+    try {
+      await Promise.race([Promise.resolve().then(wakeCli).catch(() => {}), new Promise((r) => (timer = setTimeout(r, left)))]);
+    } finally {
+      clearTimeout(timer);
+    }
+    if (Date.now() >= deadline) throw aiError("timeout", `opencode timed out after ${timeoutMs}ms`);
+  };
+  const model = `${to.providerID}/${to.id}`;
+  if (trace) {
+    trace.command = `POST /api/experimental/generate/text (${basename(bin)} service, model ${model}) < prompt`;
+    trace.cwd = "none: OpenCode's stateless endpoint, no session or tools";
+    trace.envRemoved = [];
+    trace.prompt = prompt;
+    traceStep(trace, "Asked OpenCode", `model ${model}, prompt ${prompt.length.toLocaleString("en-US")} characters, no tools`);
+  }
+  const started = Date.now();
+  const deadline = started + timeoutMs;
+  let svc = readOpencodeService(file);
+  if (!svc) {
+    traceStep(trace, "Starting the OpenCode service");
+    await wakeUp();
+    svc = readOpencodeService(file);
+  }
+  if (!svc) throw aiError("bad-output", "The OpenCode service did not start. Open OpenCode, or run `opencode-cli` once, then try again.");
+  const body = JSON.stringify({ prompt, model: { providerID: to.providerID, id: to.id } });
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const left = deadline - Date.now();
+    if (left <= 0) throw aiError("timeout", `opencode timed out after ${timeoutMs}ms`);
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), left);
+    let res;
+    try {
+      res = await fetchImpl(svc.url.replace(/\/+$/, "") + "/api/experimental/generate/text", {
+        method: "POST",
+        headers: { Authorization: "Basic " + Buffer.from(`opencode:${svc.password}`).toString("base64"), "Content-Type": "application/json" },
+        body,
+        signal: ctl.signal,
+      });
+    } catch (err) {
+      clearTimeout(timer);
+      if (ctl.signal.aborted) throw aiError("timeout", `opencode timed out after ${timeoutMs}ms`);
+      // A stale service.json (OpenCode restarted): wake it once and try the new address.
+      if (attempt === 0) {
+        traceStep(trace, "OpenCode didn't answer; starting its service again");
+        await wakeUp();
+        svc = readOpencodeService(file) || svc;
+        continue;
+      }
+      throw aiError("bad-output", "Could not reach the OpenCode service");
+    }
+    let text = "";
+    try {
+      text = await res.text();
+    } catch (err) {
+      clearTimeout(timer);
+      if (ctl.signal.aborted) throw aiError("timeout", `opencode timed out after ${timeoutMs}ms`);
+      throw aiError("bad-output", "OpenCode returned an unreadable response");
+    }
+    clearTimeout(timer);
+    if (!res.ok) traceChunk(trace, "stderr", text.slice(0, 4000));
+    if (res.status === 404 && attempt === 0) {
+      await new Promise((r) => setTimeout(r, 500));
+      continue;
+    }
+    traceStep(trace, `OpenCode answered with HTTP ${res.status}`, `after ${((Date.now() - started) / 1000).toFixed(1)} s`);
+    if (res.status === 401 || res.status === 403 || (!res.ok && OPENCODE_AUTH_RE.test(text))) {
+      throw aiError("auth", `OpenCode has no key for ${to.providerID}; run \`opencode auth login\``);
+    }
+    if (!res.ok) throw aiError("bad-output", `OpenCode returned HTTP ${res.status}`);
+    let reply = "";
+    try {
+      const data = JSON.parse(text);
+      reply = typeof data?.data?.text === "string" ? data.data.text.trim() : typeof data?.text === "string" ? data.text.trim() : "";
+    } catch {
+      throw aiError("bad-output", "OpenCode returned an unreadable response");
+    }
+    if (!reply) throw aiError("bad-output", "Empty AI response");
+    if (trace) {
+      trace.model = model;
+      trace.answer = reply.slice(-20000);
+    }
+    // The same shape as Claude Code's JSON result, so unwrapCliOutput() reads it with the model.
+    return JSON.stringify({ result: reply, model });
+  }
+  throw aiError("bad-output", "OpenCode request failed");
+}
+
+export async function runCliPrompt({ provider, prompt: makePrompt, timeoutMs = 120000, spawnImpl = spawn, resolveBin, trace = null, opencode = {} } = {}) {
+  if (!isAiProvider(provider)) {
     throw aiError("bad-output", "Unsupported AI provider");
   }
   if (activeRun) {
     throw aiError("busy", "An AI hints run is already in progress");
+  }
+
+  if (provider === "opencode") {
+    const bin = resolveBin ? resolveBin(provider) : resolvedBins().opencode;
+    if (!bin) throw aiError("missing-cli", "opencode CLI not found");
+    activeRun = true;
+    try {
+      return await runOpencode({ bin, prompt: makePrompt(), timeoutMs, trace, ...opencode });
+    } finally {
+      activeRun = false;
+    }
   }
 
   const bin = resolveBin

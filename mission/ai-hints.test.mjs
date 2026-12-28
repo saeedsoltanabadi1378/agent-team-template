@@ -336,7 +336,7 @@ test("aiStatus respects MISSION_AI_HINTS=0 and scrubEnv removes sensitive/nestin
     assert.equal(aiStatus().enabled, true);
     assert.deepEqual(
       aiStatus().providers.map((p) => p.id),
-      ["claude", "codex"],
+      ["claude", "codex", "opencode"],
     );
   } finally {
     if (prev === undefined) delete process.env.MISSION_AI_HINTS;

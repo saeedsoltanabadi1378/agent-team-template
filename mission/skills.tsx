@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import { SkillTips } from "./tips";
 import { SkillDetail, builtIn } from "./skill-detail";
 import { PageHeader } from "./shell";
-import { AiProcess } from "./apply";
+import { AiProcess, aiName, aiSignIn, OPENCODE_NOTE } from "./apply";
 import { Sparkline, StackBar } from "./charts";
 import { InfoTip, KpiTile } from "./kit";
 import { Sparkles, Check, X, Search, ArrowRight, Loader2, Pencil, Inbox, ChevronRight, ChevronDown, Info, Wand2, EyeOff } from "lucide-react";
@@ -270,7 +270,7 @@ function AiIdeas({ added, names }: { added: (n: string, l: string[]) => void; na
       if (!r.ok) {
         setError(
           body?.code === "auth"
-            ? `The ${provider} CLI isn't signed in. Run \`${provider}\` in a terminal and sign in.`
+            ? aiSignIn(provider)
             : body?.code === "missing-cli"
               ? `The ${provider} CLI wasn't found on this computer.`
               : AI_ERRORS[r.status] || body?.error || `AI suggestions failed (${r.status}).`,
@@ -292,7 +292,7 @@ function AiIdeas({ added, names }: { added: (n: string, l: string[]) => void; na
         <select aria-label="AI provider" value={provider} disabled={busy || !available.length} onChange={(e) => setProvider(e.target.value)}>
           {(status?.providers || []).map((p: any) => (
             <option key={p.id} value={p.id} disabled={!p.available}>
-              {p.id === "claude" ? "Claude CLI" : "Codex CLI"}
+              {aiName(p.id)} CLI
               {p.available ? "" : " (not found)"}
             </option>
           ))}
@@ -304,7 +304,7 @@ function AiIdeas({ added, names }: { added: (n: string, l: string[]) => void; na
       </div>
       <p className="muted small-print">
         Runs your local CLI once. It receives step names and counts (like <code>dotnet test</code>) and your skill names and descriptions — no file paths,
-        command arguments, messages or session titles.
+        command arguments, messages or session titles.{provider === "opencode" && " " + OPENCODE_NOTE}
       </p>
       {error && (
         <p className="idea-error" role="alert">

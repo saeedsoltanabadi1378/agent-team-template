@@ -189,7 +189,7 @@ export function AiProcess({ traceKey, running }: { traceKey: string; running: bo
   if (!trace) return null;
   const t0 = trace.startedAt;
   const elapsed = (trace.endedAt || trace.now || Date.now()) - t0;
-  const provider = trace.provider === "codex" ? "Codex" : "Claude Code";
+  const provider = aiName(trace.provider === "codex" || trace.provider === "opencode" ? trace.provider : "claude");
   return (
     <div className={"ai-process" + (active ? " active" : "")}>
       <button type="button" className="ai-process-toggle" aria-expanded={open} onClick={() => setOpen(!open)}>
@@ -269,6 +269,14 @@ export function AiProcess({ traceKey, running }: { traceKey: string; running: bo
 }
 
 // ---- which local CLI runs an AI analysis ----
+export const AI_NAMES: Record<string, string> = { claude: "Claude Code", codex: "Codex", opencode: "OpenCode" };
+export const aiName = (id: string) => AI_NAMES[id] || id;
+// How to sign in, per CLI: OpenCode keeps a key per model provider.
+export const aiSignIn = (id: string) =>
+  id === "opencode" ? "The OpenCode CLI has no key for its model provider. Run `opencode auth login` in a terminal." : `The ${id} CLI isn't signed in. Run \`${id}\` in a terminal and sign in.`;
+// OpenCode sends the summary to a third-party model (NVIDIA's free tier by default).
+export const OPENCODE_NOTE = "OpenCode sends the summary to a third-party model (the OpenCode model in Routing, NVIDIA by default).";
+
 export function useAiProviders() {
   const [status, setStatus] = useState<{ enabled: boolean; providers: { id: string; available: boolean }[] } | null>(null);
   useEffect(() => {
@@ -280,7 +288,7 @@ export function useAiProviders() {
 }
 const aiError = (r: { status: number; body: any; error: string }, provider: string) =>
   r.body?.code === "auth"
-    ? `The ${provider} CLI isn't signed in. Run \`${provider}\` in a terminal and sign in.`
+    ? aiSignIn(provider)
     : r.body?.code === "missing-cli"
       ? `The ${provider} CLI wasn't found on this computer.`
       : r.status === 409 && r.body?.code === "busy"
@@ -296,7 +304,7 @@ function ProviderPick({ status, provider, setProvider }: { status: any; provider
     <span className="seg" role="group" aria-label="Analyze with">
       {list.map((p: any) => (
         <button key={p.id} type="button" aria-pressed={provider === p.id} onClick={() => setProvider(p.id)}>
-          {p.id === "claude" ? "Claude Code" : "Codex"}
+          {aiName(p.id)}
         </button>
       ))}
     </span>
@@ -416,8 +424,9 @@ export function AiAnalysis({ days }: { days: number }) {
       </h2>
       <p className="muted small-print">
         {none
-          ? "Install and sign in to the Claude Code or Codex CLI to use this."
-          : "Your local Claude Code or Codex CLI reviews this window's numbers (outcomes, models, skills, advisor routes; no titles, messages, paths or commands) and recommends changes. Each one can be applied to CLAUDE.md / AGENTS.md, your skills or your advisor routes, and undone."}
+          ? "Install and sign in to the Claude Code, Codex or OpenCode CLI to use this."
+          : "Your local Claude Code, Codex or OpenCode CLI reviews this window's numbers (outcomes, models, skills, advisor routes; no titles, messages, paths or commands) and recommends changes. Each one can be applied to CLAUDE.md / AGENTS.md, your skills or your advisor routes, and undone."}
+        {!none && chosen === "opencode" && " " + OPENCODE_NOTE}
         {running && " This can take a minute or two."}
       </p>
       {error && <p className="notice">{error}</p>}
@@ -425,7 +434,7 @@ export function AiAnalysis({ days }: { days: number }) {
       {data && (
         <>
           <p className="muted small-print">
-            {data.items.length ? "" : "No changes recommended. "}From {data.provider === "codex" ? "Codex" : "Claude Code"}
+            {data.items.length ? "" : "No changes recommended. "}From {aiName(data.provider === "codex" || data.provider === "opencode" ? data.provider : "claude")}
             {data.model ? ` (${data.model})` : ""} on {ago(data.at)}, last {data.days} days.
           </p>
           {data.items.length > 0 && (
@@ -482,6 +491,7 @@ export function SkillReview({ id, template }: { id: string; template?: boolean }
       <p className="muted small-print">
         Sends this skill's SKILL.md and its usage counts to your local CLI and asks for a clearer description and instructions. Nothing changes until you apply it.
         {template && " This skill comes from the agent-team template, so applying edits that copy."}
+        {!none && chosen === "opencode" && " OpenCode sends the whole SKILL.md and its counts to a third-party model (the OpenCode model in Routing, NVIDIA by default)."}
       </p>
       {error && <p className="notice">{error}</p>}
       <AiProcess traceKey={"skill-review:" + id} running={busy === "review"} />

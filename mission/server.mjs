@@ -9,7 +9,7 @@ import { attention } from "./attention.mjs";
 import { skills, skillText, skillFile, inventory, userRoots, projectRoots } from "./skills.mjs";
 import { insights } from "./insights-data.mjs";
 import { skillHints, installedSkills, modelRightsize } from "./hints-data.mjs";
-import { aiStatus, aiBusy, checkJsonPost, summarize, runAiHints, skillIdeasSummary, runAiSkillIdeas } from "./ai-hints.mjs";
+import { aiStatus, aiBusy, checkJsonPost, summarize, runAiHints, skillIdeasSummary, runAiSkillIdeas, isAiProvider } from "./ai-hints.mjs";
 import { startTrace, finishTrace, getTrace, activeTrace, step as traceStep } from "./ai-trace.mjs";
 import { createSkill, validateSkill } from "./skill-create.mjs";
 import { buildFixes, applyFix, undoFix, appliedAt } from "./model-fixes.mjs";
@@ -241,7 +241,7 @@ async function analysisRoutes(req, res, path, home) {
     const needsAi = path === "/analysis/run" || path === "/skills/review";
     if (needsAi) {
       if (!aiStatus().enabled) return json(res, 403, { error: "AI suggestions are disabled (MISSION_AI_HINTS=0).", code: "disabled" });
-      if (provider !== "claude" && provider !== "codex") return json(res, 400, { error: "Pick Claude Code or Codex.", code: "invalid" });
+      if (!isAiProvider(provider)) return json(res, 400, { error: "Pick Claude Code, Codex or OpenCode.", code: "invalid" });
     }
     if (path === "/analysis/run") {
       const days = isWindow(body.days);
@@ -421,7 +421,7 @@ export function createHandler({ host, home, js = "", css = "", clients = null, u
       return readJsonBody(req, 4096).then(
         async (payload) => {
           const provider = payload?.provider;
-          if (provider !== "claude" && provider !== "codex") {
+          if (!isAiProvider(provider)) {
             res.writeHead(400);
             return res.end(JSON.stringify({ error: "Invalid provider" }));
           }
@@ -457,7 +457,7 @@ export function createHandler({ host, home, js = "", css = "", clients = null, u
         async (payload) => {
           const session = typeof payload?.session === "string" ? payload.session.trim() : "";
           const provider = payload?.provider;
-          if (!session || (provider !== "claude" && provider !== "codex")) {
+          if (!session || !isAiProvider(provider)) {
             res.writeHead(400);
             return res.end(JSON.stringify({ error: "Invalid session or provider" }));
           }
