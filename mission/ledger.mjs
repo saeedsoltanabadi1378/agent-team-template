@@ -7,7 +7,7 @@ import fs from "node:fs";
 import { dirname, join } from "node:path";
 import { createHash, randomBytes } from "node:crypto";
 
-export const KINDS = ["fix", "route", "auto", "rule", "skill"];
+export const KINDS = ["fix", "route", "auto", "rule", "skill", "project"];
 export const ACTIONS = ["apply", "undo", "set", "reset", "restore", "restore-skipped", "create", "keep", "announce", "snapshot"];
 export const SOURCES = ["mission", "auto", "external", "setup", "backfill", "suggestion"];
 // Actions that make a change (the others close or annotate one).

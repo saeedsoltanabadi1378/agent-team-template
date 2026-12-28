@@ -1,0 +1,7 @@
+{
+  "sources": [{ "rel": "AGENTS.md", "tokens": 210 }],
+  "pointers": { "claude": "own", "gemini": "missing" },
+  "topics": ["testing"],
+  "promotable": [{ "id": "m1", "source": "memory", "origin": "MEMORY.md", "text": "Run the database locally before the tests.", "personal": true }],
+  "destinations": ["AGENTS.md", "docs/agents/testing.md"]
+}

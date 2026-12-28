@@ -1,0 +1,6 @@
+{
+  "projects": [
+    { "id": "a1b2c3d4e5f6", "name": "demo-shop-with-a-long-project-name", "path": "~/work/clients/acme/repositories/demo-shop-with-a-long-project-name", "exists": true, "isDir": true, "git": true, "branch": "main", "lastActivity": 1798200000000, "findings": 3 }
+  ],
+  "suggestions": [{ "path": "~/work/another/deeply/nested/folder/that/goes/on/tools", "sessions": 4, "lastActivity": 1798100000000 }, { "path": "~/work/from-t3", "sessions": 0, "lastActivity": null }]
+}

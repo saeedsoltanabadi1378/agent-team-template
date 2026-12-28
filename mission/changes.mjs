@@ -6,11 +6,12 @@ import { createHash } from "node:crypto";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { MAKES, activeRow, appendRow, hashId, readOnly, readRows, readSeen, writeSeen } from "./ledger.mjs";
-import { NEEDED, impactsFor, needsSessions, refreshSessions, sessionData } from "./impact.mjs";
+import { NEEDED, emptyImpact, impactsFor, needsSessions, refreshSessions, sessionData } from "./impact.mjs";
 import { loadState, fixFromState, fixInPlace, fixMeta, undoFix, rememberFix, profileExtended } from "./model-fixes.mjs";
 import { learnedEntry, ruleInPlace, ruleMeta, undoRule, ruleTargets } from "./rules.mjs";
 import { modelsPath, modelsConflicts, undoModelsChange, recordExternalModels, snapshotModels, diffModels } from "./team.mjs";
 import { routeState } from "./routes.mjs";
+import { canUndoChange, undoAction } from "./knowledge-write.mjs";
 
 const fail = (code, message, extra = {}) => Object.assign(new Error(message), { code, ...extra });
 const readJson = (p) => {
@@ -82,6 +83,7 @@ function undoability(home, row, rows, route) {
   const no = (why) => ({ canUndo: false, why });
   if (row.kind === "skill") return no("Skills are not deleted from here.");
   if (row.kind === "auto") return no(null);
+  if (row.kind === "project") return canUndoChange(home, row.id);
   if (row.kind === "route") {
     if (route) return no("Routes are temporarily moved. Restore them first.");
     if (row.before?.partial || row.after?.partial) return no("Not enough was recorded to undo this safely.");
@@ -95,7 +97,7 @@ function undoability(home, row, rows, route) {
   return inPlace ? { canUndo: true, why: null } : no("Removed or changed by hand since.");
 }
 
-const COPY = ["id", "at", "kind", "action", "source", "ref", "fixKind", "group", "agentType", "host", "target", "skill", "hosts", "provider", "until", "alias", "model", "roles", "diff", "defaults", "undoOf", "of"];
+const COPY = ["id", "at", "kind", "action", "source", "ref", "fixKind", "group", "agentType", "host", "target", "skill", "hosts", "provider", "until", "alias", "model", "roles", "diff", "defaults", "undoOf", "of", "projectId", "what"];
 
 export function changeViews(home, rows = readRows(home), { now = Date.now() } = {}) {
   const undone = new Map(); // id of the change -> time it was undone or restored
@@ -110,7 +112,8 @@ export function changeViews(home, rows = readRows(home), { now = Date.now() } = 
     if (r.action === "keep" && r.of && !kept.has(r.of)) kept.set(r.of, r.at);
   }
   const route = routeState(home);
-  const impacts = impactsFor(home, rows, { now });
+  // Project knowledge changes have no session figures to measure.
+  const impacts = impactsFor(home, rows.filter((r) => r.kind !== "project"), { now });
   return rows
     .filter((r) => r.action !== "keep" && r.action !== "announce" && r.action !== "snapshot")
     .map((r, i) => ({ r, i }))
@@ -129,7 +132,7 @@ export function changeViews(home, rows = readRows(home), { now = Date.now() } = 
       if (kept.has(r.id)) view.keptAt = kept.get(r.id);
       view.canUndo = canUndo;
       if (why) view.why = why;
-      view.impact = impacts.get(r.id);
+      view.impact = r.kind === "project" ? emptyImpact(r, "none", { active: makes && !closedAt }) : impacts.get(r.id);
       return view;
     });
 }
@@ -165,6 +168,7 @@ const shown = (v, unit) => (unit === "ratio" ? `${Math.round(v * 100)}%` : unit 
 
 // Built from ids and model names only.
 function changeLabel(v) {
+  if (v.kind === "project") return `Project knowledge: ${v.what}`;
   if (v.kind === "route") return `Route change for ${(v.roles || []).join(", ") || "default models"}`;
   if (v.kind === "rule") return `${v.source === "analysis" ? "Rule from analysis" : "Learned rule"} (${v.host}${v.target?.startsWith("project-") ? ", project" : ""})`;
   if (v.fixKind === "codex-profile") return `Light Codex profile on ${v.model?.to}`;
@@ -246,6 +250,14 @@ export function undoChange(home = homedir(), { id, base } = {}, { run } = {}) {
     if (routeState(home)) throw fail("auto-route", "Temporary routing is active; restore first.");
     const r = undoModelsChange(home, row, { base, run });
     return { ok: true, changeId: id, undoId: r.undoId, routing: r.routing };
+  }
+  if (row.kind === "project") {
+    try {
+      undoAction(home, id);
+    } catch (e) {
+      throw e.code === "edited" ? fail("conflict", e.message, { conflicts: [e.rel] }) : e;
+    }
+    return { ok: true, changeId: id, undoId: readRows(home).find((r) => r.undoOf === id)?.id ?? null };
   }
   const stale = () => fail("conflict", "This was changed since, so nothing was undone.", { conflicts: ["file"] });
   if (activeRow(rows, row.kind, row.ref)?.id !== row.id) throw stale();

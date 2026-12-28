@@ -2,6 +2,7 @@ import { useAttention, AttentionBell, AttentionBanner, SessionAttention } from "
 import { PlanPanel } from "./plan";
 import { groupSessions } from "./session-group.mjs";
 import { SkillsPage } from "./skills";
+import { ProjectsPage } from "./projects";
 import { SessionTips } from "./tips";
 import { ModelsPage, SessionModelTip } from "./models";
 import { ReportPage } from "./report";
@@ -395,7 +396,7 @@ function App() {
   const [tab, setTab] = useState(() => localStorage.getItem("mission.tab") || "overview");
   const att = useAttention(false);
   const searchBox = React.useRef(null);
-  const view = key === "setup" ? "setup" : key === "report" ? "report" : key === "models" || key.startsWith("models/") ? "models" : key === "skills" || key.startsWith("skill:") ? "skills" : "sessions";
+  const view = key === "setup" ? "setup" : key === "report" ? "report" : key === "models" || key.startsWith("models/") ? "models" : key === "skills" || key.startsWith("skill:") ? "skills" : key === "projects" || key.startsWith("project:") ? "projects" : "sessions";
   useEffect(() => {
     if (view === "sessions" && key) localStorage.setItem("mission.lastSession", key);
   }, [key]);
@@ -528,6 +529,7 @@ function App() {
     else if (v === "setup") location.hash = "setup";
     else if (v === "skills") location.hash = "skills";
     else if (v === "models") location.hash = "models";
+    else if (v === "projects") location.hash = "projects";
     else location.hash = localStorage.getItem("mission.lastSession") || catalog[0]?.key || "";
     showList(false);
     setFlyout(false);
@@ -706,6 +708,7 @@ function App() {
             openAdvisors={() => openSession("models/routing")}
           />
         )}
+        {view === "projects" && <ProjectsPage route={key} />}
         {view === "setup" && (
           <SetupPage
             goto={(v) => {

@@ -262,14 +262,14 @@ const aiError = (status: number, body: any, provider: string) =>
       : AI_ERRORS[status] || body?.error || `AI suggestions failed (${status}).`;
 
 // The installed AI CLIs, with the first available one preselected.
-function useAiChoice() {
+export function useAiChoice() {
   const status = useAiProviders();
   const [picked, setProvider] = useState("");
   const available = (status?.providers || []).filter((p) => p.available);
   return { status, provider: picked || available[0]?.id || "claude", setProvider, available };
 }
 
-function ProviderSelect({ ai, busy }: { ai: ReturnType<typeof useAiChoice>; busy: boolean }) {
+export function ProviderSelect({ ai, busy }: { ai: ReturnType<typeof useAiChoice>; busy: boolean }) {
   return (
     <select aria-label="AI provider" value={ai.provider} disabled={busy || !ai.available.length} onChange={(e) => ai.setProvider(e.target.value)}>
       {(ai.status?.providers || []).map((p) => (

@@ -18,7 +18,7 @@ try {
   // The Report is the home page.
   await p.waitForFunction(() => location.hash === "#report");
   const nav = p.locator(".sidebar-nav"); // "Set up", the brand and the footer sit outside it
-  assert.deepEqual((await nav.locator("button").allInnerTexts()).map((t) => t.trim()), ["Report", "Sessions", "Skills", "Models"]);
+  assert.deepEqual((await nav.locator("button").allInnerTexts()).map((t) => t.trim()), ["Report", "Sessions", "Projects", "Skills", "Models"]);
   await p.locator(".report-page h1").waitFor({ timeout: 8000 });
   await p.locator('.report-page [aria-label="Report summary"], .report-page .onboarding').first().waitFor({ timeout: 120000 });
   // AI analysis sits on the Report when the AI CLIs are enabled (it only runs on request).
@@ -315,6 +315,59 @@ try {
   await drawer.getByRole("button", { name: /^Review:/ }).click();
   await p.waitForFunction(() => location.hash === "#models/changes/c_fix_hurting");
   await drawer.waitFor({ state: "detached" });
+  // Projects: every endpoint is mocked, so no project files are read or written.
+  const edits = fixture("projects-apply");
+  for (const [what, name] of [[/\/projects$/, "projects-list"], [/\/projects\/detail\?/, "projects-detail"], [/\/projects\/knowledge\?/, "projects-knowledge"], [/\/projects\/shared\?/, "projects-shared"]])
+    await p.route(what, (route) => route.fulfill(reply(fixture(name))));
+  for (const step of ["preview", "apply", "undo"])
+    await p.route("**/projects/" + step, (route) => {
+      posted["project " + step] = route.request().postDataJSON();
+      route.fulfill(reply(edits[step]));
+    });
+  await nav.getByRole("button", { name: "Projects" }).click();
+  await p.waitForFunction(() => location.hash === "#projects");
+  await p.getByRole("region", { name: "Your projects" }).getByText("3 findings").waitFor();
+  await p.getByRole("region", { name: "Folders your sessions worked in" }).getByRole("button", { name: /^Add / }).first().waitFor();
+  await p.getByText("From T3, no recent sessions").waitFor();
+  await p.getByRole("region", { name: "Your projects" }).locator("li button").click();
+  const projectHash = "#project:" + fixture("projects-detail").id;
+  await p.waitForFunction((h) => location.hash === h, projectHash);
+  await p.getByRole("tablist", { name: "Project sections" }).waitFor();
+  assert.deepEqual((await p.locator(".projects-page [role=tab]").allInnerTexts()).map((t) => t.trim()), ["Profile", "Knowledge", "Shared knowledge"]);
+  assert.equal(await p.locator(".session-list").count(), 0);
+  // Preview, Cancel (focus returns), then Apply and Undo.
+  const previewButton = p.getByRole("button", { name: "Preview changes" });
+  await previewButton.click();
+  await p.getByRole("heading", { name: "Preview: project profile" }).waitFor();
+  await p.getByRole("button", { name: "Cancel" }).click();
+  await p.waitForFunction(() => document.activeElement?.textContent === "Preview changes");
+  assert.equal(posted["project apply"], undefined);
+  await previewButton.click();
+  await p.getByRole("button", { name: "Apply: project profile" }).click();
+  await p.locator(".projects-written", { hasText: "Written to AGENTS.md" }).waitFor();
+  assert.deepEqual(posted["project apply"].base, edits.preview.base);
+  await p.getByRole("button", { name: "Undo: project profile" }).click();
+  await p.locator(".projects-written", { hasText: "Undone: project profile" }).waitFor();
+  assert.equal(posted["project undo"].changeId, edits.apply.changeId);
+  await p.getByRole("tab", { name: "Profile" }).press("ArrowRight");
+  await p.waitForFunction((h) => location.hash === h + "/knowledge", projectHash);
+  await p.getByRole("region", { name: "Tokens per session" }).getByText("≈ 4.5k").waitFor();
+  await p.locator('.projects-page [title="Not sent to AI"]').waitFor();
+  await p.getByRole("button", { name: "Preview fix" }).waitFor();
+  await p.getByRole("button", { name: "Copy path: CLAUDE.md" }).waitFor();
+  await p.getByRole("tab", { name: "Shared knowledge" }).click();
+  // A personal memory entry can't be applied until it has been read.
+  const promote = p.getByRole("region", { name: "Promote to the repository" });
+  await promote.getByRole("button", { name: "Preview", exact: true }).click();
+  const applyNote = promote.getByRole("button", { name: /^Apply: / });
+  await applyNote.waitFor();
+  assert(await applyNote.isDisabled());
+  await promote.getByRole("checkbox").check();
+  edits.apply = { ...edits.apply, changeId: "c_project_verify_note" };
+  await applyNote.click();
+  await p.locator(".projects-written", { hasText: "Written to AGENTS.md" }).waitFor();
+  assert.equal(posted["project apply"].params.confirm, true);
+
   // No horizontal scroll on a phone, on any page or overlay.
   await p.setViewportSize({ width: 390, height: 840 });
   const noOverflow = async (where) => {
@@ -372,6 +425,14 @@ try {
   await visit("models", '[aria-label="Recommended changes"]', 180000);
   await visit("models/changes", '[aria-label="Changes"] .change');
   await visit("setup", ".setup-steps");
+  await visit("projects", ".projects-list li");
+  const projectId = projectHash.slice(1);
+  await visit(projectId, ".projects-field");
+  await p.getByRole("button", { name: "Preview changes" }).click();
+  await p.locator(".projects-diff").waitFor();
+  await noOverflow("project preview");
+  await visit(projectId + "/knowledge", ".projects-finding");
+  await visit(projectId + "/shared", ".projects-pointers li");
   await p.locator(".sidebar").getByRole("button", { name: "Settings" }).click();
   await p.locator("dialog.settings h3").first().waitFor({ timeout: 8000 });
   await noOverflow("settings dialog");

@@ -1,5 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useSyncExternalStore } from "react";
-import { Radar, BarChart3, Terminal, Sparkles, Gauge, Wrench, Settings, PanelLeftClose, PanelLeftOpen } from "lucide-react";
+import { Radar, BarChart3, Terminal, Sparkles, Gauge, Wrench, Settings, PanelLeftClose, PanelLeftOpen, FolderGit2 } from "lucide-react";
 import { InfoTip } from "./kit";
 
 // The app shell pieces: sidebar, page header, modal dialogs and overlay focus handling.
@@ -113,6 +113,7 @@ const GROUPS = [
       ["sessions", "Sessions", Terminal],
     ],
   ],
+  ["Workspace", [["projects", "Projects", FolderGit2]]],
   [
     "Optimize",
     [

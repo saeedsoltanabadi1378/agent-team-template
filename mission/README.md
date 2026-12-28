@@ -17,9 +17,9 @@ From a checkout of this repository: `npm --prefix mission ci`, then `npm --prefi
 
 ## Layout
 
-Mission Control has four main views and three tabs on each session. It uses a dark-only analytics layout with slate surfaces, quiet borders, system fonts and CSS tokens. No fonts or runtime packages are downloaded.
+Mission Control has five main views and three tabs on each session. It uses a dark-only analytics layout with slate surfaces, quiet borders, system fonts and CSS tokens. No fonts or runtime packages are downloaded.
 
-- **Sidebar:** Monitor (Report and Sessions), Optimize (Skills and Models), Live, Needs attention and Settings. Below 1100px the sidebar becomes an icon rail; its flyout and the session list drawer keep their existing keyboard controls.
+- **Sidebar:** Monitor (Report and Sessions), Workspace (Projects), Optimize (Skills and Models), Live, Needs attention and Settings. Below 1100px the sidebar becomes an icon rail; its flyout and the session list drawer keep their existing keyboard controls.
 - **Session list:** source filters, search (Ctrl+K), date groups and status shapes. Up and Down move between rows. Below 900px the list opens as a drawer.
   - **Session page:** the title row carries state and session context; an instrument strip summarizes tasks, runtime, tokens and errors. Overview, Plan & decisions and Activity remain keyboard-operable tabs. Overview includes the stage map, agent communication graph (with a between-subagents filter), and the time-ordered workflow; its communication graph scrolls inside its panel on narrow screens. Attention stays above the workflow, with skill and model tips and latest runs below it.
 - **Skills:** suggestions, skill tips, usage overview and installed skills. Skill rows show 13-week trends when the server supplies them. The skill page keeps instructions, recent sessions, advisor models, tips and installed locations.
@@ -27,7 +27,7 @@ Mission Control has four main views and three tabs on each session. It uses a da
 
 At 760px, content padding and chart height shrink, trend columns hide and tables scroll inside their panels. The page does not scroll sideways at 390px.
 
-The initial view is the **Report** (`#report`). **Sessions** opens the last session you looked at, else the most recently started T3 conversation, falling back to the newest local record. The URL fragment keeps the selection across reloads and can be bookmarked (`#report`, `#skills`, `#skill:<name>`, `#models`, `#models/routing`, `#models/changes/<id>` or a session key). Rename saves a browser-local nickname, leaving the provider record untouched. CLI files and T3 conversations may represent the same work and are kept separate. The server keeps polling while the page is connected.
+The initial view is the **Report** (`#report`). **Sessions** opens the last session you looked at, else the most recently started T3 conversation, falling back to the newest local record. The URL fragment keeps the selection across reloads and can be bookmarked (`#report`, `#skills`, `#skill:<name>`, `#models`, `#models/routing`, `#models/changes/<id>`, `#projects`, `#project:<id>`, `#project:<id>/knowledge`, `#project:<id>/shared` or a session key). Rename saves a browser-local nickname, leaving the provider record untouched. CLI files and T3 conversations may represent the same work and are kept separate. The server keeps polling while the page is connected.
 
 ## Report
 
@@ -173,6 +173,33 @@ Each session's **Plan & decisions** tab gathers what was planned and decided in 
 
 Plan folders are `.agents/plans/<id>/` (the team-planner layout). A folder counts when the session edited or referenced it, when an advisor call from the session used its id, or when the session title names the id. When several match, pick one above the tabs. Text is shown as written, with anything that looks like a secret masked; it is read on this machine only.
 
+## Projects
+
+Introduce your projects to Mission Control, see what your agents actually know about each one, and keep one shared source of knowledge that every agent reads. Everything stays in files in the project, because files are the only thing agents read.
+
+- **Projects list** (`#projects`): the projects you added, plus folders your sessions worked in over the last 90 days (git top level, else the folder) that you can add with one click. **Add project** takes a folder path (not your home folder or above it); the list is kept in `~/.config/agent-team/mission-projects.json`. **Remove from list** never deletes files.
+- **Profile:** what the project is, its stack, build/test/lint commands (pre-filled from `package.json` and its lockfile, `.sln`/`.csproj`, `pyproject.toml`/`requirements.txt`, `go.mod`, `Cargo.toml`, `pubspec.yaml`, Maven or Gradle), key paths and areas not to touch. **Preview changes** shows the diff; **Apply** writes it into a marked `<!-- mission:profile:start -->` block in `AGENTS.md` (created if missing) so every agent sees it.
+- **Knowledge:** every file agents load for the project, which agents read it and roughly how many tokens it costs per session.
+  - Repository: `AGENTS.md` (root and nested), `CLAUDE.md`, `CLAUDE.local.md`, `.claude/rules`, `@imports`, `GEMINI.md`, project skills, `.mcp.json`, `opencode.json` instructions, `.cursor/rules`, `.cursorrules`, `.github/copilot-instructions.md`, and `docs/agents/*.md`.
+  - Yours: `~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, `~/.gemini/GEMINI.md`, `~/.config/opencode/AGENTS.md` and Claude Code's memory for the project.
+  - Imports outside the repository are followed only for `.md`, `.mdc` and `.txt` files.
+
+  Findings:
+
+  | Finding | Shown when |
+  |---|---|
+  | Duplicate | The same line (30+ characters) is in two files, at least one in the repository; medium when one agent loads both |
+  | Contradiction | Files name different package managers, or one says "always X" and another "never X" |
+  | Stale path | A path in backticks or a link doesn't exist in the repository |
+  | Stale command | `npm run`/`pnpm`/`yarn`/`bun` names a script `package.json` doesn't have |
+  | Pointer | `CLAUDE.md` or `GEMINI.md` keeps its own content although `AGENTS.md` exists |
+  | Gap | Sessions in this project read the same file early in 3+ sessions without any knowledge file naming it, the same command failed in 2+ sessions, or (with **Learn from my corrections** on) you corrected agents the same way twice |
+
+  Gaps look at the last 30 days of Claude Code and Codex sessions; commands are redacted. **Analyze with AI** sends excerpts of the repository's own instruction files to your `claude`, `codex` or `opencode` CLI (the same way as other AI runs, see below). `CLAUDE.local.md`, memory and your personal instruction files are never sent.
+- **Shared knowledge:** `AGENTS.md` is the single source; Codex and OpenCode read it directly. **Make CLAUDE.md a pointer** / **Make GEMINI.md a pointer** replaces the file with `@AGENTS.md` and, by default, moves its own content into a marked block in `AGENTS.md`. **Create docs/agents/<topic>.md** adds a topic file and lists it under "Shared knowledge" in `AGENTS.md`, so agents read it only when the task needs it. **Promote** copies a Claude Code memory note or a learned rule into `AGENTS.md` or a topic file; memory notes and rules learned for your personal instruction files are personal, so Apply stays off until you confirm the text may be published with the repository. The memory file and learned rules are never changed.
+
+Every write shows a diff first, keeps each file's line endings and byte-order mark, and is refused if a file changed since the preview or a Mission Control block is missing its start or end marker. **Undo** (here or on the Changes tab) restores the exact earlier content and deletes files Apply created, and is refused if you edited the file since. Snapshots for undo are kept in `~/.config/agent-team/mission-project-changes.json`; the Changes history records only ids. Nothing is committed or pushed.
+
 ## Analyze with AI and Apply
 
 Every analysis can be applied, and undone:
@@ -289,7 +316,7 @@ POSTs take `Content-Type: application/json` and the page's own Origin, like the 
 - OpenCode 2.5.1 reads ~/.local/share/opencode/opencode.db session_message and session_v2 in read-only mode. Input plus output tokens and cost come from session totals. No calls to its generation API.
 - T3 reads ~/.t3/userdata/statev2.sqlite v2 projections for recent runs, items, workspace basename and explicit handoffs. T3 thread IDs identify sessions and run IDs identify tasks. Schemas may change across versions.
 
-GET /events returns the session catalog. GET /events?session=KEY streams snapshots over SSE every two seconds when changed. Events include provider, agentId, sessionId, timestamp (epoch ms), type, status, nullable taskId and parentAgentId, payload and optional usage or links. History comes directly from local stores. No new activity database, hooks or provider configuration changes. The dashboard writes files only when you approve a skill suggestion, save advisor routes, apply a recommended model change, add a learned rule, apply an instruction or AI recommendation, apply a skill review, save a provider key, route around a usage limit (and restore it), or change Settings. It runs a CLI only when you press **Ask AI for better ideas**, **Analyze with AI** or **Review with AI**, plus the read-only `advisor.py --routing-json` for the Routing tab, read-only `git log` / `git rev-list` for outcomes, and the system notifier for desktop notifications. It sends something off the machine only to the ntfy or webhook URL you set. Keep the listener local. Host and origin checks restrict browser access, but other processes on your machine can read it. Message and reasoning bodies, raw command lines, arguments and outputs are withheld, except your own correction messages once you turn on **Learn from my corrections**. Identifiers, tool/model names and file/project basenames are filtered metadata and may still be sensitive.
+GET /events returns the session catalog. GET /events?session=KEY streams snapshots over SSE every two seconds when changed. Events include provider, agentId, sessionId, timestamp (epoch ms), type, status, nullable taskId and parentAgentId, payload and optional usage or links. History comes directly from local stores. No new activity database, hooks or provider configuration changes. The dashboard writes files only when you approve a skill suggestion, save advisor routes, apply a recommended model change, add a learned rule, apply an instruction or AI recommendation, apply a skill review, apply a Projects change (profile, pointer, topic, note or promotion), save a provider key, route around a usage limit (and restore it), or change Settings. It runs a CLI only when you press **Ask AI for better ideas**, **Analyze with AI** (Report or a project's Knowledge tab) or **Review with AI**, plus the read-only `advisor.py --routing-json` for the Routing tab, read-only `git log` / `git rev-list` for outcomes, and the system notifier for desktop notifications. It sends something off the machine only to the ntfy or webhook URL you set. Keep the listener local. Host and origin checks restrict browser access, but other processes on your machine can read it. Message and reasoning bodies, raw command lines, arguments and outputs are withheld, except your own correction messages once you turn on **Learn from my corrections**. Identifiers, tool/model names and file/project basenames are filtered metadata and may still be sensitive.
 
 ## Interpretation
 

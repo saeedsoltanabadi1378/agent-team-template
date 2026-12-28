@@ -24,6 +24,10 @@ import { providersState, detectOpencode, saveOpencode, removeOpencodeKey, openco
 import { routeState, previewRoute, applyRoute, restoreRoute, restoreIfDue } from "./routes.mjs";
 import { forecastAttention } from "./limits.mjs";
 import { setupState, cliStatus, startLogin, runInstall, previewRoutes, writeRoutes, checkCoordinator, savePaidKey, initProject, setupNeeded } from "./setup.mjs";
+import { addProject, removeProject, getProject, listProjects, projectDetail, projectKnowledge } from "./projects.mjs";
+import { shared, previewAction, applyAction, undoAction } from "./knowledge-write.mjs";
+import { inventory as knowledgeInventory } from "./knowledge.mjs";
+import { runAiKnowledge } from "./knowledge-ai.mjs";
 import { homedir } from "node:os";
 import { readFileSync, existsSync } from "node:fs";
 import { resolve } from "node:path";
@@ -198,7 +202,7 @@ const ANALYSIS_POSTS = new Set([
   "/providers/opencode/remove-key",
 ]);
 const ANALYSIS_GETS = new Set(["/analysis", "/instructions", "/skills/review", "/providers", "/providers/opencode/models", "/ai/trace"]);
-const TRACE_KEY = /^(sessions|skill-ideas|skill-draft|skill-review:[\w-]{1,80})$/;
+const TRACE_KEY = /^(sessions|skill-ideas|skill-draft|skill-review:[\w-]{1,80}|projects)$/;
 // Runs one traced AI job: the page can watch it live (GET /ai/trace) and look at it afterwards.
 async function traced(home, opts, job) {
   if (aiBusy() || activeTrace()) throw Object.assign(new Error("Another AI request is still running. Try again in a moment."), { code: "busy" });
@@ -297,6 +301,44 @@ async function analysisRoutes(req, res, path, home) {
   }
 }
 
+// ---- Projects and their knowledge (projects.mjs, knowledge*.mjs) ----
+const PROJECT_POSTS = new Set(["/projects/add", "/projects/remove", "/projects/preview", "/projects/apply", "/projects/undo", "/projects/ai"]);
+const PROJECT_GETS = new Set(["/projects", "/projects/detail", "/projects/knowledge", "/projects/shared"]);
+const PROJECT_STATUS = { "not-found": 404, invalid: 400, missing: 400, "not-dir": 400, duplicate: 400, exists: 400, symlink: 400, "confirm-required": 400, home: 400, "broken-block": 400, conflict: 409, edited: 409, "write-failed": 500 };
+async function projectRoutes(req, res, path, home, runAi) {
+  const q = new URLSearchParams(req.url.split("?")[1] || "");
+  try {
+    if (req.method === "GET") {
+      const id = q.get("id") || "";
+      if (path === "/projects") return json(res, 200, await listProjects(home));
+      if (path === "/projects/detail") return json(res, 200, projectDetail(home, id));
+      if (path === "/projects/knowledge") return json(res, 200, await projectKnowledge(home, id));
+      return json(res, 200, shared(home, id));
+    }
+    const body = (await readJsonBody(req, 65536)) || {};
+    if (path === "/projects/add") return json(res, 200, { project: addProject(home, body.path) });
+    if (path === "/projects/remove") return json(res, 200, removeProject(home, body.id));
+    if (path === "/projects/preview") return json(res, 200, previewAction(home, body));
+    if (path === "/projects/apply") return json(res, 200, applyAction(home, body));
+    if (path === "/projects/undo") return json(res, 200, undoAction(home, body.changeId));
+    if (!aiStatus().enabled) return json(res, 403, { error: "disabled", message: "AI suggestions are disabled (MISSION_AI_HINTS=0)." });
+    const provider = body.provider;
+    if (!isAiProvider(provider)) return json(res, 400, { error: "invalid", message: "Pick Claude Code, Codex or OpenCode." });
+    const project = getProject(home, body.id);
+    const out = await traced(home, { key: "projects", kind: "projects", provider, title: `Review the knowledge of ${project.name}` }, async (trace) => {
+      traceStep(trace, "Reading the project's instruction files", "secrets redacted; no memory or user-level files");
+      return runAi({ provider, files: knowledgeInventory(home, project.path), trace });
+    });
+    return json(res, 200, out);
+  } catch (e) {
+    if (e?.code === "too-large") return json(res, 413, { error: "too-large", message: e.message });
+    const status = PROJECT_STATUS[e?.code] || AI_STATUS[e?.code] || 500;
+    // Unexpected errors can carry absolute paths: say only that it failed.
+    const known = typeof e?.code === "string" && (PROJECT_STATUS[e.code] || AI_STATUS[e.code]);
+    return json(res, status, { error: known ? e.code : "failed", message: known ? e.message : "Request failed", ...(e?.rel ? { rel: e.rel } : {}) });
+  }
+}
+
 // ---- First-run setup (setup.mjs): CLI sign-in, install, routes, coordinator, extras ----
 const SETUP_POSTS = new Set(["/setup/login", "/setup/install", "/setup/routes", "/setup/coordinator", "/setup/paid-key", "/setup/project", "/setup/done"]);
 const SUBS = new Set(["antigravity", "claude", "codex"]);
@@ -329,7 +371,7 @@ async function setupRoutes(req, res, path, home) {
   }
 }
 
-export function createHandler({ host, home, js = "", css = "", clients = null, update = () => {}, getForecastItems = () => [], runSkillDraft = runAiSkillDraft }) {
+export function createHandler({ host, home, js = "", css = "", clients = null, update = () => {}, getForecastItems = () => [], runSkillDraft = runAiSkillDraft, runKnowledgeAi = runAiKnowledge }) {
   const getHost = typeof host === "function" ? host : () => host;
   const assets = new Map([
     [
@@ -369,20 +411,22 @@ export function createHandler({ host, home, js = "", css = "", clients = null, u
     const isSetupPost = SETUP_POSTS.has(path) && req.method === "POST";
     const isChangePost = CHANGE_POSTS.has(path) && req.method === "POST";
     const isAnalysisPost = ANALYSIS_POSTS.has(path) && req.method === "POST";
+    const isProjectPost = PROJECT_POSTS.has(path) && req.method === "POST";
     const userHome = home || homedir();
     if (
-      (!isModelWrite && !isAiHints && !isSkillCreate && !isSkillIdeas && !isSkillDraft && !isModelFix && !isReportPost && !isSetupPost && !isChangePost && !isAnalysisPost && req.method !== "GET") ||
+      (!isModelWrite && !isAiHints && !isSkillCreate && !isSkillIdeas && !isSkillDraft && !isModelFix && !isReportPost && !isSetupPost && !isChangePost && !isAnalysisPost && !isProjectPost && req.method !== "GET") ||
       req.headers.host !== expectedHost ||
       (req.headers.origin && req.headers.origin !== "http://" + expectedHost) ||
       req.headers["sec-fetch-site"] === "cross-site" ||
       (isModelWrite &&
         req.headers.origin !== "http://" + expectedHost &&
         req.headers["sec-fetch-site"] !== "same-origin") ||
-      ((isAiHints || isSkillCreate || isSkillIdeas || isSkillDraft || isModelFix || isReportPost || isSetupPost || isChangePost || isAnalysisPost) && !checkJsonPost(req, expectedHost))
+      ((isAiHints || isSkillCreate || isSkillIdeas || isSkillDraft || isModelFix || isReportPost || isSetupPost || isChangePost || isAnalysisPost || isProjectPost) && !checkJsonPost(req, expectedHost))
     ) {
       res.writeHead(403);
       return res.end();
     }
+    if (isProjectPost || (req.method === "GET" && PROJECT_GETS.has(path))) return projectRoutes(req, res, path, userHome, runKnowledgeAi);
     if (isSetupPost || path === "/setup" || path === "/setup/cli") return setupRoutes(req, res, path, userHome);
     if (isChangePost || CHANGE_GETS.has(path)) return changeRoutes(req, res, path, userHome);
     if (isAnalysisPost || (req.method === "GET" && ANALYSIS_GETS.has(path))) return analysisRoutes(req, res, path, userHome);

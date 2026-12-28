@@ -1,0 +1,14 @@
+{
+  "files": [
+    { "rel": "CLAUDE.md", "scope": "repo", "kind": "instructions", "agents": ["claude"], "tokens": 4200, "mtime": 1798200000000 },
+    { "rel": "~/.claude/projects/-home-u-work-clients-acme-repositories-demo-shop/memory/MEMORY.md", "scope": "user", "kind": "memory", "agents": ["claude"], "tokens": 300, "mtime": 1798100000000 },
+    { "rel": "CLAUDE.local.md", "scope": "repo", "kind": "instructions", "agents": ["claude"], "tokens": 40, "mtime": 1798000000000, "personal": true },
+    { "rel": "docs/agents/testing.md", "scope": "repo", "kind": "topic", "agents": [], "tokens": 120, "mtime": 1798000000000 }
+  ],
+  "totals": { "claude": 4500, "codex": 0, "gemini": 0, "opencode": 0, "cursor": 0, "copilot": 0 },
+  "findings": [
+    { "id": "f1", "type": "pointer", "severity": "low", "title": "CLAUDE.md keeps its own content", "detail": "AGENTS.md exists too.", "refs": [{ "rel": "CLAUDE.md" }], "fix": { "action": "pointer", "params": { "agent": "claude", "move": true } } },
+    { "id": "f2", "type": "contradiction", "severity": "high", "title": "Two package managers", "detail": "One file says npm, another pnpm.", "refs": [{ "rel": "CLAUDE.md", "line": 4, "text": "Always use npm for this repository, never anything else at all." }] }
+  ],
+  "scan": { "complete": true, "sessions": 5 }
+}

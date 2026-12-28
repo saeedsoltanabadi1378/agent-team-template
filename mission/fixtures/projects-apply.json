@@ -1,0 +1,9 @@
+{
+  "preview": {
+    "noop": false,
+    "files": [{ "rel": "AGENTS.md", "created": true, "before": null, "after": "# demo-shop\n\n<!-- mission:profile:start -->\n## Project profile\n- **Test:** `pnpm test --reporter=verbose --coverage --runInBand --detectOpenHandles`\n<!-- mission:profile:end -->\n" }],
+    "base": { "AGENTS.md": null }
+  },
+  "apply": { "changeId": "c_project_verify", "files": ["AGENTS.md"] },
+  "undo": { "ok": true }
+}

@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { ArrowRight, Wrench, Route, Shuffle, BookOpen, Sparkles, ChevronDown, Check, Loader2, Undo2 } from "lucide-react";
+import { ArrowRight, Wrench, Route, Shuffle, BookOpen, Sparkles, ChevronDown, Check, Loader2, Undo2, FolderGit2 } from "lucide-react";
 
 // The change history (GET /changes): what was changed, what happened afterwards,
 // and Keep / Undo. Shared by the Models hub and the Report.
@@ -29,6 +29,14 @@ export const makes = (c: any) => ["apply", "set", "reset", "create"].includes(c.
 export const roleList = (c: any): string[] => (c.roles?.length ? c.roles : (c.diff || []).map((d: any) => d.role));
 const TARGET: Record<string, string> = { claude: "Claude", codex: "Codex", "project-claude": "Claude, project", "project-agents": "AGENTS.md, project" };
 
+const PROJECT_EDIT: Record<string, string> = {
+  profile: "Project profile saved",
+  pointer: "Instruction file pointed at AGENTS.md",
+  topic: "Shared topic created",
+  promote: "Note added to shared knowledge",
+  note: "Note added to shared knowledge",
+};
+
 // Titles are built here from ids and model or provider names only.
 export function changeTitle(c: any, all: any[] = []): string {
   if (c.action === "undo") {
@@ -42,6 +50,7 @@ export function changeTitle(c: any, all: any[] = []): string {
     if (c.action === "restore-skipped") return `Restore skipped for ${provider}: routes had changed`;
     return `Routes moved off ${provider}`;
   }
+  if (c.kind === "project") return PROJECT_EDIT[c.what] || "Project files edited";
   if (c.kind === "skill") return `Skill created: ${c.skill || c.ref}`;
   if (c.kind === "rule") return `${c.source === "analysis" ? "Rule from analysis" : "Learned rule"} added (${TARGET[c.target] || c.host || "Claude"})`;
   if (c.kind === "route") {
@@ -66,6 +75,7 @@ const KIND: Record<string, { label: string; filter: string; Icon: React.ElementT
   auto: { label: "Auto-route", filter: "Auto-route", Icon: Shuffle },
   rule: { label: "Rule", filter: "Rules", Icon: BookOpen },
   skill: { label: "Skill", filter: "Skills", Icon: Sparkles },
+  project: { label: "Project", filter: "Projects", Icon: FolderGit2 },
 };
 export const sourceLabel = (c: any) =>
   c.action === "undo"
@@ -445,6 +455,7 @@ function ImpactBody({ c }: { c: any }) {
 // What Undo takes back, asked before it happens.
 function undoQuestion(c: any) {
   if (c.kind === "route") return `Put ${roleList(c).join(", ") || "the default models"} back as ${roleList(c).length === 1 ? "it was" : "they were"}?`;
+  if (c.kind === "project") return "Put the project files back as they were?";
   if (c.kind === "rule") return `Remove the line from ${/agents|codex/.test(c.target || "") ? "AGENTS.md" : "CLAUDE.md"}?`;
   if (c.fixKind === "codex-profile") return "Remove the light profile from config.toml?";
   if (c.fixKind === "claude-rule") return "Remove the line from CLAUDE.md?";
@@ -540,7 +551,7 @@ function Actions({ c, title, reload, announce }: { c: any; title: string; reload
               <button
                 ref={trigger}
                 type="button"
-                className={c.impact.verdict === "hurting" ? "small approve" : "ghost small"}
+                className={c.impact?.verdict === "hurting" ? "small approve" : "ghost small"}
                 disabled={!!busy}
                 aria-label={"Undo…: " + title}
                 onClick={ask}
@@ -583,7 +594,7 @@ function ChangeItem({ c, all, open, toggle, reload, announce, goTo }: { c: any; 
         <span className="change-badges">
           {c.undoneAt && <span className="badge">Undone</span>}
           {c.restoredAt && <span className="badge">{c.restore === "skipped" ? "Restore skipped" : "Restored"}</span>}
-          {makes(c) && <VerdictBadge verdict={c.impact.verdict} />}
+          {makes(c) && <VerdictBadge verdict={c.impact?.verdict} />}
         </span>
       </button>
       <div className="change-body" id={"change-body-" + c.id} hidden={!open}>
@@ -597,7 +608,7 @@ function ChangeItem({ c, all, open, toggle, reload, announce, goTo }: { c: any; 
             </p>
           )
         ) : (
-          <ImpactBody c={c} />
+          c.kind !== "project" && <ImpactBody c={c} />
         )}
         <Actions c={c} title={title} reload={reload} announce={announce} />
       </div>
@@ -618,7 +629,7 @@ export function ChangesPanel({ changes, focus, routing, seeRecommendations }: { 
   // Without advisor.py, old route changes stay listed but can't be undone.
   const list: any[] = (data?.changes || []).map((c: any) => (!routing && c.kind === "route" ? { ...c, canUndo: false } : c));
   // Open by default: the newest change with a verdict (the linked one is opened below).
-  const first = !focus && list.find((c) => makes(c) && c.impact.verdict !== "none")?.id;
+  const first = !focus && list.find((c) => makes(c) && c.kind !== "project" && c.impact?.verdict !== "none")?.id;
   useEffect(() => {
     if (first) setOpen((o) => (Object.keys(o).length ? o : { [first]: true }));
   }, [first]);
@@ -740,7 +751,7 @@ export function ReportStrip({ changes }: { changes: Changes }) {
   const all: any[] = data?.changes || [];
   const rows = all
     // Results and progress only: nothing still being read or without a baseline.
-    .filter((c) => makes(c) && !c.undoneAt && ["helping", "hurting", "unclear"].includes(c.impact.verdict))
+    .filter((c) => makes(c) && !c.undoneAt && ["helping", "hurting", "unclear"].includes(c.impact?.verdict))
     .sort((a, b) => Number(b.impact.verdict === "hurting") - Number(a.impact.verdict === "hurting") || b.at - a.at);
   const grouped = new Map<string, { change: any; title: string; count: number }>();
   for (const c of rows) {

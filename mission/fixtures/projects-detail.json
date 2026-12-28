@@ -1,0 +1,12 @@
+{
+  "id": "a1b2c3d4e5f6",
+  "name": "demo-shop-with-a-long-project-name",
+  "path": "~/work/clients/acme/repositories/demo-shop-with-a-long-project-name",
+  "exists": true,
+  "git": true,
+  "branch": "main",
+  "hasAgents": false,
+  "profile": { "what": "", "stack": "Node (pnpm)", "build": "pnpm build", "test": "pnpm test", "lint": "", "keyPaths": [], "doNotTouch": [] },
+  "saved": false,
+  "detected": { "stack": { "value": "Node (pnpm)", "from": "package.json" }, "build": { "value": "pnpm build", "from": "package.json" } }
+}
