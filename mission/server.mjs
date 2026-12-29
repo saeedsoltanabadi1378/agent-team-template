@@ -1,4 +1,5 @@
 ﻿import { createServer } from "node:http";
+import { platformEnabled, startPlatform } from "./events/platform.mjs";
 import { snapshot, providers } from "./sources.mjs";
 import { team, saveModels, resetModels, advisorPath, modelsHash, recordExternalModels } from "./team.mjs";
 import { listChanges, undoChange, keepChange, backfill, markAnnounced } from "./changes.mjs";
@@ -390,7 +391,7 @@ function withPick(home, page, body, fn) {
   return withAiModel(pick && { model: pick.model, via: pick.opencode_provider }, fn);
 }
 
-export function createHandler({ host, home, js = "", css = "", clients = null, update = () => {}, getForecastItems = () => [], runSkillDraft = runAiSkillDraft, runKnowledgeAi = runAiKnowledge }) {
+export function createHandler({ host, home, js = "", css = "", clients = null, update = () => {}, getForecastItems = () => [], runSkillDraft = runAiSkillDraft, runKnowledgeAi = runAiKnowledge, platform = null }) {
   const getHost = typeof host === "function" ? host : () => host;
   const assets = new Map([
     [
@@ -445,6 +446,8 @@ export function createHandler({ host, home, js = "", css = "", clients = null, u
       res.writeHead(403);
       return res.end();
     }
+    // Platform event log (Phase 1, opt-in with MISSION_PLATFORM=1): read-only /api/v1/* routes.
+    if (platform?.handle(req, res, path)) return;
     if (isProjectPost || (req.method === "GET" && PROJECT_GETS.has(path))) return projectRoutes(req, res, path, userHome, runKnowledgeAi);
     if (isSetupPost || path === "/setup" || path === "/setup/cli") return setupRoutes(req, res, path, userHome);
     if (isChangePost || CHANGE_GETS.has(path)) return changeRoutes(req, res, path, userHome);
@@ -860,7 +863,25 @@ export async function start({ port = Number(process.env.MISSION_PORT || 4178), b
   }
   setInterval(update, 2000);
   const bg = background ? startBackground(homedir(), { log }) : { getForecastItems: () => [] };
-  const server = createServer(createHandler({ host, js, css, clients, update, getForecastItems: bg.getForecastItems }));
+  let platform = null;
+  if (platformEnabled())
+    try {
+      platform = startPlatform({ home: homedir(), log });
+      log("Platform event log on (MISSION_PLATFORM=1).");
+      // Close the database (checkpoint, release its lock) on Ctrl+C or a stop signal.
+      const shutdown = () => {
+        try {
+          platform.stop();
+        } finally {
+          process.exit(0);
+        }
+      };
+      process.once("SIGINT", shutdown);
+      process.once("SIGTERM", shutdown);
+    } catch (e) {
+      log("Platform event log unavailable: " + (e?.message || e));
+    }
+  const server = createServer(createHandler({ host, js, css, clients, update, getForecastItems: bg.getForecastItems, platform }));
   await new Promise((ok, fail) => {
     server.once("error", fail);
     server.listen(port, "127.0.0.1", ok);

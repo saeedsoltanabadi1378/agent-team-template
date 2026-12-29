@@ -1,6 +1,6 @@
 # ADR-001: Event schema v0
 
-Status: Proposed (Phase 0)
+Status: Accepted (2026-12-29)
 
 ## Context
 Every screen (Live graph, timeline and lanes; Replay; Tasks; stats; lessons) must come from one record of what happened. That record must cover both runs MC starts and sessions MC only watches. Engines and observers each speak their own format.
@@ -32,7 +32,7 @@ Every screen (Live graph, timeline and lanes; Replay; Tasks; stats; lessons) mus
 ### Types (v0)
 | Type | `data` |
 |---|---|
-| `session.started` / `session.ended` | `title`, `startedIn` (mc, claude-code, t3 or other), `connected` (bool), `outcome` |
+| `session.started` / `session.ended` | `title`, `startedIn` (mc, claude-code, t3 or other), `connected` (bool), `cwd?` (repo folder, so a rebuild can find the project), `outcome` |
 | `task.created` / `task.status` | `title`, `status` (backlog, planning, running, needs_you, review, done, failed, cancelled), `worktree` |
 | `team_plan.proposed` / `team_plan.resolved` | `members[]` (`type`, `engine`, `model`, `auth`, `size`, `why`, `estUsd`), `budgetUsd`, `decision`, `by` |
 | `agent.spawned` | `parentInstance`, `size` (small or normal), `engine`, `model`, `auth`, `briefRef` |
@@ -40,6 +40,7 @@ Every screen (Live graph, timeline and lanes; Replay; Tasks; stats; lessons) mus
 | `agent.rotated` | `fromModel`, `toModel`, `reason` (context, size_up or size_down), `handoffRef` |
 | `agent.ended` | `outcome`, `summaryRef` |
 | `message` | `role` (user, agent or system), `text` (null unless "keep full message text" is on), `tokens` |
+| `turn.completed` | `tokens`, `durationMs` (added 2026-12-29, additive: one agent turn finished) |
 | `tool.call` / `tool.result` | `tool`, `argsSummary` (redacted, ≤ 500 chars), `ok`, `durationMs`, `resultSummary` |
 | `file.changed` | `path` (repo-relative), `added`, `removed` |
 | `approval.requested` / `approval.resolved` | `requestId`, `kind` (command, file, network, permission, budget or new_agent), `detail` (redacted), `decision` (allow_once, allow_task or deny), `by` |
@@ -47,6 +48,8 @@ Every screen (Live graph, timeline and lanes; Replay; Tasks; stats; lessons) mus
 | `usage` | `inTokens`, `outTokens`, `costUsd`, `auth` (subscription or api_key), `windowPct` |
 | `context.usage` | `used`, `limit`, `layers` (`definition`, `knowledge`, `skills`, `memory`, `notebook`, `brief`, `working`) |
 | `route.changed` | `agentType`, `fromEngine`, `toEngine`, `reason` (quota, cap or manual) |
+| `lesson.loaded` | `lessonId`, `agentType`, `instance` (lets lesson scoring be rebuilt from the log) |
+| `retention.applied` | `cutoffTs`, `kind` (text or detail), `deleted` |
 | `lesson.proposed` / `lesson.resolved` | `lessonId`, `agentType`, `source` (correction, denied_approval, fail_then_fix, review_finding or repeat_question), `target`, `scope`, `decision` |
 | `warning` / `error` | `code` (for example `delegation.outside_mc` or `budget.cap`), `message` |
 
@@ -54,7 +57,8 @@ Every screen (Live graph, timeline and lanes; Replay; Tasks; stats; lessons) mus
 1. **Redact before storing.** Use the existing secret masking in `sources.mjs`; paths are repo-relative or shortened to `~`.
 2. **Message text is optional.** It is stored only when the user turns on "Keep full message text"; otherwise `text` is `null`.
 3. **Versioning.** Within `v: 0`, changes are additive (new types and optional fields). Removing or renaming anything means `v: 1`, plus a published converter.
-4. **Readers ignore unknown types and fields,** so third-party engines can add `x-<vendor>.*` types.
+4. **Readers ignore unknown types and fields,** so third-party engines can add `x-<vendor>.*` types. MC's own observer uses `x-mc.*` for internal kinds that have no v0 type yet.
+5. **Observed sessions use display paths:** `file.changed.path` is the file name, and `session.started.cwd` is `~/…` or the folder name. Repo-relative paths arrive with MC-run engines in Phase 3.
 
 ## Consequences
 - **Observers** are rewritten as event producers, and the existing parsers remain the source of truth for watched tools.

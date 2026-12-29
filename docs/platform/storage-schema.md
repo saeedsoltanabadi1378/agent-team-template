@@ -1,6 +1,6 @@
 # Storage schema v0 (SQLite event and task store)
 
-Status: Proposed (Phase 0). Owner: `team-db-administrator`. Inputs: ADR-001 (event envelope), ADR-002 (runs and rotation), ADR-003 (agents stay files), ADR-004 (`delegate`, `report`, `approve`), and the plan's requirements.
+Status: Accepted (2026-12-29); retention defaults and the ADR-001 additions accepted
 
 ## Decisions and rationale
 

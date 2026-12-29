@@ -1,6 +1,6 @@
 # ADR-002: Engine adapter interface
 
-Status: Proposed (Phase 0)
+Status: Accepted (2026-12-29)
 
 ## Decision
 MC never runs a model loop itself (until the optional Phase 6 beta). It drives existing tools through adapters with one interface:

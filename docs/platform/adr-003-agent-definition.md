@@ -1,6 +1,6 @@
 # ADR-003: Agent definition and project overrides
 
-Status: Proposed (Phase 0)
+Status: Accepted (2026-12-29)
 
 ## Decision
 An agent (= a role) is a Markdown file with YAML frontmatter, so it reads like a native agent file and can be reviewed in git.

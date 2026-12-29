@@ -1,6 +1,6 @@
 # ADR-004: MC's MCP tools (team rules inside any engine)
 
-Status: Proposed (Phase 0)
+Status: Accepted (2026-12-29)
 
 ## Decision
 MC runs one local MCP server (Streamable HTTP on 127.0.0.1, a token per run or per connected chat). Each connected chat (Claude Code, T3) and each agent MC starts gets its tools, which makes the team rules hold in every tool.
