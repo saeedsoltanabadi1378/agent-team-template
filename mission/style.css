@@ -4579,6 +4579,9 @@ button.danger-text {
 .home-page .panel-heading h2 { white-space: nowrap; }
 .home-projects + .home-seen { margin-block-start: var(--space-2); border-block-start: 1px solid var(--border); }
 .home-more { margin-block-start: var(--space-2); }
+/* Projects page (platform mode): a folder seen in sessions, next to its "Add as project" button. */
+.projects-seen-name { display: flex; min-width: 0; flex-direction: column; gap: 2px; }
+.projects-seen-name b { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); overflow-wrap: anywhere; }
 
 dialog.palette {
   width: min(600px, calc(100vw - 32px));

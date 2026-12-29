@@ -603,3 +603,48 @@ test("listProjects: newest activity first, with session and running counts", () 
   assert.doesNotMatch(plan, /TEMP B-TREE/);
   closeDb(db);
 });
+
+test("listSessions: project and projects filters merge, order, limit and ignore invalid ids", () => {
+  const db = mem();
+  appendEvents(db, [
+    ev("session.started", { project: "prj_a", session: "a1", ts: T0 + 1000, ref: "a1" }),
+    ev("session.started", { project: "prj_b", session: "b1", ts: T0 + 3000, ref: "b1" }),
+    ev("session.started", { project: "prj_a", session: "a2", ts: T0 + 4000, ref: "a2" }),
+    ev("session.started", { project: "prj_c", session: "c1", ts: T0 + 5000, ref: "c1" }),
+    ev("session.started", { project: "prj_b", session: "b2", ts: T0 + 2000, ref: "b2" }),
+    // Same last_event_at as a1: the later row (higher rowid) comes first.
+    ev("session.started", { project: "prj_b", session: "b3", ts: T0 + 1000, ref: "b3" }),
+  ]);
+  const ids = (o) => listSessions(db, o).map((s) => s.id);
+  assert.deepEqual(ids({ projects: ["prj_a", "prj_b"] }), ["a2", "b1", "b2", "b3", "a1"]);
+  assert.deepEqual(ids({ projects: ["prj_a", "prj_b"], limit: 2 }), ["a2", "b1"]);
+  assert.deepEqual(ids({ project: "prj_c", projects: ["prj_a"] }), ["c1", "a2", "a1"], "union of project and projects");
+  assert.deepEqual(ids({ projects: ["prj_a", "prj_a", "", null, 42, {}, "x".repeat(129), "prj_none"] }), ["a2", "a1"]);
+  assert.deepEqual(ids({ projects: ["", null] }), [], "only invalid ids: nothing, not everything");
+  assert.deepEqual(ids({ project: "prj_a" }), ["a2", "a1"], "single id still works");
+  assert.deepEqual(ids({ project: "" }), ["c1", "a2", "b1", "b2", "b3", "a1"], "empty project means no filter, as before");
+  assert.deepEqual(ids({ projects: [] }), ids({}));
+  const many = Array.from({ length: 60 }, (_, i) => `prj_x${i}`).concat("prj_c");
+  assert.deepEqual(ids({ projects: many }), [], "at most 50 ids are used");
+  const row = listSessions(db, { projects: ["prj_a", "prj_b"] })[0];
+  assert.deepEqual(Object.keys(row), Object.keys(listSessions(db, { project: "prj_a" })[0]));
+  const plan = db
+    .prepare("EXPLAIN QUERY PLAN SELECT * FROM sessions WHERE project_id IN (?, ?, ?) ORDER BY last_event_at DESC, rowid DESC LIMIT ?")
+    .all("prj_a", "prj_b", "prj_c", 50)
+    .map((r) => r.detail)
+    .join(" | ");
+  assert.match(plan, /ix_sessions_project/);
+  closeDb(db);
+});
+
+test("listSessions: an invalid single project id returns nothing, not every session", () => {
+  const db = mem();
+  appendEvents(db, [ev("session.started", { project: "prj_a", session: "a1", ref: "a1" }), ev("session.started", { project: "prj_b", session: "b1", ref: "b1" })]);
+  for (const bad of ["p".repeat(129), "p".repeat(160), "prj a", "prj;drop", "prj'a", 42, {}]) {
+    assert.deepEqual(listSessions(db, { project: bad }), [], `project ${JSON.stringify(bad)}`);
+  }
+  assert.deepEqual(listSessions(db, { project: "p".repeat(129), projects: ["prj_a"] }).map((s) => s.id), ["a1"], "valid ids in the union still count");
+  for (const none of [undefined, null, ""]) assert.equal(listSessions(db, { project: none }).length, 2);
+  assert.deepEqual(listSessions(db, { projects: ["prj a", "p".repeat(129)] }), []);
+  closeDb(db);
+});

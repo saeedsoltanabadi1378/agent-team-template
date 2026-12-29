@@ -4,7 +4,7 @@ import { PageHeader, ProjectSelect } from "./shell";
 import { Panel } from "./kit";
 import { AttentionList, useAttention } from "./attention";
 import { LoadState } from "./projects-common";
-import { catalogKey, isRunning, projectNames, projectsNeedRefetch, recentSessions, refetchDelay, splitProjects, SESSIONS_GAP_MS } from "./home-data.mjs";
+import { catalogKey, isRunning, startedInLabel, projectIds, projectNames, scopeIds, projectsNeedRefetch, recentSessions, refetchDelay, splitProjects, SESSIONS_GAP_MS } from "./home-data.mjs";
 
 // #home (platform mode only): what needs you, what is running and recent work, across all
 // projects or the one picked in the sidebar switcher. Sessions and projects come from the event log.
@@ -21,10 +21,11 @@ export type Project = {
   running_count: number;
 };
 type Projects = { data: Project[] | null; error: string; reload: () => void };
-type Session = {
+export type Session = {
   id: string;
   project_id: string;
   title: string | null;
+  started_in?: string; // mc | claude-code | t3 | other
   source_tool: string | null;
   source_ref: string | null;
   last_event_at: number | null;
@@ -65,13 +66,16 @@ export function useProjects(enabled: boolean): Projects {
   return { ...state, reload: () => setN((x) => x + 1) };
 }
 
-// Turns new events on the stream into refetch ticks (scoped: that project's events only).
-// Sessions: at most one refetch per SESSIONS_GAP_MS. Projects: only when a session starts or
-// ends, an event names a project not in the list, or the list is 30 s old; also spaced out.
-function useStreamRefresh(project: string, knownIds: Set<string> | null) {
+// Turns new events on the stream into refetch ticks (scoped: events of the project and of the
+// folders folded into it, `scopeSet`). Sessions: at most one refetch per SESSIONS_GAP_MS.
+// Projects: only when a session starts or ends, an event names a project the list doesn't
+// account for (rows + aliases), or the list is 30 s old; also spaced out.
+function useStreamRefresh(project: string, scopeSet: Set<string> | null, knownIds: Set<string> | null) {
   const [ticks, setTicks] = useState({ sessions: 0, projects: 0 });
   const known = useRef(knownIds);
   known.current = knownIds;
+  const inScope = useRef(scopeSet);
+  inScope.current = scopeSet;
   useEffect(() => {
     // The page just fetched both when it opened (or the scope changed).
     const last: Record<"sessions" | "projects", number | null> = { sessions: Date.now(), projects: Date.now() };
@@ -92,7 +96,7 @@ function useStreamRefresh(project: string, knownIds: Set<string> | null) {
       } catch {
         return;
       }
-      if (project && event?.project !== project) return;
+      if (inScope.current && !inScope.current.has(event?.project)) return;
       schedule("sessions");
       if (projectsNeedRefetch(event, known.current, last.projects, Date.now())) schedule("projects");
     };
@@ -138,28 +142,31 @@ function useNow(everyMs = 30000) {
   return now;
 }
 
-function SessionRows({ rows, running, now, names, aliases, openSession, showProject }: {
+// Also the project page's Sessions tab (platform mode), with `startedIn` and per-row `running`.
+export function SessionRows({ rows, running, now, names, aliases, openSession, showProject, startedIn = false }: {
   rows: Session[];
-  running: boolean;
+  running: boolean | ((s: Session) => boolean);
   now: number;
   names: Map<string, string>; // project id -> name; a project not (yet) listed shows no name
   aliases: Record<string, string>;
   openSession: (key: string) => void;
   showProject: boolean;
+  startedIn?: boolean; // first meta item: where it was started ("Claude Code") instead of the tool
 }) {
   return (
     <ul className="projects-list home-sessions">
       {rows.map((s) => {
         const key = catalogKey(s);
         const title = aliases[key] || s.title || "Untitled " + (s.source_tool || "") + " session · " + key.slice(-8);
-        const meta = [s.source_tool, showProject && names.get(s.project_id), plural(s.event_count || 0, "event")].filter(Boolean).join(" · ");
+        const live = typeof running === "function" ? running(s) : running;
+        const meta = [startedIn ? startedInLabel(s) : s.source_tool, showProject && names.get(s.project_id), plural(s.event_count || 0, "event")].filter(Boolean).join(" · ");
         return (
           <li key={s.id}>
             <button type="button" onClick={() => openSession(key)} title={title}>
               <b>
-                {running && <i className="dot running" aria-hidden="true" />}
+                {live && <i className="dot running" aria-hidden="true" />}
                 <span className="home-title">{title}</span>
-                {running && <span className="badge running">Running</span>}
+                {live && <span className="badge running">Running</span>}
               </b>
               <small className="muted">
                 {meta}
@@ -239,7 +246,7 @@ export function HomePage({
 }) {
   const now = useNow();
   const names = projectNames(projects.data || []);
-  const ticks = useStreamRefresh(project, projects.data ? new Set(projects.data.map((p) => p.id)) : null);
+  const ticks = useStreamRefresh(project, scopeIds(projects.data || [], project), projects.data ? projectIds(projects.data) : null);
   const sessions = useSessions(project, ticks.sessions);
   const [showAllSeen, setShowAllSeen] = useState(false);
   // Projects refresh on their stream ticks, and on a return to Home (App's first fetch covers
@@ -248,11 +255,13 @@ export function HomePage({
     if (ticks.projects > 0 || projects.data) projects.reload();
   }, [ticks.projects]);
   const scoped = project ? (projects.data || []).find((p) => p.id === project) : undefined;
+  // Scoped, the server already filtered the sessions, folded folders included (their rows keep
+  // the folder's own project_id), so they are not filtered by id again here.
   const all = sessions.data || [];
-  const running = recentSessions(all.filter((s) => isRunning(s, now)), { project, limit: 20 });
-  const recent = recentSessions(all.filter((s) => !isRunning(s, now)), { project, limit: 10 });
+  const running = recentSessions(all.filter((s) => isRunning(s, now)), { limit: 20 });
+  const recent = recentSessions(all.filter((s) => !isRunning(s, now)), { limit: 10 });
   // Scoped: only attention items that belong to this project's sessions.
-  const keys = project ? new Set(all.filter((s) => s.project_id === project).map(catalogKey)) : null;
+  const keys = project ? new Set(all.map(catalogKey)) : null;
   const scopedAtt = keys ? { ...att, items: att.items.filter((x) => x.session && keys.has(x.session)) } : att;
   const needs = scopedAtt.items.filter((x) => !att.dismissed[x.id]);
   const busy = !sessions.data && !sessions.error;

@@ -46,8 +46,48 @@ export function splitProjects(projects = [], { limit = 5, showAll = false } = {}
   return { registered, seen: shown, more: seen.length - shown.length };
 }
 
-// Project names by id, for session rows that only carry project_id.
-export const projectNames = (projects = []) => new Map((projects || []).filter((p) => p?.id && p.name).map((p) => [p.id, p.name]));
+// Project names by id, for session rows that only carry project_id. A registered project's
+// `aliases` (folders folded into it, e.g. sessions recorded before it was added) map to its name.
+export function projectNames(projects = []) {
+  const names = new Map();
+  for (const p of projects || []) if (p?.id && p.name) names.set(p.id, p.name);
+  for (const p of projects || []) if (p?.registered && p.name) for (const a of p.aliases || []) if (a) names.set(a, p.name);
+  return names;
+}
+
+// Every id the project list accounts for: its rows plus the aliases folded into them.
+export function projectIds(projects = []) {
+  const ids = new Set();
+  for (const p of projects || []) {
+    if (!p?.id) continue;
+    ids.add(p.id);
+    for (const a of p.aliases || []) if (a) ids.add(a);
+  }
+  return ids;
+}
+
+// The project ids whose sessions and events belong to a scope: the project and its aliases.
+// null = no scope (all projects).
+export function scopeIds(projects = [], scope = "") {
+  if (!scope) return null;
+  const row = (projects || []).find((p) => p?.id === scope);
+  return new Set([scope, ...((row?.aliases || []).filter(Boolean))]);
+}
+
+// Where a session was started, for people ("started_in" is mc | claude-code | t3 | other).
+const STARTED_IN = { mc: "Mission Control", "claude-code": "Claude Code", t3: "T3 Code" };
+export function startedInLabel(session) {
+  return STARTED_IN[session?.started_in] || (session?.source_tool ? String(session.source_tool) : "Other");
+}
+
+// "Add as project" for a folder only seen in sessions: what to prefill in the folder field.
+// /api/v1/projects gives seen folders a ~ path (inside home) or just the folder name; the add
+// API takes a full or ~ path, so `complete` says whether the user only needs to confirm.
+export function addPathFor(project) {
+  const path = String(project?.path || "").trim();
+  if (/^~([\\/]|$)/.test(path) || /^([A-Za-z]:[\\/]|[\\/])/.test(path)) return { value: path, complete: true };
+  return { value: path || String(project?.name || ""), complete: false };
+}
 
 // ---- Live refresh (event stream) ----
 export const SESSIONS_GAP_MS = 4000; // at most one stream-driven sessions refetch per 4 s

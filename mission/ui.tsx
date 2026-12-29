@@ -342,7 +342,8 @@ function App() {
           history.replaceState(null, "", "#home");
           choose("home");
         }
-      }, () => {});
+        // Unreachable /settings: no platform features (the Projects page waits for this answer).
+      }, () => setPlatform((p) => p ?? false));
   }, []);
   useEffect(() => {
     refreshFeatures(true);
@@ -793,7 +794,7 @@ function App() {
             openAdvisors={() => openSession("models/routing")}
           />
         )}
-        {view === "projects" && <ProjectsPage route={key} />}
+        {view === "projects" && <ProjectsPage route={key} platform={platform} aliases={aliases} openSession={openSession} />}
         {view === "setup" && (
           <SetupPage
             goto={(v) => {

@@ -380,3 +380,64 @@ test("/api/v1/projects merges the registry: names, display paths, no zero rows p
     fs.rmSync(home, { recursive: true, force: true });
   }
 });
+
+test("a folder seen before it was registered folds into the registered project", () => {
+  const home = fs.mkdtempSync(join(os.tmpdir(), "mc-fold-"));
+  try {
+    fs.mkdirSync(join(home, ".config", "agent-team"), { recursive: true });
+    fs.writeFileSync(join(home, ".config", "agent-team", "mission-projects.json"), JSON.stringify({ v: 1, projects: [
+      { id: "reg000000001", name: "agent-team-template", path: join(home, "code", "agent-team-template"), addedAt: 1 },
+    ] }));
+    const other = { key: "claude:zzz", name: "claude", ref: "zzz", title: "Other repo", t: 1700000006000 };
+    const otherRaw = raw.map((e) => ({ ...e, agentId: "zzz", sessionId: "zzz", project: "shop" }));
+    const snap = fakeSnap([entry, other], { [entry.key]: raw, [other.key]: otherRaw });
+    // Ingested with no registry: both sessions get "seen-" project ids.
+    const p = startPlatform({ file: ":memory:", home, log: () => {}, ingest: (db) => ingestObserved(db, { home: "/h", now: 1700000100000, snap, projects: [] }), ingestEveryMs: 1e9, pushEveryMs: 1e9, watch: false });
+    try {
+      p.runIngest();
+      const projects = JSON.parse(call(p, "/api/v1/projects").res.body).projects;
+      const reg = projects.find((x) => x.id === "reg000000001");
+      assert.equal(reg.session_count, 1, "the earlier session counts for the registered project");
+      assert.equal(projects.filter((x) => x.name === "agent-team-template").length, 1, "no separate seen-only row");
+      assert.ok(projects.some((x) => x.name === "shop" && !x.registered), "a different folder is not folded");
+      const sessions = JSON.parse(call(p, "/api/v1/sessions?project=reg000000001").res.body).sessions;
+      assert.deepEqual(sessions.map((s) => s.title), ["Fix the build"]);
+      assert.equal(reg.aliases.length, 1, "the folded id is listed for Home");
+    } finally {
+      p.stop();
+    }
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("folding never merges different repos", () => {
+  const home = fs.mkdtempSync(join(os.tmpdir(), "mc-fold2-"));
+  try {
+    fs.mkdirSync(join(home, ".config", "agent-team"), { recursive: true });
+    fs.writeFileSync(join(home, ".config", "agent-team", "mission-projects.json"), JSON.stringify({ v: 1, projects: [
+      { id: "reg00000000a", name: "app", path: join(home, "work", "app"), addedAt: 1 },
+      { id: "reg00000000b", name: "app", path: join(home, "oss", "app"), addedAt: 2 },
+      { id: "reg00000000c", name: "Website", path: join(home, "work", "site"), addedAt: 3 },
+    ] }));
+    const mk = (key, project, cwd) => ({ entry: { key, name: cwd ? "T3" : "claude", ref: key, title: key, t: 1700000006000, ...(cwd ? { cwd } : {}) }, events: raw.map((e) => ({ ...e, agentId: key, sessionId: key, project })) });
+    const s = [mk("claude:a1", "app"), mk("claude:w1", "website"), mk("T3:w2", "Website", join(home, "other", "Website"))];
+    const snap = fakeSnap(s.map((x) => x.entry), Object.fromEntries(s.map((x) => [x.entry.key, x.events])));
+    const p = startPlatform({ file: ":memory:", home, log: () => {}, ingest: (db) => ingestObserved(db, { home, now: 1700000100000, snap, projects: [] }), ingestEveryMs: 1e9, pushEveryMs: 1e9, watch: false });
+    try {
+      p.runIngest();
+      const rows = JSON.parse(call(p, "/api/v1/projects").res.body).projects;
+      const get = (id) => rows.find((r) => r.id === id);
+      assert.equal(get("reg00000000a").session_count, 0, "an ambiguous name folds into neither project");
+      assert.equal(get("reg00000000b").session_count, 0);
+      assert.equal(get("reg00000000c").session_count, 0, "a different case or a different ~ path is not folded");
+      assert.ok(rows.filter((r) => !r.registered).length >= 2);
+      const huge = call(p, "/api/v1/sessions?project=" + "x".repeat(140)).res.body;
+      assert.deepEqual(JSON.parse(huge).sessions, [], "an oversized filter matches nothing");
+    } finally {
+      p.stop();
+    }
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});

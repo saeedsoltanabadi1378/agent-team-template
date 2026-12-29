@@ -19,7 +19,7 @@ const intOr = (v, d, max) => {
   const n = Number.parseInt(v ?? "", 10);
   return Number.isFinite(n) && n >= 0 ? Math.min(n, max) : d;
 };
-const idParam = (v) => (typeof v === "string" && /^[\w.:@/+|-]{1,160}$/.test(v) ? v : undefined);
+const idParam = (v) => (typeof v === "string" && /^[\w.:@/+|-]{1,128}$/.test(v) ? v : undefined);
 
 // `ingest` (sync, for tests) replaces the worker; `watch: false` turns the folder watchers off.
 export function startPlatform({ home = homedir(), log = console.log, file, ingestEveryMs = 60e3, pushEveryMs = 1000, ingest = null, watch = true, debounceMs = 1500 } = {}) {
@@ -100,22 +100,63 @@ export function startPlatform({ home = homedir(), log = console.log, file, inges
 
   // Event-log projects merged with the registry (a small file): registered ones keep their own
   // name and are listed even before their first session; no absolute paths leave the server.
-  // The query reads up to 1000 so a registered project's real counts are never replaced by a
-  // zero row; the merged list is sorted (most recent activity first, none last) and cut after.
-  function projectList(limit) {
+  // A folder seen before it was registered (a "seen-" id with the same name as a registered
+  // project, or its folder name) is folded into that project: counts are added, and the
+  // sessions filter covers both ids. The query reads up to 1000 so real counts are never
+  // replaced by a zero row; the merged list is sorted (most recent first, none last), then cut.
+  // Folding is deliberately strict: exact (case-sensitive) names only, never a name shared by
+  // two registered projects, and when the seen folder's ~ path is known it must be the same.
+  const folderName = (p) => String(p || "").replace(/\\/g, "/").replace(/\/+$/, "").split("/").pop();
+  function foldProjects() {
     const reg = new Map(registry(home).map((p) => [p.id, p]));
-    const rows = listProjects(db, { limit: 1000 }).map((p) => {
-      const r = reg.get(p.id);
-      // A project row created before its session.started arrived carries its id as the name.
-      const name = r?.name || (p.name && p.name !== p.id ? p.name : "Unnamed folder");
-      return { ...p, registered: Boolean(r), name, path: r ? displayPath(r.path, home) : p.path };
-    });
-    const seen = new Set(rows.map((p) => p.id));
+    const byName = new Map(); // name -> registered project, or null when ambiguous
     for (const r of reg.values())
-      if (!seen.has(r.id)) rows.push({ id: r.id, name: r.name, path: displayPath(r.path, home), registered: true, first_seen_at: null, last_activity_at: null, session_count: 0, running_count: 0 });
+      for (const k of new Set([r.name, folderName(r.path)].filter(Boolean))) byName.set(k, byName.has(k) && byName.get(k)?.id !== r.id ? null : r);
+    const foldTarget = (p) => {
+      if (!p.id.startsWith("seen-")) return null;
+      const r = byName.get(p.name);
+      if (!r) return null;
+      if (typeof p.path === "string" && p.path.startsWith("~/") && p.path !== displayPath(r.path, home)) return null;
+      return r;
+    };
+    const rows = new Map();
+    const aliases = new Map(); // registered id -> Set of ids whose sessions belong to it
+    const regRow = (r) => ({ id: r.id, name: r.name, path: displayPath(r.path, home), registered: true, first_seen_at: null, last_activity_at: null, session_count: 0, running_count: 0 });
+    for (const p of listProjects(db, { limit: 1000 })) {
+      const r = reg.get(p.id) || foldTarget(p);
+      if (!r) {
+        // A folder with no sessions left is a leftover row (its sessions moved to another id): skip it.
+        if (!p.session_count) continue;
+        // A project row created before its session.started arrived carries its id as the name.
+        rows.set(p.id, { ...p, registered: false, name: p.name && p.name !== p.id ? p.name : "Unnamed folder" });
+        continue;
+      }
+      const row = rows.get(r.id) || regRow(r);
+      row.session_count += p.session_count || 0;
+      row.running_count += p.running_count || 0;
+      row.last_activity_at = Math.max(row.last_activity_at ?? -1, p.last_activity_at ?? -1) >= 0 ? Math.max(row.last_activity_at ?? -1, p.last_activity_at ?? -1) : null;
+      row.first_seen_at = [row.first_seen_at, p.first_seen_at].filter((x) => x != null).reduce((a, b) => Math.min(a, b), Infinity);
+      if (row.first_seen_at === Infinity) row.first_seen_at = null;
+      rows.set(r.id, row);
+      if (!aliases.has(r.id)) aliases.set(r.id, new Set([r.id]));
+      aliases.get(r.id).add(p.id);
+    }
+    for (const r of reg.values()) if (!rows.has(r.id)) rows.set(r.id, regRow(r));
+    // Each registered row lists the other ids folded into it (Home maps their sessions' names).
+    for (const [id, ids] of aliases) rows.get(id).aliases = [...ids].filter((x) => x !== id);
+    return { rows: [...rows.values()], aliases };
+  }
+  function projectList(limit) {
+    const { rows } = foldProjects();
     rows.sort((a, b) => (b.last_activity_at ?? -1) - (a.last_activity_at ?? -1));
     return rows.slice(0, limit);
   }
+  // The session filter for a project: itself plus any folder folded into it.
+  const sessionScope = (project) => {
+    if (!project) return {};
+    const ids = foldProjects().aliases.get(project);
+    return ids && ids.size > 1 ? { projects: [...ids] } : { project };
+  };
 
   // Returns true when it handled the request.
   function handle(req, res, path) {
@@ -124,7 +165,9 @@ export function startPlatform({ home = homedir(), log = console.log, file, inges
     const q = new URLSearchParams(req.url.split("?")[1] || "");
     try {
       if (path === "/api/v1/projects") return json(res, 200, { projects: projectList(intOr(q.get("limit"), 100, 1000)) }), true;
-      if (path === "/api/v1/sessions") return json(res, 200, { sessions: listSessions(db, { project: idParam(q.get("project")), limit: intOr(q.get("limit"), 50, 200) }) }), true;
+      if (path === "/api/v1/sessions") return (q.has("project") && !idParam(q.get("project"))
+          ? json(res, 200, { sessions: [] }) // a malformed filter matches nothing, never everything
+          : json(res, 200, { sessions: listSessions(db, { ...sessionScope(idParam(q.get("project"))), limit: intOr(q.get("limit"), 50, 200) }) })), true;
       if (path === "/api/v1/events")
         return (
           json(res, 200, {

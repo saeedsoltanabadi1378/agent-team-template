@@ -237,11 +237,27 @@ export function listEvents(db, { session, project, afterSeq = 0, afterTs = null,
 }
 
 // Session rows (snake_case columns as in the DDL), most recent activity first.
-export function listSessions(db, { project, limit = 50 } = {}) {
+// - neither filter: all sessions (ix_sessions_recent, backwards, no sort);
+// - `project` (one id) and/or `projects` (array): sessions in the union of those ids.
+//   Ids must match the envelope id rule ([\w.:@/+-], 1-128 chars); invalid entries are ignored, duplicates are
+//   dropped, and at most MAX_PROJECT_FILTER ids are used. A non-empty `projects` array with no
+//   valid id (and no valid `project`) returns [] (never "all sessions").
+//   One id: ix_sessions_project seek, no sort. Several: one ix_sessions_project seek per id,
+//   then a temp B-tree for the ORDER BY over those projects' sessions (top-N kept by LIMIT).
+// Ids are always bound parameters; only the number of `?` placeholders varies.
+export const MAX_PROJECT_FILTER = 50;
+const PROJECT_ID_RE = /^[\w.:@/+-]{1,128}$/; // same id rule as events/envelope.mjs
+const validProjectId = (x) => typeof x === "string" && PROJECT_ID_RE.test(x);
+export function listSessions(db, { project, projects, limit = 50 } = {}) {
   const n = clampLimit(limit, 1000);
-  return project
-    ? db.prepare("SELECT * FROM sessions WHERE project_id = ? ORDER BY last_event_at DESC, rowid DESC LIMIT ?").all(project, n)
-    : db.prepare("SELECT * FROM sessions ORDER BY last_event_at DESC, rowid DESC LIMIT ?").all(n);
+  // Only a missing (undefined/null) or empty `project` and an empty `projects` array mean
+  // "no filter". Any other value that fails validation filters to nothing, never to everything.
+  const filtered = (project != null && project !== "") || (Array.isArray(projects) && projects.length > 0);
+  if (!filtered) return db.prepare("SELECT * FROM sessions ORDER BY last_event_at DESC, rowid DESC LIMIT ?").all(n);
+  const ids = [...new Set([project, ...(Array.isArray(projects) ? projects : [])].filter(validProjectId))].slice(0, MAX_PROJECT_FILTER);
+  if (!ids.length) return [];
+  const where = ids.length === 1 ? "project_id = ?" : `project_id IN (${ids.map(() => "?").join(", ")})`;
+  return db.prepare(`SELECT * FROM sessions WHERE ${where} ORDER BY last_event_at DESC, rowid DESC LIMIT ?`).all(...ids, n);
 }
 
 // Projects, most recent activity first (never-active ones last), with session counts.

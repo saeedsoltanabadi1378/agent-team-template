@@ -13,6 +13,10 @@ import {
   resolveScope,
   optionDomId,
   groupCommands,
+  startedInLabel,
+  addPathFor,
+  projectIds,
+  scopeIds,
   RUNNING_WINDOW_MS,
   SESSIONS_GAP_MS,
   PROJECTS_MAX_AGE_MS,
@@ -157,4 +161,56 @@ test("groupCommands: sections in order of their best match, rank kept inside eac
     ["Recent sessions", ["4"]],
   ]);
   assert.deepEqual(groupCommands([]), []);
+});
+
+test("startedInLabel: known places by name, else the source tool, else Other", () => {
+  assert.equal(startedInLabel({ started_in: "claude-code", source_tool: "claude code" }), "Claude Code");
+  assert.equal(startedInLabel({ started_in: "t3" }), "T3 Code");
+  assert.equal(startedInLabel({ started_in: "mc" }), "Mission Control");
+  assert.equal(startedInLabel({ started_in: "other", source_tool: "codex" }), "codex");
+  assert.equal(startedInLabel({ started_in: "other" }), "Other");
+  assert.equal(startedInLabel(null), "Other");
+});
+
+test("addPathFor: ~ and absolute paths only need confirming; a bare folder name needs the full path", () => {
+  assert.deepEqual(addPathFor({ name: "app", path: "~/code/app" }), { value: "~/code/app", complete: true });
+  assert.deepEqual(addPathFor({ name: "app", path: "~\\code\\app" }), { value: "~\\code\\app", complete: true });
+  assert.deepEqual(addPathFor({ name: "app", path: "C:\\work\\app" }), { value: "C:\\work\\app", complete: true });
+  assert.deepEqual(addPathFor({ name: "app", path: "/srv/app" }), { value: "/srv/app", complete: true });
+  assert.deepEqual(addPathFor({ name: "app", path: "app" }), { value: "app", complete: false });
+  assert.deepEqual(addPathFor({ name: "app", path: "" }), { value: "app", complete: false });
+  assert.deepEqual(addPathFor({ name: "app", path: "~app" }), { value: "~app", complete: false }, "~user forms are not resolved by the add API");
+  assert.deepEqual(addPathFor(null), { value: "", complete: false });
+});
+
+// Registered rows from /api/v1/projects carry `aliases`: seen-folder ids folded into them.
+const folded = [
+  { id: "reg", name: "Alpha", registered: true, aliases: ["seen-a1", "seen-a2"] },
+  { id: "seen-x", name: "x", registered: false },
+  { id: "reg2", name: "Beta", registered: true },
+];
+
+test("projectNames: aliases of a registered project map to its name", () => {
+  const names = projectNames(folded);
+  assert.equal(names.get("reg"), "Alpha");
+  assert.equal(names.get("seen-a1"), "Alpha", "sessions recorded before the project was added");
+  assert.equal(names.get("seen-a2"), "Alpha");
+  assert.equal(names.get("seen-x"), "x");
+  assert.equal(names.get("reg2"), "Beta");
+  // A seen row still listed under an alias id takes the registered name.
+  assert.equal(projectNames([{ id: "seen-a1", name: "old", registered: false }, ...folded]).get("seen-a1"), "Alpha");
+  // Aliases on an unregistered row are ignored.
+  assert.equal(projectNames([{ id: "s", name: "S", registered: false, aliases: ["z"] }]).has("z"), false);
+});
+
+test("projectIds: rows plus aliases", () => {
+  assert.deepEqual([...projectIds(folded)].sort(), ["reg", "reg2", "seen-a1", "seen-a2", "seen-x"]);
+  assert.equal(projectIds(undefined).size, 0);
+});
+
+test("scopeIds: the scoped project and its aliases; null without a scope", () => {
+  assert.deepEqual([...scopeIds(folded, "reg")], ["reg", "seen-a1", "seen-a2"]);
+  assert.deepEqual([...scopeIds(folded, "reg2")], ["reg2"]);
+  assert.deepEqual([...scopeIds(null, "gone")], ["gone"], "list not loaded: just the id");
+  assert.equal(scopeIds(folded, ""), null);
 });
