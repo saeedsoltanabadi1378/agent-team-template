@@ -95,7 +95,58 @@ function CopyButton({ text, label = "Copy instruction" }: { text: string; label?
   );
 }
 
-function Group({ g, kind, openSession }: { g: any; kind: "main" | "subagent"; openSession: (k: string) => void }) {
+// The recommended change that covers a Details group, if any.
+function fixFor(g: any, kind: "main" | "subagent", fixes: any[] | null) {
+  if (!fixes) return null;
+  if (kind === "subagent") {
+    const mine = fixes.filter((f) => f.group === "subagent" && f.agentType === g.agentType);
+    return mine.find((f) => f.kind === "agent-model") || mine.find((f) => f.targets?.includes(g.target)) || null;
+  }
+  const codex = /^gpt-/.test(g.model || "");
+  return fixes.find((f) => f.group === "main" && (codex ? f.kind === "codex-profile" : f.kind === "claude-rule")) || null;
+}
+
+function GroupApply({ f, days, update }: { f: any; days: number; update: (fixes: any[]) => void }) {
+  const { send, busy, error, confirm, setConfirm } = useFixAction(f, days, update);
+  const spin = busy ? <Loader2 size={14} className="spin" aria-hidden="true" /> : null;
+  return (
+    <>
+      {f.applied ? (
+        <>
+          <span className="fix-done">
+            <Check size={14} aria-hidden="true" /> Applied
+          </span>
+          <button type="button" className="ghost small" disabled={busy} aria-label={"Undo: " + f.title} title={f.title} onClick={() => send("undo")}>
+            {spin || <Undo2 size={14} aria-hidden="true" />} Undo
+          </button>
+        </>
+      ) : f.blocked ? null : confirm ? (
+        <>
+          <span className="rs-confirm">
+            {f.title} — change <code>{f.path}</code>?
+          </span>
+          <button type="button" className="small approve" autoFocus disabled={busy} aria-label={"Yes, apply: " + f.title} onClick={() => send("apply")}>
+            {spin || <Check size={14} aria-hidden="true" />} Yes, apply
+          </button>
+          <button type="button" className="ghost small" disabled={busy} onClick={() => setConfirm(false)}>
+            Cancel
+          </button>
+        </>
+      ) : (
+        <button type="button" className="small approve" aria-label={"Apply…: " + f.title} title={f.title} onClick={() => setConfirm(true)}>
+          <Wrench size={14} aria-hidden="true" /> Apply…
+        </button>
+      )}
+      {error && (
+        <p className="idea-error" role="alert">
+          {error}
+        </p>
+      )}
+    </>
+  );
+}
+
+function Group({ g, kind, openSession, fix, days, update }: { g: any; kind: "main" | "subagent"; openSession: (k: string) => void; fix: any; days: number; update: (fixes: any[]) => void }) {
   const [open, setOpen] = useState(false);
   const pct = g.lightSpend ? Math.round((g.saving / g.lightSpend) * 100) : 0;
   return (
@@ -116,6 +167,7 @@ function Group({ g, kind, openSession }: { g: any; kind: "main" | "subagent"; op
         {g.light} of {g.runs} {kind === "subagent" ? "runs" : "sessions"} did light work on {nice(g.model)}.
       </p>
       <div className="tip-actions">
+        {fix && <GroupApply f={fix} days={days} update={update} />}
         {g.instruction && <CopyButton text={g.instruction} label="Copy rule" />}
         <button type="button" className="ghost small" aria-expanded={open} onClick={() => setOpen(!open)}>
           <ChevronDown size={14} className={open ? "turn" : ""} aria-hidden="true" /> {kind === "subagent" ? "Runs" : "Sessions"} ({g.examples.length}
@@ -209,7 +261,8 @@ function expected(f: any, days: number) {
   return f.alias ? <>Expected effect: these runs move to {modelName(f.alias)}.</> : null;
 }
 
-function FixItem({ f, days, update, onApplied }: { f: any; days: number; update: (fixes: any[]) => void; onApplied: (changeId: string | null | undefined, applied: boolean) => void }) {
+// Apply or undo one recommended change, after the user confirms it.
+function useFixAction(f: any, days: number, update: (fixes: any[]) => void, onApplied?: (changeId: string | null | undefined, applied: boolean) => void) {
   const [confirm, setConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -222,7 +275,7 @@ function FixItem({ f, days, update, onApplied }: { f: any; days: number; update:
       if (!r.ok) setError(body?.error || `Failed (${r.status}).`);
       else {
         update(body.fixes || []);
-        onApplied(body.changeId, action === "apply");
+        onApplied?.(body.changeId, action === "apply");
         emitChanged("fix", "fixes");
       }
     } catch {
@@ -231,6 +284,11 @@ function FixItem({ f, days, update, onApplied }: { f: any; days: number; update:
     setBusy(false);
     setConfirm(false);
   };
+  return { send, busy, error, confirm, setConfirm };
+}
+
+function FixItem({ f, days, update, onApplied }: { f: any; days: number; update: (fixes: any[]) => void; onApplied: (changeId: string | null | undefined, applied: boolean) => void }) {
+  const { send, busy, error, confirm, setConfirm } = useFixAction(f, days, update, onApplied);
   const where =
     f.kind === "claude-rule"
       ? "Adds this line to the “Model choices” section of"
@@ -303,8 +361,8 @@ function FixItem({ f, days, update, onApplied }: { f: any; days: number; update:
   );
 }
 
-function Fixes({ days }: { days: number }) {
-  const { fixes, setFixes, error } = useFixes(days);
+function Fixes({ days, state }: { days: number; state: ReturnType<typeof useFixes> }) {
+  const { fixes, setFixes, error } = state;
   const [done, setDone] = useState<{ changeId?: string | null } | null>(null);
   if (error) return <p className="notice">{error}</p>;
   if (!fixes) return <p className="empty-line">Working out recommended changes…</p>;
@@ -459,6 +517,7 @@ function Suggestions({ health, dirty }: { health: Health; dirty: boolean }) {
 
 function Recommendations({ days, health, advisors, dirty, openSession }: { days: number; health: Health; advisors: boolean; dirty: boolean; openSession: (k: string) => void }) {
   const data = useRightsize(days);
+  const fixState = useFixes(days);
   const t = data?.totals;
   const chartRows = [...(data?.subagents || []), ...(data?.main || [])].slice(0, 7).map((g: any) => ({ label: `${g.agentType ? g.agentType + " · " : ""}${nice(g.model)}`, before: Number(g.lightSpend) || 0, after: Math.max(0, (Number(g.lightSpend) || 0) - (Number(g.saving) || 0)) }));
   return (
@@ -484,7 +543,7 @@ function Recommendations({ days, health, advisors, dirty, openSession }: { days:
             </section> : <section className="card rs-dumbbell" aria-label="Where it goes"><h2 className="card-title">Where it goes</h2><p className="empty-line">There is not enough priced work to compare yet.</p></section>}
             <SpendByWeek />
           </div>
-          <Fixes days={days} />
+          <Fixes days={days} state={fixState} />
           {advisors && <Suggestions health={health} dirty={dirty} />}
           <h2 className="section-h">Details</h2>
           <div className="rs-pair">
@@ -493,12 +552,12 @@ function Recommendations({ days, health, advisors, dirty, openSession }: { days:
                 <Bot size={16} aria-hidden="true" /> Subagents <small>{data.subagents.length}</small>
               </h2>
               <p className="muted small-print">
-                Subagents follow your instructions, so a rule in <code>CLAUDE.md</code> (see Recommended changes above) is the easiest win.
+                Subagents follow your instructions, so a rule in <code>CLAUDE.md</code> is the easiest win. Apply adds that card's change, the same one listed in Recommended changes above.
               </p>
               {data.subagents.length ? (
                 <ul className="rs-list">
                   {data.subagents.map((g: any) => (
-                    <Group key={g.agentType + g.model} g={g} kind="subagent" openSession={openSession} />
+                    <Group key={g.agentType + g.model} g={g} kind="subagent" openSession={openSession} fix={fixFor(g, "subagent", fixState.fixes)} days={days} update={fixState.setFixes} />
                   ))}
                 </ul>
               ) : (
@@ -516,7 +575,7 @@ function Recommendations({ days, health, advisors, dirty, openSession }: { days:
               {data.main.length ? (
                 <ul className="rs-list">
                   {data.main.map((g: any) => (
-                    <Group key={g.model} g={g} kind="main" openSession={openSession} />
+                    <Group key={g.model} g={g} kind="main" openSession={openSession} fix={fixFor(g, "main", fixState.fixes)} days={days} update={fixState.setFixes} />
                   ))}
                 </ul>
               ) : (

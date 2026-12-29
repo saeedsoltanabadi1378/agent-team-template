@@ -82,49 +82,68 @@ export function buildFixes(result, home = homedir()) {
     byType.set(g.agentType, list);
   }
   for (const [type, groups] of byType) {
-    const main = groups.slice().sort((a, b) => b.light - a.light)[0];
-    const alias = ALIAS[main.target] || main.target;
-    const runs = groups.reduce((n, g) => n + g.light, 0);
-    const saving = groups.reduce((n, g) => n + g.saving, 0);
-    // Haiku is only suggested for read-only work, so a Haiku rule never covers edits.
-    const readOnly = alias === "haiku" || groups.every((g) => g.examples.every((e) => !e.edits));
-    const why = `${runs} light ${type} run${runs === 1 ? "" : "s"}, about $${saving.toFixed(2)} at list prices`;
+    const why = (gs) => {
+      const runs = gs.reduce((n, g) => n + g.light, 0);
+      return `${runs} light ${type} run${runs === 1 ? "" : "s"}, about $${gs.reduce((n, g) => n + g.saving, 0).toFixed(2)} at list prices`;
+    };
     const file = agentFile(home, type);
     if (file) {
+      // An agent file holds one model, so it gets one fix: the target with the most light runs.
       const current = frontmatterModel(read(file));
       if (current.has) {
+        const main = groups.slice().sort((a, b) => b.light - a.light)[0];
+        const alias = ALIAS[main.target] || main.target;
         fixes.push({
           id: "agent:" + type,
           kind: "agent-model",
           group: "subagent",
           title: `Run ${type} subagents on ${alias}`,
-          why,
+          why: why(groups),
           file,
           path: tilde(file, home),
           change: { set: `model: ${alias}`, from: current.value ? `model: ${current.value}` : null },
           applied: current.value === alias,
           agentType: type,
           alias,
-          saving,
+          targets: groups.map((g) => g.target),
+          saving: groups.reduce((n, g) => n + g.saving, 0),
         });
         continue;
       }
     }
-    const line = `- When you spawn ${type} subagents for ${readOnly ? "read-only searching" : "read-only searching or small, contained edits"}, pass model: "${alias}".`;
-    fixes.push({
-      id: "rule:" + id(line),
-      kind: "claude-rule",
-      group: "subagent",
-      title: `Use ${alias} for ${readOnly ? "read-only " : "light "}${type} subagents`,
-      why,
-      file: claudeMd,
-      path: tilde(claudeMd, home),
-      change: { add: line },
-      applied: claudeText.includes(line),
-      agentType: type,
-      alias,
-      saving,
-    });
+    // A rule per target model, so each Details card can apply its own.
+    const byAlias = new Map();
+    for (const g of groups) {
+      const alias = ALIAS[g.target] || g.target;
+      byAlias.set(alias, [...(byAlias.get(alias) || []), g]);
+    }
+    for (const [alias, gs] of byAlias) {
+      // Haiku is only suggested for read-only work, so a Haiku rule never covers edits.
+      // When a Haiku rule covers read-only runs, a bigger model's rule covers the small edits.
+      const scope =
+        alias === "haiku" || (!byAlias.has("haiku") && gs.every((g) => g.examples.every((e) => !e.edits)))
+          ? "read-only"
+          : byAlias.has("haiku")
+            ? "edits"
+            : "light";
+      const what = { "read-only": "read-only searching", edits: "small, contained edits", light: "read-only searching or small, contained edits" }[scope];
+      const line = `- When you spawn ${type} subagents for ${what}, pass model: "${alias}".`;
+      fixes.push({
+        id: "rule:" + id(line),
+        kind: "claude-rule",
+        group: "subagent",
+        title: `Use ${alias} for ${scope === "read-only" ? "read-only " : scope === "edits" ? "small-edit " : "light "}${type} subagents`,
+        why: why(gs),
+        file: claudeMd,
+        path: tilde(claudeMd, home),
+        change: { add: line },
+        applied: claudeText.includes(line),
+        agentType: type,
+        alias,
+        targets: gs.map((g) => g.target),
+        saving: gs.reduce((n, g) => n + g.saving, 0),
+      });
+    }
   }
 
   // Main Claude sessions that only read: let the big model hand searching to a cheaper subagent.

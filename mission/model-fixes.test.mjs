@@ -35,15 +35,21 @@ const result = {
 };
 
 test(
-  "buildFixes: one rule per subagent type (most-used target), an agent-file fix when the agent exists, a main-session rule and a Codex profile",
+  "buildFixes: one rule per subagent type and target model, an agent-file fix when the agent exists, a main-session rule and a Codex profile",
   withHome((home) => {
     fs.mkdirSync(join(home, ".claude/agents"), { recursive: true });
     fs.writeFileSync(join(home, ".claude/agents/reviewer.md"), "---\nname: reviewer\nmodel: opus\n---\nReview things.\n");
     const fixes = buildFixes(result, home);
-    const gp = fixes.find((f) => f.title.includes("general-purpose"));
-    assert.equal(gp.kind, "claude-rule");
-    assert.equal(gp.change.add, '- When you spawn general-purpose subagents for read-only searching, pass model: "haiku".');
-    assert.equal(gp.path, "~/.claude/CLAUDE.md");
+    const gp = fixes.filter((f) => f.agentType === "general-purpose" && f.group === "subagent");
+    assert.equal(gp.length, 2, "one rule per target model, so each card applies its own");
+    const haiku = gp.find((f) => f.alias === "haiku");
+    assert.equal(haiku.kind, "claude-rule");
+    assert.equal(haiku.change.add, '- When you spawn general-purpose subagents for read-only searching, pass model: "haiku".');
+    assert.deepEqual(haiku.targets, ["claude-haiku-5-5"]);
+    assert.equal(haiku.path, "~/.claude/CLAUDE.md");
+    const sonnet = gp.find((f) => f.alias === "sonnet");
+    assert.equal(sonnet.change.add, '- When you spawn general-purpose subagents for small, contained edits, pass model: "sonnet".');
+    assert.deepEqual(sonnet.targets, ["claude-sonnet-5-6"]);
     const rev = fixes.find((f) => f.id === "agent:reviewer");
     assert.equal(rev.kind, "agent-model");
     assert.deepEqual(rev.change, { set: "model: sonnet", from: "model: opus" });

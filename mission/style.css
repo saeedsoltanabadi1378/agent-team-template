@@ -2960,6 +2960,12 @@ dialog.settings .toggle { padding: 8px 0; }
   align-items: center;
   gap: 6px;
 }
+.rs-group .tip-actions .idea-error {
+  flex-basis: 100%;
+}
+.rs-confirm {
+  font-size: 0.85rem;
+}
 .fix-done {
   display: inline-flex;
   align-items: center;
