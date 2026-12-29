@@ -193,6 +193,32 @@ test("Setup over HTTP: first-run flag, guards, unknown CLI and finishing", async
   }
 });
 
+test("/settings features.platform is off by default and on with MISSION_PLATFORM=1", async () => {
+  const home = fs.mkdtempSync(join(tmpdir(), "mission-platform-flag-"));
+  const saved = { settings: process.env.MISSION_SETTINGS_FILE, platform: process.env.MISSION_PLATFORM };
+  delete process.env.MISSION_SETTINGS_FILE;
+  delete process.env.MISSION_PLATFORM;
+  let server;
+  try {
+    let host = "";
+    server = http.createServer(createHandler({ host: () => host, home }));
+    await new Promise((r) => server.listen(0, "127.0.0.1", r));
+    host = "127.0.0.1:" + server.address().port;
+    const features = async () => (await (await fetch("http://" + host + "/settings")).json()).features;
+
+    assert.equal((await features()).platform, false);
+    process.env.MISSION_PLATFORM = "0";
+    assert.equal((await features()).platform, false);
+    process.env.MISSION_PLATFORM = "1";
+    assert.equal((await features()).platform, true);
+  } finally {
+    server?.close();
+    for (const [name, value] of [["MISSION_SETTINGS_FILE", saved.settings], ["MISSION_PLATFORM", saved.platform]])
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+  }
+});
+
 function makeTemplate(dir, extra = {}) {
   fs.mkdirSync(join(dir, "skills", "team"), { recursive: true });
   fs.writeFileSync(join(dir, "install.py"), "# install\n");

@@ -1,5 +1,5 @@
-import React, { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useSyncExternalStore } from "react";
-import { Radar, BarChart3, Terminal, Sparkles, Gauge, Wrench, Settings, PanelLeftClose, PanelLeftOpen, FolderGit2 } from "lucide-react";
+import React, { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { Radar, BarChart3, Terminal, Sparkles, Gauge, Wrench, Settings, PanelLeftClose, PanelLeftOpen, FolderGit2, House, Search } from "lucide-react";
 import { InfoTip } from "./kit";
 
 // The app shell pieces: sidebar, page header, modal dialogs and overlay focus handling.
@@ -122,6 +122,95 @@ const GROUPS = [
     ],
   ],
 ] as const;
+// Platform mode: Home leads the Monitor group.
+const PLATFORM_GROUPS = GROUPS.map(([group, items], i) => [group, i === 0 ? [["home", "Home", House], ...items] : items] as const);
+
+// The shortcut as this platform writes it, for the Search button.
+const MOD_KEY = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl";
+
+// Platform mode: the "Project" select (all projects + registered ones). Used in the sidebar and,
+// where the sidebar has no room for it (icon rail, phones), in the Home page header.
+export function ProjectSelect({ id, project, projects, setProject, selectRef, className }: {
+  id: string;
+  project: string;
+  projects: { id: string; name: string }[];
+  setProject: (id: string) => void;
+  selectRef?: React.Ref<HTMLSelectElement>;
+  className?: string;
+}) {
+  return (
+    <div className={className}>
+      <label htmlFor={id}>Project</label>
+      <select id={id} ref={selectRef} value={projects.some((p) => p.id === project) ? project : ""} onChange={(e) => setProject(e.target.value)}>
+        <option value="">All projects</option>
+        {projects.map((p) => (
+          <option key={p.id} value={p.id}>
+            {p.name}
+          </option>
+        ))}
+      </select>
+    </div>
+  );
+}
+
+// Platform mode: opens the command palette; the only way in without a keyboard.
+function SearchButton({ rail, openPalette }: { rail: boolean; openPalette: () => void }) {
+  return (
+    <button
+      type="button"
+      className="sidebar-item sidebar-search"
+      aria-label="Search and commands"
+      aria-keyshortcuts="Control+K Meta+K"
+      aria-haspopup="dialog"
+      title={rail ? `Search and commands (${MOD_KEY}+K)` : undefined}
+      onClick={openPalette}
+    >
+      <Search size={16} aria-hidden="true" />
+      <span className="sidebar-text">Search</span>
+      <kbd className="sidebar-text" aria-hidden="true">
+        {MOD_KEY} K
+      </kbd>
+    </button>
+  );
+}
+
+// Platform mode: which project Home is scoped to ("" = all). The select needs room, so the
+// icon rail shows a button that opens the sidebar and moves focus to it.
+function ProjectSwitcher({ project, projects, setProject, rail, canToggle, toggle }: {
+  project: string;
+  projects: { id: string; name: string }[];
+  setProject: (id: string) => void;
+  rail: boolean;
+  canToggle: boolean;
+  toggle: () => void;
+}) {
+  const select = useRef<HTMLSelectElement>(null);
+  const [focusNext, setFocusNext] = useState(false);
+  useEffect(() => {
+    if (!focusNext || rail) return;
+    select.current?.focus();
+    setFocusNext(false);
+  }, [focusNext, rail]);
+  const name = projects.find((p) => p.id === project)?.name || "All projects";
+  if (rail) {
+    if (!canToggle) return null;
+    return (
+      <button
+        type="button"
+        className="sidebar-item"
+        aria-label={"Project: " + name + ". Open the sidebar to change it"}
+        title={"Project: " + name}
+        onClick={() => {
+          setFocusNext(true);
+          toggle();
+        }}
+      >
+        <FolderGit2 size={16} aria-hidden="true" />
+      </button>
+    );
+  }
+  return <ProjectSelect id="sidebar-project" className="sidebar-project" project={project} projects={projects} setProject={setProject} selectRef={select} />;
+}
 
 export function Sidebar({
   ref,
@@ -136,6 +225,11 @@ export function Sidebar({
   online,
   bell,
   openSettings,
+  platform = false,
+  project = "",
+  projects = [],
+  setProject = () => {},
+  openPalette = () => {},
 }: {
   ref: React.Ref<HTMLElement>;
   view: string;
@@ -149,6 +243,12 @@ export function Sidebar({
   online: boolean;
   bell: React.ReactNode;
   openSettings: () => void;
+  // Platform mode (MISSION_PLATFORM=1): Home item, Search button (palette), project switcher, brand goes Home.
+  platform?: boolean;
+  project?: string;
+  projects?: { id: string; name: string }[];
+  setProject?: (id: string) => void;
+  openPalette?: () => void;
 }) {
   const item = (id: string, name: string, Icon: React.ElementType, extra?: React.ReactNode) => (
     <button key={id} type="button" className="sidebar-item" aria-current={view === id ? "page" : undefined} title={rail ? name : undefined} onClick={() => goto(id)}>
@@ -161,7 +261,7 @@ export function Sidebar({
   return (
     <aside ref={ref} className="sidebar" aria-label="Sidebar">
       <div className="sidebar-head">
-        <button type="button" className="brand-btn" title={rail ? "Mission Control" : undefined} onClick={() => goto("report")}>
+        <button type="button" className="brand-btn" title={rail ? "Mission Control" : undefined} onClick={() => goto(platform ? "home" : "report")}>
           <Radar size={20} aria-hidden="true" />
           <span className="sidebar-text">Mission Control</span>
         </button>
@@ -171,8 +271,10 @@ export function Sidebar({
           </button>
         )}
       </div>
+      {platform && <SearchButton rail={rail} openPalette={openPalette} />}
+      {platform && <ProjectSwitcher project={project} projects={projects} setProject={setProject} rail={rail} canToggle={canToggle} toggle={toggle} />}
       <nav className="sidebar-nav" aria-label="Views">
-        {GROUPS.map(([group, items]) => (
+        {(platform ? PLATFORM_GROUPS : GROUPS).map(([group, items]) => (
           <div key={group} className="sidebar-group" role="group" aria-label={group}>
             <div className="sidebar-group-label" aria-hidden="true">
               {group}

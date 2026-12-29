@@ -128,9 +128,10 @@ async function reportRoutes(req, res, path, home, getForecastItems) {
     if (req.method === "GET" && path === "/report/previous") return json(res, 200, await previousReport(home, Number(q.get("days") ?? 30)));
     if (req.method === "GET" && path === "/forecast") return json(res, 200, await forecastView(home));
     // features: pages that need the optional team workflow (advisor.py) are shown only when it is installed.
+    // platform: the new shell (Home, project switcher, command palette) while MISSION_PLATFORM=1.
     if (req.method === "GET" && path === "/settings") {
       const s = loadSettings(home);
-      return json(res, 200, { ...publicSettings(s), features: { advisors: existsSync(advisorPath(home)), setupNeeded: setupNeeded(home, s), teamUpdate: installState(home).updateAvailable } });
+      return json(res, 200, { ...publicSettings(s), features: { advisors: existsSync(advisorPath(home)), setupNeeded: setupNeeded(home, s), teamUpdate: installState(home).updateAvailable, platform: platformEnabled() } });
     }
     const body = await readJsonBody(req, 16384);
     if (path === "/settings") return json(res, 200, publicSettings(saveSettings(home, body)));

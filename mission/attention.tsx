@@ -132,7 +132,8 @@ function CheckIn({ x, review }: { x: any; review: () => void }) {
   );
 }
 
-function AttentionList({
+// Also the Home page's "Needs you" panel (platform mode), with `att.items` narrowed to one project.
+export function AttentionList({
   att,
   showAll,
   openSession,

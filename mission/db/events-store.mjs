@@ -244,6 +244,25 @@ export function listSessions(db, { project, limit = 50 } = {}) {
     : db.prepare("SELECT * FROM sessions ORDER BY last_event_at DESC, rowid DESC LIMIT ?").all(n);
 }
 
+// Projects, most recent activity first (never-active ones last), with session counts.
+// running_count = sessions not ended whose last event is within runningWindowMs of `now`.
+// Plan: ix_projects_recent scanned backwards (LIMIT stops it early; no sort step), and per
+// project two seeks on ix_sessions_project: a covering count, and a (project_id,
+// last_event_at) range for running sessions with an ended_at check on each matching row.
+export function listProjects(db, { limit = 100, now = Date.now(), runningWindowMs = 600000 } = {}) {
+  return db
+    .prepare(
+      `SELECT p.id, p.name, p.path, p.registered, p.first_seen_at, p.last_activity_at,
+              (SELECT count(*) FROM sessions s WHERE s.project_id = p.id) AS session_count,
+              (SELECT count(*) FROM sessions s
+                WHERE s.project_id = p.id AND s.last_event_at >= :since AND s.ended_at IS NULL) AS running_count
+         FROM projects p
+        ORDER BY p.last_activity_at DESC, p.rowid DESC
+        LIMIT :limit`,
+    )
+    .all({ since: Math.floor(now - runningWindowMs), limit: clampLimit(limit, 1000) });
+}
+
 // Rebuilds the projections this slice owns (projects, sessions) by replaying the log in seq
 // order through projectEvent(). Partial version of the doc's full rebuild: no registry merge,
 // backup or worker thread yet. Returns the number of events replayed.

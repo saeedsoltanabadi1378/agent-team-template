@@ -128,7 +128,7 @@ function call(platform, url, method = "GET") {
 }
 
 test("platform routes are read-only and serve sessions and events", () => {
-  const p = startPlatform({ file: ":memory:", log: () => {}, ingest: (db) => ingestObserved(db, { home: "/h", now: 1700000100000, snap: fakeSnap([entry], { [entry.key]: raw }), projects: [] }), ingestEveryMs: 1e9, pushEveryMs: 1e9, watch: false });
+  const p = startPlatform({ file: ":memory:", home: "/nonexistent-mc-home", log: () => {}, ingest: (db) => ingestObserved(db, { home: "/h", now: 1700000100000, snap: fakeSnap([entry], { [entry.key]: raw }), projects: [] }), ingestEveryMs: 1e9, pushEveryMs: 1e9, watch: false });
   try {
     assert.equal(p.projections.error ?? null, null);
     p.runIngest();
@@ -139,6 +139,11 @@ test("platform routes are read-only and serve sessions and events", () => {
     const body = JSON.parse(ev.res.body);
     assert.equal(body.events.length, 3);
     assert.ok(body.latestSeq >= 10);
+    const pr = JSON.parse(call(p, "/api/v1/projects").res.body).projects;
+    assert.equal(pr.length, 1);
+    assert.equal(pr[0].session_count, 1);
+    assert.equal(pr[0].registered, false);
+    assert.ok(!/[A-Za-z]:\\|\/Users\//.test(JSON.stringify(pr)), "no absolute paths");
     assert.equal(call(p, "/api/v1/events", "POST").res.status, 405);
     assert.equal(call(p, "/api/v1/nope").res.status, 404);
     assert.equal(call(p, "/report").handled, false);
@@ -180,7 +185,7 @@ test("a session that fails holds the watermark until it is stored", () => {
 
 test("a stream that is behind catches up across pushes", () => {
   const many = Array.from({ length: 600 }, (_, i) => ({ type: "tool", timestamp: 1700000000000 + i, agentId: "abc", sessionId: "abc", payload: { tool: "Read" } }));
-  const p = startPlatform({ file: ":memory:", log: () => {}, ingest: (db) => ingestObserved(db, { home: "/h", now: 1700000100000, snap: fakeSnap([entry], { [entry.key]: many }), projects: [] }), ingestEveryMs: 1e9, pushEveryMs: 1e9, watch: false });
+  const p = startPlatform({ file: ":memory:", home: "/nonexistent-mc-home", log: () => {}, ingest: (db) => ingestObserved(db, { home: "/h", now: 1700000100000, snap: fakeSnap([entry], { [entry.key]: many }), projects: [] }), ingestEveryMs: 1e9, pushEveryMs: 1e9, watch: false });
   try {
     p.runIngest();
     const { res } = call(p, "/api/v1/events/stream?after=0");
@@ -340,4 +345,38 @@ test("the worker wrapper settles pending calls on stop, timeout and crash", asyn
   FakeWorker.last.emit("message", { id: FakeWorker.last.lastMessage.id, batches: [{ key: "k" }] });
   assert.deepEqual(await ok, [{ key: "k" }], "a new worker replaces the crashed one");
   await w.terminate();
+});
+
+test("/api/v1/projects merges the registry: names, display paths, no zero rows past the limit", () => {
+  const home = fs.mkdtempSync(join(os.tmpdir(), "mc-reg-"));
+  try {
+    fs.mkdirSync(join(home, ".config", "agent-team"), { recursive: true });
+    const regPath = join(home, "code", "shop");
+    const seenId = sessionToEvents(entry, raw, { projects: [] })[0].project;
+    fs.writeFileSync(join(home, ".config", "agent-team", "mission-projects.json"), JSON.stringify({ v: 1, projects: [
+      { id: seenId, name: "My Repo", path: join(home, "repos", "agent-team-template"), addedAt: 1 },
+      { id: "fresh0000001", name: "shop", path: regPath, addedAt: 2 },
+      { id: "outside00001", name: "elsewhere", path: "/srv/elsewhere", addedAt: 3 },
+    ] }));
+    const p = startPlatform({ file: ":memory:", home, log: () => {}, ingest: (db) => ingestObserved(db, { home: "/h", now: 1700000100000, snap: fakeSnap([entry], { [entry.key]: raw }), projects: [] }), ingestEveryMs: 1e9, pushEveryMs: 1e9, watch: false });
+    try {
+      p.runIngest();
+      const all = JSON.parse(call(p, "/api/v1/projects").res.body).projects;
+      const byId = Object.fromEntries(all.map((x) => [x.id, x]));
+      assert.equal(byId[seenId].name, "My Repo", "the registry name wins");
+      assert.equal(byId[seenId].registered, true);
+      assert.equal(byId[seenId].session_count, 1);
+      assert.equal(byId["fresh0000001"].path, "~/code/shop");
+      assert.equal(byId["fresh0000001"].session_count, 0);
+      assert.equal(byId["outside00001"].path, "elsewhere", "paths outside home show only the folder name");
+      assert.equal(all[0].id, seenId, "most recent activity first, projects without sessions last");
+      const one = JSON.parse(call(p, "/api/v1/projects?limit=1").res.body).projects;
+      assert.equal(one.length, 1);
+      assert.equal(one[0].session_count, 1, "a registered project keeps its real counts when the list is cut");
+    } finally {
+      p.stop();
+    }
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+  }
 });

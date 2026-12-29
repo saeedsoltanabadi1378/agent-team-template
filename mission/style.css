@@ -4527,3 +4527,98 @@ button.danger-text {
 .dup-keep { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; border: 0; }
 .dup-keep legend { margin-block-end: 4px; color: var(--text-2); font-size: var(--text-sm); font-weight: 600; }
 .line-fix .projects-check { white-space: nowrap; }
+
+/* ---------- Platform shell (MISSION_PLATFORM=1): project switcher, Home, command palette ---------- */
+
+.sidebar-project {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding-inline: 2px;
+}
+.sidebar-project label {
+  padding-inline: 8px;
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+  font-weight: 600;
+}
+/* Search button (opens the palette); the shortcut hint hides with the labels on the rail. */
+.sidebar .sidebar-search kbd { margin-inline-start: auto; padding: 0 5px; color: var(--text-muted); font-size: var(--text-xs); border: 1px solid var(--border-strong); border-radius: 4px; }
+/* The same select in the Home header, where the sidebar has no room for it. */
+.home-project { display: flex; align-items: center; gap: var(--space-2); }
+.home-project label { color: var(--text-muted); font-size: var(--text-sm); }
+.home-project select { max-width: min(240px, 60vw); }
+.sidebar-project select {
+  width: 100%;
+  min-width: 0;
+}
+
+.home-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-4);
+  align-items: start;
+}
+@media (max-width: 1099.98px) {
+  .home-grid { grid-template-columns: minmax(0, 1fr); }
+}
+.home-page .projects-list b .dot { flex: none; }
+.home-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.home-page .projects-list b { flex-wrap: nowrap; }
+.home-page .projects-list button { grid-template-columns: minmax(0, 1fr) auto; }
+.home-page .projects-list button > :is(b, small) { grid-column: 1; }
+.home-page .projects-list button > svg { grid-column: 2; grid-row: 1 / span 2; }
+.home-static {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+  padding: var(--space-2) var(--space-1);
+  color: var(--text-2);
+}
+.home-page .attention-list { margin: 0; }
+.home-page .panel-heading h2 { white-space: nowrap; }
+.home-projects + .home-seen { margin-block-start: var(--space-2); border-block-start: 1px solid var(--border); }
+.home-more { margin-block-start: var(--space-2); }
+
+dialog.palette {
+  width: min(600px, calc(100vw - 32px));
+  margin-block-start: 12vh;
+}
+dialog.palette .modal-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3);
+}
+.palette-search input { min-height: 38px; font-size: var(--text-base); }
+.palette-list {
+  max-height: min(52vh, 420px);
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  list-style: none;
+}
+.palette-list [role="option"] {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: 36px;
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-md);
+  cursor: pointer;
+}
+.palette-list [role="option"][aria-selected="true"] {
+  color: var(--text);
+  background: var(--selected);
+  box-shadow: inset 3px 0 0 var(--link);
+}
+.palette-list [role="option"][aria-selected="true"]:dir(rtl) { box-shadow: inset -3px 0 0 var(--link); }
+.palette-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.palette-section + .palette-section { margin-block-start: var(--space-2); }
+.palette-group { padding: var(--space-1) var(--space-3); color: var(--text-muted); font-size: var(--text-xs); font-weight: 600; }
+.palette-help { margin: 0; padding-inline: var(--space-1); font-size: var(--text-xs); }
+.palette-help kbd { padding: 0 4px; border: 1px solid var(--border-strong); border-radius: 4px; }
+@media (max-width: 759.98px) {
+  dialog.palette { margin-block-start: var(--space-4); }
+  .palette-help { display: none; }
+}

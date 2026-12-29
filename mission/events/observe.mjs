@@ -11,7 +11,7 @@ const ID_SAFE = (x) => String(x || "").replace(/[^\w.:@/+-]/g, "_").slice(0, 120
 // Vendor type for internal kinds ADR-001 doesn't name: lowercase letters and underscores, starting with a letter.
 const vendorType = (x) => `x-mc.${String(x || "").toLowerCase().replace(/[^a-z_]/g, "_").replace(/^_+/, "").slice(0, 48) || "unknown"}`;
 // Display form of a folder: the home part becomes ~ (paths never leave as absolute user paths).
-const displayPath = (p, home) => {
+export const displayPath = (p, home) => {
   const s = String(p || "").replace(/\\/g, "/").replace(/\/+$/, "");
   const h = home ? String(home).replace(/\\/g, "/").replace(/\/+$/, "") : "";
   const low = s.toLowerCase(), hl = h.toLowerCase();

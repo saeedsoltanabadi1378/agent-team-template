@@ -1,14 +1,17 @@
 // Platform Phase 1 ("watch"): the event log behind the new Live, Sessions and Replay views.
 // Off unless MISSION_PLATFORM=1 while it is being built. Read-only routes only:
+//   GET /api/v1/projects?limit=               projects seen in the log plus registered ones (names,
+//       session and running counts; paths in ~ form), most recent activity first
 //   GET /api/v1/sessions?project=&limit=      newest sessions (projection)
 //   GET /api/v1/events?session=&after=&limit= events (ADR-001 envelopes with seq); without `after` a
 //       session comes in time order, with `after` (a seq cursor) always in seq order
 //   GET /api/v1/events/stream?after=          Server-Sent Events: new events as they are stored
 import { homedir } from "node:os";
 import { openDb, closeDb, dbInfo } from "../db/open.mjs";
-import { listEvents, listSessions, latestSeq, ensureProjections, getMeta } from "../db/events-store.mjs";
+import { listEvents, listSessions, listProjects, latestSeq, ensureProjections, getMeta } from "../db/events-store.mjs";
 import { applyBatches, registry, WATERMARK } from "./ingest.mjs";
 import { createIngestWorker, watchSources, debounce } from "./watch.mjs";
+import { displayPath } from "./observe.mjs";
 
 export const platformEnabled = (env = process.env) => env.MISSION_PLATFORM === "1";
 
@@ -95,12 +98,32 @@ export function startPlatform({ home = homedir(), log = console.log, file, inges
     res.end(JSON.stringify(body));
   };
 
+  // Event-log projects merged with the registry (a small file): registered ones keep their own
+  // name and are listed even before their first session; no absolute paths leave the server.
+  // The query reads up to 1000 so a registered project's real counts are never replaced by a
+  // zero row; the merged list is sorted (most recent activity first, none last) and cut after.
+  function projectList(limit) {
+    const reg = new Map(registry(home).map((p) => [p.id, p]));
+    const rows = listProjects(db, { limit: 1000 }).map((p) => {
+      const r = reg.get(p.id);
+      // A project row created before its session.started arrived carries its id as the name.
+      const name = r?.name || (p.name && p.name !== p.id ? p.name : "Unnamed folder");
+      return { ...p, registered: Boolean(r), name, path: r ? displayPath(r.path, home) : p.path };
+    });
+    const seen = new Set(rows.map((p) => p.id));
+    for (const r of reg.values())
+      if (!seen.has(r.id)) rows.push({ id: r.id, name: r.name, path: displayPath(r.path, home), registered: true, first_seen_at: null, last_activity_at: null, session_count: 0, running_count: 0 });
+    rows.sort((a, b) => (b.last_activity_at ?? -1) - (a.last_activity_at ?? -1));
+    return rows.slice(0, limit);
+  }
+
   // Returns true when it handled the request.
   function handle(req, res, path) {
     if (!path.startsWith("/api/v1/")) return false;
     if (req.method !== "GET") return json(res, 405, { error: "read-only" }), true;
     const q = new URLSearchParams(req.url.split("?")[1] || "");
     try {
+      if (path === "/api/v1/projects") return json(res, 200, { projects: projectList(intOr(q.get("limit"), 100, 1000)) }), true;
       if (path === "/api/v1/sessions") return json(res, 200, { sessions: listSessions(db, { project: idParam(q.get("project")), limit: intOr(q.get("limit"), 50, 200) }) }), true;
       if (path === "/api/v1/events")
         return (

@@ -7,7 +7,7 @@ import { DatabaseSync } from "node:sqlite";
 import { makeEvent } from "../events/envelope.mjs";
 import { openDb, closeDb, dbInfo, acquireLock, releaseLock, lockPath, touchLock, takeOverLock, LOCK_STALE_MS } from "./open.mjs";
 import { runMigrations, loadMigrations, checksum, pruneBackups, MIGRATIONS_DIR, APPLICATION_ID } from "./migrate.mjs";
-import { appendEvents, listEvents, listSessions, latestSeq, getMeta, setMeta, rebuildProjections, ensureProjections, toRow } from "./events-store.mjs";
+import { appendEvents, listEvents, listSessions, listProjects, latestSeq, getMeta, setMeta, rebuildProjections, ensureProjections, toRow } from "./events-store.mjs";
 
 const tmp = () => fs.mkdtempSync(join(os.tmpdir(), "mc-db-test-"));
 const cleanup = (dir) => fs.rmSync(dir, { recursive: true, force: true });
@@ -566,4 +566,40 @@ test("ensureProjections does nothing on read-only connections", () => {
   } finally {
     cleanup(root);
   }
+});
+
+test("listProjects: newest activity first, with session and running counts", () => {
+  const db = mem();
+  const now = T0 + 3600000;
+  appendEvents(db, [
+    // prj_a: one running (recent, not ended), one ended, one idle past the window.
+    ev("session.started", { project: "prj_a", session: "a1", ts: now - 60000, ref: "a1", data: { projectName: "alpha", cwd: "~/alpha" } }),
+    ev("session.started", { project: "prj_a", session: "a2", ts: now - 120000, ref: "a2" }),
+    ev("session.ended", { project: "prj_a", session: "a2", ts: now - 90000, ref: "a2e", data: { outcome: "done" } }),
+    ev("session.started", { project: "prj_a", session: "a3", ts: now - 900000, ref: "a3" }),
+    // prj_b: older activity, one session exactly at the window edge (counts as running).
+    ev("session.started", { project: "prj_b", session: "b1", ts: now - 600000, ref: "b1", data: { projectName: "beta" } }),
+  ]);
+  db.exec("INSERT INTO projects (id, name, path, registered, first_seen_at) VALUES ('prj_new', 'fresh', '~/fresh', 1, 1)");
+  const rows = listProjects(db, { now });
+  assert.deepEqual(
+    rows.map((r) => [r.id, r.session_count, r.running_count]),
+    [["prj_a", 3, 1], ["prj_b", 1, 1], ["prj_new", 0, 0]],
+  );
+  assert.deepEqual(Object.keys(rows[0]), ["id", "name", "path", "registered", "first_seen_at", "last_activity_at", "session_count", "running_count"]);
+  assert.deepEqual({ ...rows[0] }, { id: "prj_a", name: "alpha", path: "~/alpha", registered: 0, first_seen_at: now - 900000, last_activity_at: now - 60000, session_count: 3, running_count: 1 });
+  assert.equal(rows[2].last_activity_at, null);
+  assert.deepEqual(listProjects(db, { now, runningWindowMs: 30000 }).map((r) => r.running_count), [0, 0, 0]);
+  assert.deepEqual(listProjects(db, { now, limit: 1 }).map((r) => r.id), ["prj_a"]);
+  const plan = db
+    .prepare(`EXPLAIN QUERY PLAN SELECT p.id, (SELECT count(*) FROM sessions s WHERE s.project_id = p.id),
+              (SELECT count(*) FROM sessions s WHERE s.project_id = p.id AND s.last_event_at >= 0 AND s.ended_at IS NULL)
+              FROM projects p ORDER BY p.last_activity_at DESC, p.rowid DESC LIMIT 100`)
+    .all()
+    .map((r) => r.detail)
+    .join(" | ");
+  assert.match(plan, /ix_projects_recent/);
+  assert.match(plan, /ix_sessions_project/);
+  assert.doesNotMatch(plan, /TEMP B-TREE/);
+  closeDb(db);
 });

@@ -10,6 +10,9 @@ import { SettingsDialog } from "./settings";
 import { KpiTile } from "./kit";
 import { SetupPage } from "./setup";
 import { WorkflowPanel } from "./workflow";
+import { HomePage, useProjects } from "./home";
+import { resolveScope } from "./home-data.mjs";
+import { CommandPalette, type Command } from "./palette";
 import { Sidebar, PageHeader, ShellLead, Modal, useMedia, useOverlay } from "./shell";
 import React, { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
@@ -310,7 +313,8 @@ function App() {
     [now, tick] = useState(Date.now()),
     [chosen, pick] = useState(""),
     [q, search] = useState("");
-  // No fragment: open the Report, the home page.
+  // No fragment: open the Report, the home page (Home instead once /settings says platform mode).
+  const startedBlank = React.useRef(!location.hash.slice(1));
   const [key, choose] = useState(() => {
     const h = route();
     if (!h) history.replaceState(null, "", "#report");
@@ -322,6 +326,8 @@ function App() {
   // First visit on a machine without the team workflow: open Setup instead of the Report.
   const [needsSetup, setNeedsSetup] = useState(false);
   const [teamUpdate, setTeamUpdate] = useState(false);
+  // Platform mode (MISSION_PLATFORM=1): Home, project switcher and command palette. null until /settings answers.
+  const [platform, setPlatform] = useState<boolean | null>(null);
   const refreshFeatures = React.useCallback((redirect = false) => {
     fetch("/settings")
       .then((r) => r.json())
@@ -329,8 +335,12 @@ function App() {
         setHasAdvisors(d?.features?.advisors !== false);
         setNeedsSetup(Boolean(d?.features?.setupNeeded));
         setTeamUpdate(Boolean(d?.features?.teamUpdate));
+        setPlatform(d?.features?.platform === true);
         if (redirect && d?.features?.setupNeeded) {
           if (location.hash === "#report" || !location.hash) location.hash = "setup";
+        } else if (redirect && d?.features?.platform === true && startedBlank.current && location.hash === "#report") {
+          history.replaceState(null, "", "#home");
+          choose("home");
         }
       }, () => {});
   }, []);
@@ -400,8 +410,34 @@ function App() {
     phone = useMedia("(max-width: 759.98px)");
   const [tab, setTab] = useState(() => localStorage.getItem("mission.tab") || "overview");
   const att = useAttention(false);
+  const platformOn = platform === true;
+  const projects = useProjects(platformOn);
+  // Project switcher (platform mode): "" is all projects. A stored id counts only once the project
+  // list confirms it is registered; until then (or if the list fails) Home shows all projects.
+  const [project, setProjectState] = useState(() => {
+    try {
+      return localStorage.getItem("mission.project") || "";
+    } catch {
+      return "";
+    }
+  });
+  // The switcher and the palette offer registered projects only (event-log projects with registered: true).
+  const registered = (projects.data || []).filter((p) => p.registered);
+  const { scope, missing } = resolveScope(project, projects.data);
+  const setProject = (id) => {
+    setProjectState(id);
+    try {
+      localStorage.setItem("mission.project", id);
+    } catch {}
+  };
+  // Forget a stored project only once the list has loaded and it is really gone.
+  useEffect(() => {
+    if (missing) setProject("");
+  }, [missing]);
+  const [paletteOpen, showPalette] = useState(false);
   const searchBox = React.useRef(null);
-  const view = key === "setup" ? "setup" : key === "report" ? "report" : key === "models" || key.startsWith("models/") ? "models" : key === "skills" || key.startsWith("skill:") ? "skills" : key === "projects" || key.startsWith("project:") ? "projects" : "sessions";
+  // #home is Home only once /settings says platform mode; until then, or with it off, the Report.
+  const view = key === "home" ? (platform === true ? "home" : "report") : key === "setup" ? "setup" : key === "report" ? "report" : key === "models" || key.startsWith("models/") ? "models" : key === "skills" || key.startsWith("skill:") ? "skills" : key === "projects" || key.startsWith("project:") ? "projects" : "sessions";
   useEffect(() => {
     if (view === "sessions" && key) localStorage.setItem("mission.lastSession", key);
   }, [key]);
@@ -530,7 +566,8 @@ function App() {
   const loading = view === "sessions" && data.key !== key;
   const goto = (v) => {
     findSession("");
-    if (v === "report") location.hash = "report";
+    if (v === "home") location.hash = "home";
+    else if (v === "report") location.hash = "report";
     else if (v === "setup") location.hash = "setup";
     else if (v === "skills") location.hash = "skills";
     else if (v === "models") location.hash = "models";
@@ -594,23 +631,58 @@ function App() {
     showSettings(true);
   };
   // Ctrl/Cmd+K: jump to the search box of the current list (Sessions from anywhere else).
-  const shell = React.useRef({ hasList, drawerList, goto });
-  shell.current = { hasList, drawerList, goto };
+  // Platform mode: opens the command palette instead; its "Find session…" does the jump.
+  const openPalette = () => {
+    setFlyout(false);
+    projects.reload(); // cheap: a project added on the Projects page shows up in the palette
+    showPalette(true);
+  };
+  const shell = React.useRef({ hasList, drawerList, goto, platformOn, openPalette });
+  shell.current = { hasList, drawerList, goto, platformOn, openPalette };
+  const findSessionNow = () => {
+    const s = shell.current;
+    if (!s.hasList) s.goto("sessions");
+    setFlyout(false);
+    if (s.drawerList) showList(true);
+    setSearchFocus((n) => n + 1);
+  };
   useEffect(() => {
     const k = (e) => {
       if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== "k" || document.querySelector("dialog[open]")) return;
       e.preventDefault();
       const s = shell.current;
+      if (s.platformOn) return s.openPalette();
       // Leaving a page from inside one of its fields would drop what was typed.
       if (!s.hasList && e.target instanceof Element && e.target.matches("input, select, textarea")) return;
-      if (!s.hasList) s.goto("sessions");
-      setFlyout(false);
-      if (s.drawerList) showList(true);
-      setSearchFocus((n) => n + 1);
+      findSessionNow();
     };
     window.addEventListener("keydown", k);
     return () => window.removeEventListener("keydown", k);
   }, []);
+  const commands: Command[] = platformOn
+    ? [
+        ...[
+          ["home", "Home"],
+          ["report", "Report"],
+          ["sessions", "Sessions"],
+          ["projects", "Projects"],
+          ["skills", "Skills"],
+          ["models", "Models"],
+        ].map(([id, name]) => ({ id: "view:" + id, label: name, group: "Go to", run: () => goto(id) })),
+        { id: "view:settings", label: "Settings", group: "Go to", keywords: "preferences notifications", run: openSettings },
+        { id: "find-session", label: "Find session…", group: "Actions", keywords: "search", run: findSessionNow },
+        // Each project twice: open its page, or scope Home to it (the switcher's choice, shared).
+        ...registered.map((p) => ({ id: "project:" + p.id, label: "Open " + p.name, group: "Projects", keywords: p.name, run: () => openSession("project:" + p.id) })),
+        ...(scope ? [{ id: "home-scope:", label: "Show all projects on Home", group: "Show on Home", run: () => (setProject(""), goto("home")) }] : []),
+        ...registered
+          .filter((p) => p.id !== scope)
+          .map((p) => ({ id: "home-scope:" + p.id, label: "Show " + p.name + " on Home", group: "Show on Home", keywords: p.name, run: () => (setProject(p.id), goto("home")) })),
+        ...[...catalog]
+          .sort((x, y) => (y.t || 0) - (x.t || 0))
+          .slice(0, 8)
+          .map((c) => ({ id: "session:" + c.key, label: sessionName(c, aliases), group: "Recent sessions", keywords: [c.name, c.provider].filter(Boolean).join(" "), run: () => openSession(c.key) })),
+      ]
+    : [];
   // Declared after the overlay hooks so the search box wins over their first focus.
   useEffect(() => {
     if (!searchFocus || !searchBox.current) return;
@@ -652,6 +724,11 @@ function App() {
         online={online}
         bell={<AttentionBell att={att} openSession={openSession} known={known} rail={rail} />}
         openSettings={openSettings}
+        platform={platformOn}
+        project={scope}
+        projects={registered}
+        setProject={setProject}
+        openPalette={openPalette}
       />
       {flyoutOpen && <div className="scrim" onClick={() => setFlyout(false)} />}
       {listOverlay && <div className="scrim list-scrim" onClick={() => showList(false)} />}
@@ -690,7 +767,8 @@ function App() {
                 findSession("");
               }}
             />
-            <kbd>Ctrl K</kbd>
+            {/* Platform mode: Ctrl+K opens the command palette, whose "Find session…" lands here. */}
+            {!platformOn && <kbd>Ctrl K</kbd>}
           </label>
           <SessionList
             key={source}
@@ -706,6 +784,7 @@ function App() {
       <main id="content" tabIndex={-1} className="content" inert={flyoutOpen || listOverlay}>
         <ShellLead.Provider value={listTrigger}>
         <AttentionBanner att={att} openSession={openSession} known={known} />
+        {view === "home" && platformOn && <HomePage project={scope} projects={projects} registered={registered} setProject={setProject} showProjectSelect={rail} att={att} known={known} aliases={aliases} openSession={openSession} />}
         {view === "skills" && (
           <SkillsPage
             openSession={openSession}
@@ -837,6 +916,7 @@ function App() {
         )}
         </ShellLead.Provider>
       </main>
+      {paletteOpen && <CommandPalette commands={commands} onClose={() => showPalette(false)} />}
       {settingsOpen && (
         <SettingsDialog
           onClose={() => showSettings(false)}
