@@ -11,3 +11,4 @@ Thumbs.db
 *.sqlite3-wal
 .env
 .env.*
+mission/template/

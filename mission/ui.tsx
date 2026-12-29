@@ -321,17 +321,22 @@ function App() {
   const [hasAdvisors, setHasAdvisors] = useState<boolean | null>(null);
   // First visit on a machine without the team workflow: open Setup instead of the Report.
   const [needsSetup, setNeedsSetup] = useState(false);
-  useEffect(() => {
+  const [teamUpdate, setTeamUpdate] = useState(false);
+  const refreshFeatures = React.useCallback((redirect = false) => {
     fetch("/settings")
       .then((r) => r.json())
       .then((d) => {
         setHasAdvisors(d?.features?.advisors !== false);
-        if (d?.features?.setupNeeded) {
-          setNeedsSetup(true);
+        setNeedsSetup(Boolean(d?.features?.setupNeeded));
+        setTeamUpdate(Boolean(d?.features?.teamUpdate));
+        if (redirect && d?.features?.setupNeeded) {
           if (location.hash === "#report" || !location.hash) location.hash = "setup";
         }
       }, () => {});
   }, []);
+  useEffect(() => {
+    refreshFeatures(true);
+  }, [refreshFeatures]);
   useEffect(() => {
     const change = () => {
       choose(route());
@@ -641,8 +646,9 @@ function App() {
         canToggle={!phone}
         toggle={toggleSidebar}
         goto={goto}
-        setup={needsSetup || view === "setup"}
-        setupPending={needsSetup}
+        setup={needsSetup || teamUpdate || view === "setup"}
+        setupPending={needsSetup || teamUpdate}
+        setupLabel={teamUpdate && !needsSetup ? "Update skills" : "Set up"}
         online={online}
         bell={<AttentionBell att={att} openSession={openSession} known={known} rail={rail} />}
         openSettings={openSettings}
@@ -713,8 +719,14 @@ function App() {
           <SetupPage
             goto={(v) => {
               setNeedsSetup(false);
+              refreshFeatures(false);
               goto(v);
             }}
+            onDone={() => {
+              setNeedsSetup(false);
+              refreshFeatures(false);
+            }}
+            onChanged={() => refreshFeatures(false)}
           />
         )}
         {view === "report" && <ReportPage openSession={openSession} goto={goto} openSettings={openSettings} />}
@@ -832,6 +844,7 @@ function App() {
             showSettings(false);
             goto("setup");
           }}
+          onSetupChange={() => refreshFeatures(false)}
         />
       )}
       {a && (

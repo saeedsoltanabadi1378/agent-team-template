@@ -15,7 +15,8 @@
     "!build.mjs",
     "dist/ui.js",
     "style.css",
-    "README.md"
+    "README.md",
+    "template/"
   ],
   "engines": {
     "node": ">=24"

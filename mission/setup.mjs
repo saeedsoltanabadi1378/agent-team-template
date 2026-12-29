@@ -6,13 +6,16 @@
 // ever passed to a shell, and sign-in itself always happens in a terminal the user sees.
 import fs from "node:fs";
 import { spawn } from "node:child_process";
-import { delimiter, join, isAbsolute, resolve } from "node:path";
+import { delimiter, dirname, join, isAbsolute, resolve } from "node:path";
 import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { advisorPath, routing, saveModels, modelsPath } from "./team.mjs";
 
 const WIN = process.platform === "win32";
 export const REPO_ROOT = fileURLToPath(new URL("..", import.meta.url));
+export const BUNDLED_ROOT = fileURLToPath(new URL("./template", import.meta.url));
+const PKG_VERSION = JSON.parse(fs.readFileSync(new URL("./package.json", import.meta.url), "utf8")).version;
+export const stageDir = (home = homedir()) => join(home, ".agents/agent-team-template");
 const STRIP = ["CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "ANTIGRAVITY_", "CODEX_THREAD_ID", "CODEX_SANDBOX"];
 const childEnv = () => Object.fromEntries(Object.entries(process.env).filter(([k]) => !STRIP.some((p) => k.startsWith(p))));
 const err = (message, code) => Object.assign(new Error(message), { code });
@@ -218,11 +221,114 @@ const hasBlock = (p) => {
     return false;
   }
 };
-export function installState(home = homedir()) {
-  const repo = fs.existsSync(join(REPO_ROOT, "install.py")) ? REPO_ROOT : null;
+export function templateSource(home = homedir(), { repoRoot = REPO_ROOT, bundledRoot = BUNDLED_ROOT } = {}) {
+  if (repoRoot && fs.existsSync(join(repoRoot, "install.py"))) return { source: "clone", root: repoRoot };
+  if (bundledRoot && fs.existsSync(join(bundledRoot, "install.py"))) return { source: "bundled", root: bundledRoot };
+  return { source: null, root: null };
+}
+
+export function stageTemplate(home = homedir(), { repoRoot = REPO_ROOT, bundledRoot = BUNDLED_ROOT, version = PKG_VERSION } = {}) {
+  const src = templateSource(home, { repoRoot, bundledRoot });
+  if (src.source === "clone") return null;
+  if (src.source !== "bundled") throw err("The team workflow template isn't available in this installation.", "unavailable");
+  const stage = stageDir(home);
+  const next = stage + ".new";
+  const prev = stage + ".old";
+  // On Windows a folder can't be renamed while a running agent has a file or its working
+  // directory inside it; say so instead of showing a raw EPERM.
+  const busy = (e) =>
+    ["EPERM", "EBUSY", "EACCES"].includes(e?.code)
+      ? err("The team template folder (~/.agents/agent-team-template) is in use. Close running agent sessions, then try again.", "busy")
+      : e;
+  fs.mkdirSync(dirname(stage), { recursive: true });
+  try {
+    fs.rmSync(next, { recursive: true, force: true });
+    fs.rmSync(prev, { recursive: true, force: true });
+  } catch (e) {
+    throw busy(e);
+  }
+  fs.cpSync(src.root, next, { recursive: true });
+  fs.writeFileSync(join(next, ".version"), String(version) + "\n", "utf8");
+  const hadStage = fs.existsSync(stage);
+  try {
+    if (hadStage) fs.renameSync(stage, prev);
+  } catch (e) {
+    fs.rmSync(next, { recursive: true, force: true });
+    throw busy(e);
+  }
+  try {
+    fs.renameSync(next, stage);
+  } catch (e) {
+    if (hadStage && fs.existsSync(prev) && !fs.existsSync(stage)) {
+      try {
+        fs.renameSync(prev, stage);
+      } catch {}
+    }
+    throw busy(e);
+  }
+  // The new copy is in place; a leftover .old folder is cleared on the next run.
+  if (hadStage) {
+    try {
+      fs.rmSync(prev, { recursive: true, force: true });
+    } catch {}
+  }
+  return stage;
+}
+
+function readInstalledVersion(home) {
+  try {
+    const v = fs.readFileSync(join(stageDir(home), ".version"), "utf8").trim();
+    return v || null;
+  } catch {
+    return null;
+  }
+}
+
+// The template the installed skills actually link to (root/skills/team), if it has install.py.
+export function linkedRoot(home = homedir()) {
+  try {
+    const team = fs.realpathSync(join(home, ".agents/skills/team"));
+    const root = dirname(dirname(team));
+    return fs.existsSync(join(root, "install.py")) ? root : null;
+  } catch {
+    return null;
+  }
+}
+
+// A clone always wins; otherwise the staged copy, then the bundled one.
+function scriptRoot(home, scriptName, opts) {
+  const src = templateSource(home, opts);
+  if (src.source === "clone" && fs.existsSync(join(src.root, scriptName))) return src.root;
+  const stage = stageDir(home);
+  if (fs.existsSync(join(stage, scriptName))) return stage;
+  if (src.root && fs.existsSync(join(src.root, scriptName))) return src.root;
+  return null;
+}
+
+// True when version a is newer than b ("1.10.0" > "1.9.2"); pre-release tags are ignored.
+export function newerVersion(a, b) {
+  const n = (v) => String(v || "").split("-")[0].split(".").map((x) => parseInt(x, 10) || 0);
+  const [x, y] = [n(a), n(b)];
+  for (let i = 0; i < Math.max(x.length, y.length); i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0);
+  return false;
+}
+
+export function installState(home = homedir(), { repoRoot = REPO_ROOT, bundledRoot = BUNDLED_ROOT, version = PKG_VERSION } = {}) {
+  const src = templateSource(home, { repoRoot, bundledRoot });
+  const stage = stageDir(home);
+  const skills = fs.existsSync(join(home, ".agents/skills/team/SKILL.md"));
+  const bundledVersion = src.source === "bundled" ? version : null;
+  const installedVersion = readInstalledVersion(home);
+  const root = src.source === "clone" ? tilde(src.root, home) : src.source === "bundled" ? tilde(stage, home) : null;
   return {
-    available: !!repo,
-    skills: fs.existsSync(join(home, ".agents/skills/team/SKILL.md")),
+    available: src.source !== null,
+    source: src.source,
+    root,
+    bundledVersion,
+    installedVersion,
+    // Only a staged copy older than this package counts: not a clone install, not an older cached npx.
+    updateAvailable: src.source === "bundled" && skills && !!installedVersion && newerVersion(bundledVersion, installedVersion),
+    skills,
     rules: Object.fromEntries(Object.entries(RULE_FILES).map(([h, rel]) => [h, hasBlock(join(home, rel))])),
   };
 }
@@ -307,16 +413,79 @@ async function python(exec, find) {
   if (!py?.ok) throw err("Python 3.9 or newer is needed for this step. Install it, then check again.", "unavailable");
   return py.bin;
 }
-export function runInstall(home = homedir(), { hosts, dryRun = false, replace = false } = {}, { exec = run, find = which } = {}) {
+export function runInstall(
+  home = homedir(),
+  { hosts, dryRun = false, replace = false } = {},
+  { exec = run, find = which, repoRoot = REPO_ROOT, bundledRoot = BUNDLED_ROOT, version = PKG_VERSION } = {},
+) {
   return exclusive(async () => {
-    if (!installState(home).available) throw err("install.py isn't next to Mission Control. Clone the agent-team template to install skills.", "unavailable");
-    const args = [join(REPO_ROOT, "install.py"), "--hosts", cleanHosts(hosts).join(",")];
+    const src = templateSource(home, { repoRoot, bundledRoot });
+    if (!src.source) throw err("The team workflow template isn't available in this installation. Reinstall agent-team-mission-control to restore it.", "unavailable");
+    const hostList = cleanHosts(hosts);
+    const py = await python(exec, find);
+    let workRoot = src.root;
+    let prefix = "";
+    if (src.source === "bundled") {
+      if (dryRun) {
+        prefix = "Would copy the team template to ~/.agents/agent-team-template\n";
+      } else {
+        const have = readInstalledVersion(home);
+        if (have && newerVersion(have, version))
+          throw err(`A newer team template (${have}) is already installed than this package (${version}). Run npx agent-team-mission-control@latest.`, "invalid");
+        workRoot = stageTemplate(home, { repoRoot, bundledRoot, version });
+      }
+    }
+    const args = [join(workRoot, "install.py"), "--hosts", hostList.join(",")];
     if (dryRun) args.push("--dry-run");
     if (replace) args.push("--replace");
-    const r = await exec(await python(exec, find), args, { timeout: 120000, cwd: REPO_ROOT });
-    const out = String(r.out).replaceAll(home, "~").slice(-20000);
-    return { ok: r.code === 0, dryRun, output: out, needsReplace: /rerun with --replace/i.test(out), install: installState(home) };
+    const r = await exec(py, args, { timeout: 120000, cwd: workRoot });
+    const out = (prefix + String(r.out).replaceAll(home, "~")).slice(-20000);
+    return {
+      ok: r.code === 0,
+      dryRun,
+      output: out,
+      needsReplace: /rerun with --replace/i.test(out),
+      install: installState(home, { repoRoot, bundledRoot, version }),
+    };
   });
+}
+
+export function runUninstall(home = homedir(), { exec = run, find = which, repoRoot = REPO_ROOT, bundledRoot = BUNDLED_ROOT, version = PKG_VERSION } = {}) {
+  return exclusive(async () => {
+    const src = templateSource(home, { repoRoot, bundledRoot });
+    const stage = stageDir(home);
+    const hasStage = fs.existsSync(join(stage, "install.py"));
+    // Uninstall from the template the links point to: install.py skips links into another copy.
+    const workRoot = linkedRoot(home) || (src.source === "clone" ? src.root : hasStage ? stage : src.root);
+    if (!workRoot) throw err("The team workflow template isn't available in this installation.", "unavailable");
+    const r = await exec(await python(exec, find), [join(workRoot, "install.py"), "--uninstall"], { timeout: 120000, cwd: workRoot });
+    let install = installState(home, { repoRoot, bundledRoot, version });
+    const ok = r.code === 0 && !install.skills;
+    if (ok && hasStage) {
+      try {
+        fs.rmSync(stage, { recursive: true, force: true });
+      } catch {}
+      install = installState(home, { repoRoot, bundledRoot, version });
+    }
+    let out = String(r.out).replaceAll(home, "~").slice(-20000);
+    if (r.code === 0 && !ok) out += "\nThe team skills are still linked. Remove them with install.py --uninstall from the folder they link to.";
+    return { ok, output: out, install };
+  });
+}
+
+export async function runDoctor(home = homedir(), { exec = run, find = which, repoRoot = REPO_ROOT, bundledRoot = BUNDLED_ROOT, version = PKG_VERSION, hosts } = {}) {
+  const src = templateSource(home, { repoRoot, bundledRoot });
+  const stage = stageDir(home);
+  const hasStage = fs.existsSync(join(stage, "install.py"));
+  // A health check never writes: run from the linked template, else whatever is available.
+  const workRoot = linkedRoot(home) || (src.source === "clone" ? src.root : hasStage ? stage : src.root);
+  if (!workRoot) throw err("The team workflow template isn't available in this installation.", "unavailable");
+  const args = [join(workRoot, "install.py"), "--doctor"];
+  // Without --hosts, check the hosts that were set up (they carry a rules block), not all four.
+  const chosen = hosts?.length ? cleanHosts(hosts) : Object.keys(RULE_FILES).filter((h) => hasBlock(join(home, RULE_FILES[h])));
+  if (chosen.length) args.push("--hosts", chosen.join(","));
+  const r = await exec(await python(exec, find), args, { timeout: 60000, cwd: workRoot });
+  return { ok: r.code === 0, output: String(r.out).replaceAll(home, "~").slice(-20000) };
 }
 
 // ---- Advisor routes from the signed-in providers ----
@@ -380,29 +549,31 @@ export async function checkCoordinator(home = homedir(), { coordinator, live = f
 }
 
 // ---- Extras ----
-export async function savePaidKey(home = homedir(), key, { exec = run, find = which } = {}) {
+export async function savePaidKey(home = homedir(), key, { exec = run, find = which, repoRoot = REPO_ROOT, bundledRoot = BUNDLED_ROOT } = {}) {
   if (typeof key !== "string" || !/^sk-ant-[A-Za-z0-9_-]{20,300}$/.test(key.trim())) throw err("That doesn't look like an Anthropic API key (it starts with sk-ant-).", "invalid");
   return exclusive(async () => {
-    const script = join(REPO_ROOT, "setup_paid_key.py");
-    if (!fs.existsSync(script)) throw err("setup_paid_key.py isn't next to Mission Control.", "unavailable");
-    const r = await exec(await python(exec, find), [script, "--stdin"], { timeout: 30000, input: key.trim() + "\n", cwd: REPO_ROOT });
+    const root = scriptRoot(home, "setup_paid_key.py", { repoRoot, bundledRoot });
+    if (!root) throw err("setup_paid_key.py isn't available in this installation.", "unavailable");
+    const script = join(root, "setup_paid_key.py");
+    const r = await exec(await python(exec, find), [script, "--stdin"], { timeout: 30000, input: key.trim() + "\n", cwd: root });
     // The output is not returned: it could echo part of the key.
     if (r.code !== 0) throw err("Could not save the key. Run setup_paid_key.py in a terminal to see why.", "failed");
     return { ok: true };
   });
 }
 
-export async function initProject(home = homedir(), { path, dryRun = true, force = false } = {}, { exec = run, find = which } = {}) {
+export async function initProject(home = homedir(), { path, dryRun = true, force = false } = {}, { exec = run, find = which, repoRoot = REPO_ROOT, bundledRoot = BUNDLED_ROOT } = {}) {
   if (typeof path !== "string" || !path.trim() || path.length > 1000) throw err("Enter the folder of a project.", "invalid");
   const dir = resolve(path.trim().replace(/^~(?=$|[\\/])/, home));
   if (!isAbsolute(dir) || !fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) throw err("That folder doesn't exist.", "invalid");
   return exclusive(async () => {
-    const script = join(REPO_ROOT, "init_project.py");
-    if (!fs.existsSync(script)) throw err("init_project.py isn't next to Mission Control.", "unavailable");
+    const root = scriptRoot(home, "init_project.py", { repoRoot, bundledRoot });
+    if (!root) throw err("init_project.py isn't available in this installation.", "unavailable");
+    const script = join(root, "init_project.py");
     const args = [script, dir];
     if (dryRun) args.push("--dry-run");
     if (force) args.push("--force");
-    const r = await exec(await python(exec, find), args, { timeout: 60000, cwd: REPO_ROOT });
+    const r = await exec(await python(exec, find), args, { timeout: 60000, cwd: root });
     return { ok: r.code === 0, dryRun, output: String(r.out).replaceAll(home, "~").slice(-8000) };
   });
 }

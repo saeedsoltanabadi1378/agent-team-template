@@ -199,10 +199,14 @@ function ProvidersSection() {
   );
 }
 
-export function SettingsDialog({ onClose, openSetup }: { onClose: () => void; openSetup?: () => void }) {
+export function SettingsDialog({ onClose, openSetup, onSetupChange }: { onClose: () => void; openSetup?: () => void; onSetupChange?: () => void }) {
   const [s, setS] = useState<any>(null);
   const [error, setError] = useState("");
   const [test, setTest] = useState<any>(null);
+  const [confirmUninstall, setConfirmUninstall] = useState(false);
+  const [uninstalling, setUninstalling] = useState(false);
+  const [uninstallResult, setUninstallResult] = useState<any>(null);
+  const [uninstallError, setUninstallError] = useState("");
   useEffect(() => {
     fetch("/settings")
       .then((r) => r.json())
@@ -318,7 +322,67 @@ export function SettingsDialog({ onClose, openSetup }: { onClose: () => void; op
                 <button type="button" className="small" onClick={openSetup}>
                   Open setup
                 </button>
+                {!confirmUninstall && (
+                  <button
+                    type="button"
+                    className="ghost small"
+                    disabled={uninstalling}
+                    onClick={() => {
+                      setConfirmUninstall(true);
+                      setUninstallError("");
+                    }}
+                  >
+                    Remove team workflow
+                  </button>
+                )}
               </div>
+              {confirmUninstall && (
+                <div className="setup-actions">
+                  <span className="small-print">Removes the team skill links and the marked rules blocks; your other rules stay.</span>
+                  <button
+                    type="button"
+                    className="small primary-btn"
+                    disabled={uninstalling}
+                    onClick={() => {
+                      setUninstalling(true);
+                      setUninstallError("");
+                      setUninstallResult(null);
+                      postJson("/setup/uninstall", {})
+                        .then(
+                          (r) => {
+                            setUninstallResult(r);
+                            setConfirmUninstall(false);
+                            onSetupChange?.();
+                          },
+                          (e) => setUninstallError(e.message),
+                        )
+                        .finally(() => setUninstalling(false));
+                    }}
+                  >
+                    {uninstalling ? <Loader2 size={14} className="spin" /> : null} Remove
+                  </button>
+                  <button type="button" className="ghost small" disabled={uninstalling} onClick={() => setConfirmUninstall(false)}>
+                    Cancel
+                  </button>
+                </div>
+              )}
+              {uninstallResult && (
+                <>
+                  <p className={"notice" + (uninstallResult.ok ? " ok" : "")} role={uninstallResult.ok ? "status" : "alert"}>
+                    {uninstallResult.ok && <Check size={14} />} {uninstallResult.ok ? "Team workflow removed." : "Could not remove team workflow:"}
+                  </p>
+                  {uninstallResult.output && (
+                    <pre className="setup-output" role="status">
+                      {uninstallResult.output.trim()}
+                    </pre>
+                  )}
+                </>
+              )}
+              {uninstallError && (
+                <p className="notice" role="alert">
+                  {uninstallError}
+                </p>
+              )}
             </section>
           )}
           {error && <p className="notice">{error}</p>}

@@ -5,7 +5,26 @@ import fs from "node:fs";
 import http from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { CLIS, readStatus, checkCli, planRoutes, writeRoutes, terminalCommand, runInstall, checkCoordinator, savePaidKey, setupNeeded } from "./setup.mjs";
+import {
+  CLIS,
+  readStatus,
+  checkCli,
+  planRoutes,
+  writeRoutes,
+  terminalCommand,
+  templateSource,
+  stageDir,
+  stageTemplate,
+  installState,
+  runInstall,
+  runUninstall,
+  runDoctor,
+  checkCoordinator,
+  savePaidKey,
+  initProject,
+  setupNeeded,
+  newerVersion,
+} from "./setup.mjs";
 import { createHandler } from "./server.mjs";
 
 test("readStatus keeps only signed-in yes/no and the method, never the account", () => {
@@ -145,18 +164,300 @@ test("Setup over HTTP: first-run flag, guards, unknown CLI and finishing", async
     const post = (path, body, headers = { "Content-Type": "application/json", Origin: base }) => fetch(base + path, { method: "POST", headers, body: JSON.stringify(body) });
 
     assert.equal((await (await fetch(base + "/settings")).json()).features.setupNeeded, true);
+    assert.equal(typeof (await (await fetch(base + "/settings")).json()).features.teamUpdate, "boolean");
     assert.equal((await post("/setup/login", { id: "codex" }, { "Content-Type": "text/plain", Origin: base })).status, 403);
     assert.equal((await post("/setup/login", { id: "codex" }, { "Content-Type": "application/json", Origin: "http://evil.example" })).status, 403);
+    assert.equal((await post("/setup/uninstall", {}, { "Content-Type": "application/json", Origin: "http://evil.example" })).status, 403);
     assert.equal((await post("/setup/login", { id: "../../bin/sh" })).status, 400);
     assert.equal((await fetch(base + "/setup/cli?id=nope")).status, 400);
     assert.equal((await post("/setup/coordinator", { coordinator: "x" })).status, 400);
 
-    const done = await post("/setup/done", {});
-    assert.equal(done.status, 200);
-    assert.match((await done.json()).setup.completedAt, /^\d{4}-/);
+    const doneDash = await post("/setup/done", { mode: "dashboard" });
+    assert.equal(doneDash.status, 200);
+    const dashJson = await doneDash.json();
+    assert.match(dashJson.setup.completedAt, /^\d{4}-/);
+    assert.equal(dashJson.setup.mode, "dashboard");
     assert.equal((await (await fetch(base + "/settings")).json()).features.setupNeeded, false);
+
+    // Invalid mode values are ignored and do not overwrite the saved mode.
+    const doneInvalid = await post("/setup/done", { mode: "bogus" });
+    assert.equal(doneInvalid.status, 200);
+    assert.equal((await doneInvalid.json()).setup.mode, "dashboard");
+
+    const doneFull = await post("/setup/done", { mode: "full" });
+    assert.equal(doneFull.status, 200);
+    assert.equal((await doneFull.json()).setup.mode, "full");
   } finally {
     server?.close();
     if (saved !== undefined) process.env.MISSION_SETTINGS_FILE = saved;
   }
+});
+
+function makeTemplate(dir, extra = {}) {
+  fs.mkdirSync(join(dir, "skills", "team"), { recursive: true });
+  fs.writeFileSync(join(dir, "install.py"), "# install\n");
+  fs.writeFileSync(join(dir, "init_project.py"), "# init\n");
+  fs.writeFileSync(join(dir, "setup_paid_key.py"), "# key\n");
+  fs.writeFileSync(join(dir, "skills", "team", "SKILL.md"), extra.skill || "# team\n");
+  return dir;
+}
+
+function fakePy(home) {
+  const pyBin = join(home, "python.exe");
+  fs.writeFileSync(pyBin, "");
+  return {
+    find: (n) => (n.startsWith("python") || n === "py" ? pyBin : null),
+  };
+}
+
+test("templateSource resolves clone over bundled, bundled when no clone, and null when neither exists", () => {
+  const base = fs.mkdtempSync(join(tmpdir(), "mission-src-"));
+  const clone = makeTemplate(join(base, "clone"));
+  const bundled = makeTemplate(join(base, "bundled"));
+  const missing = join(base, "missing");
+
+  assert.deepEqual(templateSource(base, { repoRoot: clone, bundledRoot: bundled }), { source: "clone", root: clone });
+  assert.deepEqual(templateSource(base, { repoRoot: missing, bundledRoot: bundled }), { source: "bundled", root: bundled });
+  assert.deepEqual(templateSource(base, { repoRoot: missing, bundledRoot: missing }), { source: null, root: null });
+});
+
+test("stageTemplate writes .version, replaces an older copy cleanly, and never stages in clone mode", () => {
+  const base = fs.mkdtempSync(join(tmpdir(), "mission-stage-"));
+  const home = join(base, "home");
+  fs.mkdirSync(home, { recursive: true });
+  const clone = makeTemplate(join(base, "clone"));
+  const bundled1 = makeTemplate(join(base, "bundled1"), { skill: "v1" });
+  const bundled2 = makeTemplate(join(base, "bundled2"), { skill: "v2" });
+  const missing = join(base, "missing");
+  const stage = stageDir(home);
+
+  // Clone mode never stages.
+  assert.equal(stageTemplate(home, { repoRoot: clone, bundledRoot: bundled1, version: "1.1.0" }), null);
+  assert.equal(fs.existsSync(stage), false);
+
+  // First stage writes files and .version.
+  assert.equal(stageTemplate(home, { repoRoot: missing, bundledRoot: bundled1, version: "1.1.0" }), stage);
+  assert.equal(fs.readFileSync(join(stage, ".version"), "utf8").trim(), "1.1.0");
+  assert.equal(fs.readFileSync(join(stage, "skills", "team", "SKILL.md"), "utf8"), "v1");
+  assert.equal(fs.existsSync(stage + ".new"), false);
+  assert.equal(fs.existsSync(stage + ".old"), false);
+
+  // Second stage replaces older copy and updates .version.
+  fs.writeFileSync(join(stage, "stale.txt"), "old");
+  assert.equal(stageTemplate(home, { repoRoot: missing, bundledRoot: bundled2, version: "1.2.0" }), stage);
+  assert.equal(fs.readFileSync(join(stage, ".version"), "utf8").trim(), "1.2.0");
+  assert.equal(fs.readFileSync(join(stage, "skills", "team", "SKILL.md"), "utf8"), "v2");
+  assert.equal(fs.existsSync(join(stage, "stale.txt")), false);
+  assert.equal(fs.existsSync(stage + ".new"), false);
+  assert.equal(fs.existsSync(stage + ".old"), false);
+});
+
+test("installState reports source, root, versions and updateAvailable accurately", () => {
+  const base = fs.mkdtempSync(join(tmpdir(), "mission-state-"));
+  const home = join(base, "home");
+  fs.mkdirSync(home, { recursive: true });
+  const clone = makeTemplate(join(base, "clone"));
+  const bundled = makeTemplate(join(base, "bundled"));
+  const missing = join(base, "missing");
+
+  const none = installState(home, { repoRoot: missing, bundledRoot: missing, version: "1.2.0" });
+  assert.equal(none.available, false);
+  assert.equal(none.source, null);
+  assert.equal(none.root, null);
+  assert.equal(none.bundledVersion, null);
+  assert.equal(none.updateAvailable, false);
+
+  const inClone = installState(home, { repoRoot: clone, bundledRoot: bundled, version: "1.2.0" });
+  assert.equal(inClone.available, true);
+  assert.equal(inClone.source, "clone");
+  assert.equal(inClone.bundledVersion, null);
+  assert.equal(inClone.updateAvailable, false);
+
+  // Bundled mode, not installed yet -> updateAvailable is false.
+  const before = installState(home, { repoRoot: missing, bundledRoot: bundled, version: "1.2.0" });
+  assert.equal(before.available, true);
+  assert.equal(before.source, "bundled");
+  assert.ok(before.root.startsWith("~"));
+  assert.equal(before.bundledVersion, "1.2.0");
+  assert.equal(before.installedVersion, null);
+  assert.equal(before.updateAvailable, false);
+
+  // Stage 1.1.0 and mark skills installed -> updateAvailable is true when bundled is 1.2.0.
+  stageTemplate(home, { repoRoot: missing, bundledRoot: bundled, version: "1.1.0" });
+  fs.mkdirSync(join(home, ".agents", "skills", "team"), { recursive: true });
+  fs.writeFileSync(join(home, ".agents", "skills", "team", "SKILL.md"), "# team");
+  const outdated = installState(home, { repoRoot: missing, bundledRoot: bundled, version: "1.2.0" });
+  assert.equal(outdated.installedVersion, "1.1.0");
+  assert.equal(outdated.updateAvailable, true);
+
+  // When versions match -> updateAvailable is false.
+  const current = installState(home, { repoRoot: missing, bundledRoot: bundled, version: "1.1.0" });
+  assert.equal(current.updateAvailable, false);
+
+  // An older cached npx package never offers a downgrade.
+  assert.equal(installState(home, { repoRoot: missing, bundledRoot: bundled, version: "1.0.9" }).updateAvailable, false);
+
+  // Skills installed from a clone (no staged copy) -> no update prompt from npx.
+  fs.rmSync(join(home, ".agents", "agent-team-template"), { recursive: true, force: true });
+  assert.equal(installState(home, { repoRoot: missing, bundledRoot: bundled, version: "1.2.0" }).updateAvailable, false);
+});
+
+test("newerVersion compares numerically", () => {
+  assert.equal(newerVersion("1.10.0", "1.9.2"), true);
+  assert.equal(newerVersion("1.2.0", "1.2.0"), false);
+  assert.equal(newerVersion("1.2.0", "1.3.0"), false);
+  assert.equal(newerVersion("2.0.0-beta.1", "1.9.9"), true);
+});
+
+test("runInstall in bundled mode: dryRun writes nothing; apply stages and runs from STAGE", async () => {
+  const base = fs.mkdtempSync(join(tmpdir(), "mission-install-"));
+  const home = join(base, "home");
+  fs.mkdirSync(home, { recursive: true });
+  const bundled = makeTemplate(join(base, "bundled"));
+  const missing = join(base, "missing");
+  const { find } = fakePy(home);
+  const calls = [];
+  const exec = async (bin, args, opts) => {
+    if (args[0] === "--version") return { code: 0, out: "Python 3.12.1" };
+    calls.push({ args, cwd: opts.cwd });
+    return { code: 0, out: "OK" };
+  };
+
+  // Dry run must NOT stage anything and must prefix output.
+  const dry = await runInstall(home, { hosts: ["claude"], dryRun: true }, { exec, find, repoRoot: missing, bundledRoot: bundled, version: "1.2.0" });
+  assert.equal(dry.ok, true);
+  assert.equal(fs.existsSync(stageDir(home)), false);
+  assert.ok(dry.output.startsWith("Would copy the team template to ~/.agents/agent-team-template\n"));
+  assert.equal(calls[0].cwd, bundled);
+  assert.equal(calls[0].args[0], join(bundled, "install.py"));
+
+  // Real run stages template and runs from STAGE.
+  const live = await runInstall(home, { hosts: ["claude"], dryRun: false }, { exec, find, repoRoot: missing, bundledRoot: bundled, version: "1.2.0" });
+  assert.equal(live.ok, true);
+  assert.equal(fs.existsSync(join(stageDir(home), ".version")), true);
+  assert.equal(calls[1].cwd, stageDir(home));
+  assert.equal(calls[1].args[0], join(stageDir(home), "install.py"));
+
+  // Unavailable template error does not tell users to clone.
+  await assert.rejects(
+    runInstall(home, { hosts: ["claude"] }, { exec, find, repoRoot: missing, bundledRoot: missing }),
+    (e) => e.code === "unavailable" && !/clone/i.test(e.message),
+  );
+});
+
+test("runUninstall removes STAGE only when install.py --uninstall succeeds", async () => {
+  const base = fs.mkdtempSync(join(tmpdir(), "mission-uninstall-"));
+  const home = join(base, "home");
+  fs.mkdirSync(home, { recursive: true });
+  const bundled = makeTemplate(join(base, "bundled"));
+  const missing = join(base, "missing");
+  const { find } = fakePy(home);
+  stageTemplate(home, { repoRoot: missing, bundledRoot: bundled, version: "1.2.0" });
+
+  let exitCode = 1;
+  const calls = [];
+  const exec = async (bin, args, opts) => {
+    if (args[0] === "--version") return { code: 0, out: "Python 3.12.1" };
+    calls.push({ args, cwd: opts.cwd });
+    return { code: exitCode, out: exitCode === 0 ? "Removed" : "Failed" };
+  };
+
+  const fail = await runUninstall(home, { exec, find, repoRoot: missing, bundledRoot: bundled, version: "1.2.0" });
+  assert.equal(fail.ok, false);
+  assert.equal(fs.existsSync(stageDir(home)), true);
+  assert.deepEqual(calls[0].args, [join(stageDir(home), "install.py"), "--uninstall"]);
+
+  exitCode = 0;
+  const ok = await runUninstall(home, { exec, find, repoRoot: missing, bundledRoot: bundled, version: "1.2.0" });
+  assert.equal(ok.ok, true);
+  assert.equal(fs.existsSync(stageDir(home)), false);
+  assert.equal(ok.install.installedVersion, null);
+});
+
+test("runUninstall uses the template the links point to and fails if skills stay linked", async () => {
+  const base = fs.mkdtempSync(join(tmpdir(), "mission-unlinked-"));
+  const home = join(base, "home");
+  fs.mkdirSync(join(home, ".agents", "skills"), { recursive: true });
+  const clone = makeTemplate(join(base, "clone"));
+  const bundled = makeTemplate(join(base, "bundled"));
+  const missing = join(base, "missing");
+  const { find } = fakePy(home);
+  const link = join(home, ".agents", "skills", "team");
+  fs.symlinkSync(join(clone, "skills", "team"), link, "junction");
+  let removeLink = false;
+  const calls = [];
+  const exec = async (bin, args, opts) => {
+    if (args[0] === "--version") return { code: 0, out: "Python 3.12.1" };
+    calls.push({ args, cwd: opts.cwd });
+    if (removeLink) fs.rmSync(link, { recursive: false, force: true });
+    return { code: 0, out: "SKIP (points elsewhere)" };
+  };
+  // Running from npx (bundled) while skills link into a clone: uninstall from the clone.
+  const kept = await runUninstall(home, { exec, find, repoRoot: missing, bundledRoot: bundled, version: "1.2.0" });
+  assert.equal(calls[0].cwd, fs.realpathSync(clone));
+  assert.equal(kept.ok, false, "exit 0 with the skills still linked is not a success");
+  assert.match(kept.output, /still linked/);
+  removeLink = true;
+  const gone = await runUninstall(home, { exec, find, repoRoot: missing, bundledRoot: bundled, version: "1.2.0" });
+  assert.equal(gone.ok, true);
+  assert.equal(gone.install.skills, false);
+});
+
+test("runInstall: clone mode makes no staged copy; bundled mode refuses to downgrade", async () => {
+  const base = fs.mkdtempSync(join(tmpdir(), "mission-clone-"));
+  const home = join(base, "home");
+  fs.mkdirSync(home, { recursive: true });
+  const clone = makeTemplate(join(base, "clone"));
+  const bundled = makeTemplate(join(base, "bundled"));
+  const missing = join(base, "missing");
+  const { find } = fakePy(home);
+  const exec = async (bin, args) => (args[0] === "--version" ? { code: 0, out: "Python 3.12.1" } : { code: 0, out: "ok" });
+  const r = await runInstall(home, { hosts: ["claude"] }, { exec, find, repoRoot: clone, bundledRoot: bundled, version: "1.2.0" });
+  assert.equal(r.ok, true);
+  assert.equal(fs.existsSync(stageDir(home)), false);
+  stageTemplate(home, { repoRoot: missing, bundledRoot: bundled, version: "1.3.0" });
+  await assert.rejects(runInstall(home, { hosts: ["claude"] }, { exec, find, repoRoot: missing, bundledRoot: bundled, version: "1.2.0" }), /newer team template \(1\.3\.0\)/);
+  assert.equal(fs.readFileSync(join(stageDir(home), ".version"), "utf8").trim(), "1.3.0");
+});
+
+test("runDoctor, initProject and savePaidKey resolve scripts from STAGE when staged", async () => {
+  const base = fs.mkdtempSync(join(tmpdir(), "mission-scripts-"));
+  const home = join(base, "home");
+  const proj = join(base, "proj");
+  fs.mkdirSync(home, { recursive: true });
+  fs.mkdirSync(proj, { recursive: true });
+  const bundled = makeTemplate(join(base, "bundled"));
+  const missing = join(base, "missing");
+  const { find } = fakePy(home);
+  const calls = [];
+  const exec = async (bin, args, opts) => {
+    if (args[0] === "--version") return { code: 0, out: "Python 3.12.1" };
+    calls.push({ args, cwd: opts.cwd });
+    return { code: 0, out: "OK" };
+  };
+
+  // runDoctor never writes: with nothing staged it runs from the bundled template.
+  const doc = await runDoctor(home, { exec, find, repoRoot: missing, bundledRoot: bundled, version: "1.2.0" });
+  assert.equal(doc.ok, true);
+  assert.equal(fs.existsSync(stageDir(home)), false);
+  assert.deepEqual(calls[0].args, [join(bundled, "install.py"), "--doctor"]);
+  // Without --hosts it checks only the hosts that carry a rules block.
+  fs.mkdirSync(join(home, ".claude"), { recursive: true });
+  fs.writeFileSync(join(home, ".claude", "CLAUDE.md"), "<!-- agent-team:start -->\nx\n<!-- agent-team:end -->\n");
+  await runDoctor(home, { exec, find, repoRoot: missing, bundledRoot: bundled, version: "1.2.0" });
+  assert.deepEqual(calls[1].args.slice(-2), ["--hosts", "claude"]);
+  calls.splice(0, 2);
+  stageTemplate(home, { repoRoot: missing, bundledRoot: bundled, version: "1.2.0" });
+  calls.unshift({ args: [], cwd: null });
+
+  // initProject and savePaidKey run from STAGE.
+  const initRes = await initProject(home, { path: proj, dryRun: true }, { exec, find, repoRoot: missing, bundledRoot: bundled });
+  assert.equal(initRes.ok, true);
+  assert.equal(calls[1].cwd, stageDir(home));
+  assert.equal(calls[1].args[0], join(stageDir(home), "init_project.py"));
+
+  const keyRes = await savePaidKey(home, "sk-ant-1234567890123456789012345", { exec, find, repoRoot: missing, bundledRoot: bundled });
+  assert.equal(keyRes.ok, true);
+  assert.equal(calls[2].cwd, stageDir(home));
+  assert.equal(calls[2].args[0], join(stageDir(home), "setup_paid_key.py"));
 });

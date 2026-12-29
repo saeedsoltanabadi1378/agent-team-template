@@ -9,7 +9,7 @@ export const DEFAULTS = Object.freeze({
   readMessages: false, // read your own messages locally to learn rules from repeated corrections
   notify: { desktop: true, needsYou: true, problems: false, forecasts: true, checkIns: true, ntfyUrl: "", webhookUrl: "" },
   autoRoute: false, // move advisor roles off a provider that is about to hit its limit, restore after reset
-  setup: { completedAt: null, coordinator: null }, // first-run setup (the Setup page)
+  setup: { completedAt: null, coordinator: null, mode: null }, // first-run setup (the Setup page)
   ai: {}, // per AI page: the provider and model last picked there ({ provider, model, opencode_provider })
 });
 // The pages that run AI, each remembering its own pick.
@@ -29,6 +29,7 @@ export function aiPick(v) {
   return out;
 }
 const COORDINATORS = new Set(["claude", "codex", "antigravity", "opencode"]);
+const SETUP_MODES = new Set(["full", "dashboard"]);
 
 export const settingsPath = (home = homedir()) => process.env.MISSION_SETTINGS_FILE || join(home, ".config/agent-team/mission-settings.json");
 
@@ -75,6 +76,7 @@ export function normalize(raw, { strict = false } = {}) {
     setup: {
       completedAt: typeof su.completedAt === "string" && Number.isFinite(Date.parse(su.completedAt)) ? new Date(su.completedAt).toISOString() : null,
       coordinator: COORDINATORS.has(su.coordinator) ? su.coordinator : null,
+      mode: SETUP_MODES.has(su.mode) ? su.mode : null,
     },
     ai: Object.fromEntries(AI_PAGES.map((page) => [page, aiPick(r.ai?.[page])]).filter(([, v]) => v)),
   };

@@ -132,6 +132,7 @@ export function Sidebar({
   goto,
   setup,
   setupPending,
+  setupLabel,
   online,
   bell,
   openSettings,
@@ -144,6 +145,7 @@ export function Sidebar({
   goto: (v: string) => void;
   setup: boolean;
   setupPending: boolean;
+  setupLabel?: string;
   online: boolean;
   bell: React.ReactNode;
   openSettings: () => void;
@@ -179,7 +181,7 @@ export function Sidebar({
           </div>
         ))}
       </nav>
-      {setup && <div className="sidebar-setup">{item("setup", "Set up", Wrench, setupPending && <i className="setup-dot" aria-hidden="true" />)}</div>}
+      {setup && <div className="sidebar-setup">{item("setup", setupLabel || "Set up", Wrench, setupPending && <i className="setup-dot" aria-hidden="true" />)}</div>}
       <div className="sidebar-foot">
         <div className={"live " + (online ? "on" : "off")} role="status" title={online ? "Updating every 2 seconds" : "Lost connection to the local server"}>
           <i aria-hidden="true" />

@@ -2,7 +2,7 @@
 
 Two things to get more out of your coding agents:
 
-1. **Mission Control** (works for everyone, no setup): a local dashboard and report card built from the history Claude Code, Codex, Gemini CLI or OpenCode already keep on your machine (T3 Code too, if you use it; it isn't needed). It shows what shipped and what it cost per model and task, each session's plan and decisions, sessions that went in circles and what would have prevented it, corrections you keep repeating, usage limits coming up, and notifications when an agent is waiting on you. Its analyses, including an optional **Analyze with AI** run through your own Claude Code or Codex CLI, come with **Apply** (and Undo): rules for CLAUDE.md / AGENTS.md, new or improved skills, and advisor routes and small-task models.
+1. **Mission Control** (works for everyone, no setup needed): a local dashboard and report card built from the history Claude Code, Codex, Gemini CLI or OpenCode already keep on your machine (T3 Code too, if you use it; it isn't needed). It shows what shipped and what it cost per model and task, each session's plan and decisions, sessions that went in circles and what would have prevented it, corrections you keep repeating, usage limits coming up, and notifications when an agent is waiting on you. Its analyses, including an optional **Analyze with AI** run through your own Claude Code or Codex CLI, come with **Apply** (and Undo): rules for CLAUDE.md / AGENTS.md, new or improved skills, and advisor routes and small-task models.
 
    ```bash
    npx agent-team-mission-control           # dashboard
@@ -17,12 +17,15 @@ Two things to get more out of your coding agents:
 
 > **Full guide: [INSTALL.md](INSTALL.md).** It covers signing in to each host, registering coordinators, agents and models (`~/.config/agent-team/models.json`), project-specific teams, a prompt to let Claude Code, Codex or Antigravity install it for you, and troubleshooting.
 
+No clone needed: the npm package carries the dashboard and the whole team workflow. Needs Node.js 24+ and Python 3.9+ (3.11 recommended).
+
 ```bash
-git clone <your-private-repo-url> agent-team-template
-cd agent-team-template
-python3 install.py          # Windows: python install.py
-python3 install.py --doctor # verify links, rules, CLIs, and optional key status
+npx agent-team-mission-control           # guided Set up page: sign in, install skills, test advisors
+npx agent-team-mission-control install   # or terminal only (--dry-run, --hosts codex,claude)
+npx agent-team-mission-control doctor    # verify links, rules, CLIs, and optional key status
 ```
+
+The template is copied to `~/.agents/agent-team-template/` and installed from there. Update with `npx agent-team-mission-control@latest`. Contributors can still `git clone` and run `python3 install.py` (Windows: `python install.py`); see [INSTALL.md](INSTALL.md#3-install-the-template).
 
 `install.py` wires a single canonical copy of all 13 skills into:
 - `~/.agents/skills/` (shared root)

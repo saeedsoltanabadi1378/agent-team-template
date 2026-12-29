@@ -3554,12 +3554,16 @@ dialog.settings .toggle { padding: 8px 0; }
   gap: 2px;
   max-width: 100%;
   padding-inline-start: var(--space-2);
+  overflow: hidden;
   background: var(--surface-2);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
 }
 .setup-cmd code {
   min-width: 0;
+  overflow-x: auto;
+  white-space: nowrap;
+  overflow-wrap: normal;
 }
 .small-link {
   display: inline-flex;
@@ -3586,9 +3590,10 @@ dialog.settings .toggle { padding: 8px 0; }
   cursor: pointer;
 }
 .setup-output {
+  max-width: 100%;
   max-height: 260px;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
+  overflow: auto;
+  white-space: pre;
   font-size: var(--text-sm);
 }
 .setup-extras {
@@ -3606,6 +3611,200 @@ dialog.settings .toggle { padding: 8px 0; }
   display: inline-flex;
   align-items: center;
   gap: 6px;
+}
+
+/* Setup wizard stepper, prerequisite strip, single-step card, footer and finish screen */
+.setup-stepper {
+  margin-block-end: var(--space-4);
+}
+.setup-stepper ol {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.setup-stepper li {
+  min-width: 0;
+}
+.setup-stepper button {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  min-height: 40px;
+  padding: 6px 10px;
+  text-align: start;
+  color: var(--text-2);
+  background: var(--surface-1);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+.setup-stepper button:hover:not(:disabled) {
+  color: var(--text);
+  background: var(--surface-2);
+  border-color: var(--border-hover);
+}
+.setup-stepper button[aria-current="step"] {
+  color: var(--text);
+  background: var(--selected);
+  border-color: var(--link);
+}
+.setup-stepper button[aria-current="step"] .step-num {
+  color: var(--primary-ink);
+  background: var(--link);
+  border-color: var(--link);
+}
+.setup-stepper li.done .step-num {
+  color: var(--ok);
+  background: var(--ok-soft);
+  border-color: var(--ok);
+}
+.setup-stepper li.active.done .step-num {
+  color: var(--primary-ink);
+  background: var(--ok);
+  border-color: var(--ok);
+}
+.setup-stepper-label {
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--text-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.setup-stepper-caption {
+  display: none;
+  margin: var(--space-2) 0 0;
+}
+.setup-step-card {
+  min-width: 0;
+  max-width: 100%;
+}
+.setup-step-heading:focus {
+  outline: none;
+}
+.setup-step-heading:focus-visible {
+  outline: 2px solid var(--link);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
+}
+.setup-step-desc {
+  margin-block: 0 var(--space-3);
+}
+.setup-prereqs {
+  margin-block-end: var(--space-3);
+  background: var(--surface-0);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+.setup-prereqs.warn {
+  border-color: var(--warn-line);
+}
+.setup-prereq-toggle {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  min-height: 36px;
+  padding: 6px 10px;
+  text-align: start;
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-sm);
+}
+.setup-prereq-toggle:hover:not(:disabled) {
+  background: var(--hover);
+  border-color: transparent;
+}
+.setup-prereq-summary {
+  margin: 0;
+}
+.setup-prereq-list {
+  padding: var(--space-2) 10px 10px;
+  border-block-start: 1px solid var(--border);
+}
+.setup-install-meta p:first-child {
+  margin-block-start: 0;
+}
+.setup-substep {
+  min-width: 0;
+}
+.setup-substep-title {
+  margin: 0 0 var(--space-1);
+  font-size: var(--text-base);
+}
+.setup-divider {
+  margin: var(--space-4) 0;
+  border: 0;
+  border-block-start: 1px solid var(--border);
+}
+.setup-footer {
+  justify-content: flex-end;
+  margin-block-start: var(--space-4);
+}
+.setup-footer-back {
+  margin-inline-end: auto;
+}
+.setup-footer-right {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+.setup-finish-lists {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  margin-block: var(--space-3) var(--space-4);
+}
+.setup-finish-group h3 {
+  margin: 0 0 var(--space-2);
+  font-size: var(--text-sm);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-muted);
+}
+.setup-finish-actions {
+  margin-block-start: var(--space-2);
+}
+
+@media (max-width: 760px) {
+  .setup-stepper ol {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+  }
+  .setup-stepper li {
+    flex: 0 0 auto;
+  }
+  .setup-stepper button {
+    justify-content: center;
+    width: 36px;
+    min-height: 36px;
+    padding: 0;
+    border-radius: 999px;
+  }
+  .setup-stepper-label {
+    display: none;
+  }
+  .setup-stepper-caption {
+    display: block;
+  }
+  .setup-footer {
+    justify-content: flex-start;
+  }
+  .setup-footer-right {
+    order: -1;
+    width: 100%;
+  }
+  .setup-footer-right .primary-btn {
+    order: -1;
+  }
+  .setup-footer-back {
+    margin-inline-end: 0;
+  }
 }
 
 /* ---------- Narrower content (sidebar and list pane already subtracted) ---------- */

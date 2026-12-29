@@ -23,7 +23,7 @@ import { analyzeSessions, publicAnalysis, applyItem, undoItem, reviewSkill, publ
 import { providersState, detectOpencode, saveOpencode, removeOpencodeKey, opencodeModels } from "./providers.mjs";
 import { routeState, previewRoute, applyRoute, restoreRoute, restoreIfDue } from "./routes.mjs";
 import { forecastAttention } from "./limits.mjs";
-import { setupState, cliStatus, startLogin, runInstall, previewRoutes, writeRoutes, checkCoordinator, savePaidKey, initProject, setupNeeded } from "./setup.mjs";
+import { setupState, cliStatus, startLogin, runInstall, runUninstall, installState, previewRoutes, writeRoutes, checkCoordinator, savePaidKey, initProject, setupNeeded } from "./setup.mjs";
 import { addProject, removeProject, dismissFindings, markDismissed, getProject, listProjects, projectDetail, projectKnowledge } from "./projects.mjs";
 import { shared, previewAction, applyAction, undoAction } from "./knowledge-write.mjs";
 import { inventory as knowledgeInventory } from "./knowledge.mjs";
@@ -129,7 +129,7 @@ async function reportRoutes(req, res, path, home, getForecastItems) {
     // features: pages that need the optional team workflow (advisor.py) are shown only when it is installed.
     if (req.method === "GET" && path === "/settings") {
       const s = loadSettings(home);
-      return json(res, 200, { ...publicSettings(s), features: { advisors: existsSync(advisorPath(home)), setupNeeded: setupNeeded(home, s) } });
+      return json(res, 200, { ...publicSettings(s), features: { advisors: existsSync(advisorPath(home)), setupNeeded: setupNeeded(home, s), teamUpdate: installState(home).updateAvailable } });
     }
     const body = await readJsonBody(req, 16384);
     if (path === "/settings") return json(res, 200, publicSettings(saveSettings(home, body)));
@@ -341,8 +341,9 @@ async function projectRoutes(req, res, path, home, runAi) {
 }
 
 // ---- First-run setup (setup.mjs): CLI sign-in, install, routes, coordinator, extras ----
-const SETUP_POSTS = new Set(["/setup/login", "/setup/install", "/setup/routes", "/setup/coordinator", "/setup/paid-key", "/setup/project", "/setup/done"]);
+const SETUP_POSTS = new Set(["/setup/login", "/setup/install", "/setup/uninstall", "/setup/routes", "/setup/coordinator", "/setup/paid-key", "/setup/project", "/setup/done"]);
 const SUBS = new Set(["antigravity", "claude", "codex"]);
+const SETUP_MODES = new Set(["full", "dashboard"]);
 async function setupRoutes(req, res, path, home) {
   const q = new URLSearchParams(req.url.split("?")[1] || "");
   try {
@@ -353,6 +354,7 @@ async function setupRoutes(req, res, path, home) {
     const flag = (v) => v === true;
     if (path === "/setup/login") return json(res, 200, startLogin(body.id, home));
     if (path === "/setup/install") return json(res, 200, await runInstall(home, { hosts: body.hosts, dryRun: flag(body.dryRun), replace: flag(body.replace) }));
+    if (path === "/setup/uninstall") return json(res, 200, await runUninstall(home));
     if (path === "/setup/routes") {
       const providers = Array.isArray(body.providers) ? body.providers.filter((p) => SUBS.has(p)) : [];
       return json(res, 200, flag(body.write) ? writeRoutes(home, providers) : previewRoutes(home, providers));
@@ -364,7 +366,11 @@ async function setupRoutes(req, res, path, home) {
     }
     if (path === "/setup/paid-key") return json(res, 200, await savePaidKey(home, body.key));
     if (path === "/setup/project") return json(res, 200, await initProject(home, { path: body.path, dryRun: body.dryRun !== false, force: flag(body.force) }));
-    if (path === "/setup/done") return json(res, 200, publicSettings(saveSettings(home, { setup: { completedAt: new Date().toISOString() } })));
+    if (path === "/setup/done") {
+      const patch = { completedAt: new Date().toISOString() };
+      if (SETUP_MODES.has(body.mode)) patch.mode = body.mode;
+      return json(res, 200, publicSettings(saveSettings(home, { setup: patch })));
+    }
     return json(res, 404, { error: "not found" });
   } catch (e) {
     if (e?.code === "too-large") return json(res, 413, { error: e.message });

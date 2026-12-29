@@ -13,6 +13,28 @@ npx agent-team-mission-control report    # your report card in the terminal (--d
 
 Options: `--port 4179` (or `MISSION_PORT`), `--no-open`. Stop with Ctrl+C. The first pass over your logs can take a minute; numbers fill in while it runs.
 
+The package also carries the full team workflow (skills, rules templates, `install.py`), so nothing needs cloning:
+
+```bash
+npx agent-team-mission-control setup                 # open the Set up page
+npx agent-team-mission-control install [--dry-run] [--hosts codex,claude] [--replace]
+npx agent-team-mission-control doctor                # install.py --doctor
+npx agent-team-mission-control init <repo> [--dry-run] [--force]   # AGENTS.md, CLAUDE.md, .agents/skills.json
+```
+
+`install` copies the bundled template to `~/.agents/agent-team-template/` (with a `.version` file) and runs `install.py` from there, so skill links never point into the `npx` cache. Started from a clone of the repository, Mission Control installs from the clone instead and makes no copy.
+
+### Set up
+
+On a machine without the team skills, the first visit opens **Set up** (`#setup`) instead of the Report. One step shows at a time, with a step bar, **Back**, **Skip for now** and **Continue**:
+
+1. **Connect your agents:** Node, Python and Git checks, then each agent CLI with its sign-in state. Sign-in opens a terminal running the CLI's own login command. **Use dashboard only** finishes setup without installing anything.
+2. **Install team skills:** Preview, then Install for the hosts you pick. When the package carries a newer template than the installed copy, this step and the sidebar offer **Update team skills**.
+3. **Set up & test advisors:** advisor routes for your signed-in subscriptions, your main host, a dry run and an optional test call (confirmed first; it uses a little usage).
+4. **Personalize:** learning from your corrections, and setting up a project.
+
+**Finish** lists what is ready and what was skipped. Setup reopens at the step you left. Afterwards it lives in **Settings → Setup**, which also has **Remove team workflow** (`install.py --uninstall`). `POST /setup/done` takes `{ mode: "full" | "dashboard" }`; `POST /setup/uninstall` returns `{ ok, output, install }`.
+
 From a checkout of this repository: `npm --prefix mission ci`, then `npm --prefix mission start` (PowerShell 5 users can run the two commands separately). Visit http://127.0.0.1:4178. `npm --prefix mission run report` prints the report card. The running dashboard needs no network service or agent credentials; it only sends anything if you set up phone or webhook notifications.
 
 ## Layout

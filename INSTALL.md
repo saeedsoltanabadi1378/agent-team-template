@@ -9,17 +9,26 @@ This guide sets up the multi-model team on a new machine, then shows how to regi
 | **Agents** | The workers. *Native* subagents run inside the coordinator's own host. *External advisors* are other hosts' CLIs, called by `advisor.py` | `skills/team/scripts/advisor.py` |
 | **Models** | Which provider and model each role tries, in order | Built-in defaults, overridden by `~/.config/agent-team/models.json` |
 
-Most people do this from Claude Code, Codex or Antigravity. You can let your agent run it for you (section 1) or follow the steps yourself (sections 2–9).
+**Quick install** (no clone needed; the npm package carries the dashboard and the whole team workflow):
+
+```bash
+npx agent-team-mission-control            # opens Mission Control on its Set up page
+npx agent-team-mission-control install    # or: install from the terminal only, no browser
+```
+
+You can let your agent run it for you (section 1) or follow the steps yourself (sections 2–9).
 
 ---
 
 ## 1. Let your agent install it
 
-Clone the repo, open Claude Code, Codex or Antigravity **inside the cloned folder**, and paste this:
+Open Claude Code, Codex or Antigravity in any folder and paste this:
 
 ```text
-Install this agent-team template on this machine by following INSTALL.md, sections 2 to 6.
-- Run each command yourself and show me the output of `install.py --doctor` and of the dry runs.
+Install the agent-team workflow on this machine with `npx agent-team-mission-control install`,
+following the template's INSTALL.md, sections 2 to 6.
+- Run `npx agent-team-mission-control install --dry-run` first, then the real install, then
+  `npx agent-team-mission-control doctor`, and show me each output.
 - Do not sign in to any CLI for me. If a CLI is missing or not signed in, stop and tell me the exact
   command I need to run (for example `claude auth login`, `codex login`, `agy login`).
 - Do not create ~/.config/agent-team/models.json unless I ask for different models.
@@ -36,10 +45,10 @@ Then do section 4 yourself (signing in), restart the host, and check section 6.
 
 | Need | Version | Check |
 |---|---|---|
+| Node.js | 24 or newer (runs the installer and the Mission Control dashboard) | `node --version` |
 | Python | 3.11 or newer (3.9 works, but then Codex's model is read only from `TEAM_CODEX_MODEL` or `models.json`) | `python --version` (macOS/Linux: `python3`) |
-| Git | any | `git --version` |
 | At least **one** host, ideally **two or more** | current | see section 4 |
-| Node.js (optional, only for the Mission Control dashboard) | 24 | `node --version` |
+| Git (optional) | any | only to install from a clone (section 3, *From a clone*) |
 
 The scripts use only the Python standard library. Nothing gets installed with pip.
 
@@ -52,24 +61,38 @@ One host on its own still works: it coordinates and uses its own native subagent
 ## 3. Install the template
 
 ```bash
-git clone <your-repo-url> agent-team-template
-cd agent-team-template
-python3 install.py --dry-run   # show what will change; writes nothing
-python3 install.py             # Windows: python install.py
+npx agent-team-mission-control
 ```
 
-**Prefer a guided setup?** With Node.js 24, run `npm --prefix mission install` and then `npm --prefix mission run setup`. Mission Control opens on its **Set up** page, which does sections 3 to 6 for you, one step at a time:
+Mission Control opens on its **Set up** page and walks you through sections 3 to 6, one step at a time:
 
-1. It checks for Python, Git and Node.
-2. It finds the Claude Code, Codex, Antigravity and OpenCode CLIs and checks whether each is signed in. If one isn't, it asks first, then opens a terminal running that CLI's own login command.
-3. It installs the skills and rules, previewing the changes first, for only the hosts you have.
-4. It writes `models.json` so advisors skip providers that aren't signed in.
-5. It checks your coordinator with a dry run and one optional real advisor call.
-6. Optional extras: learning from your corrections, setting up a project, and saving the paid fallback key.
+1. **Connect your agents:** checks Node, Python and Git, finds the Claude Code, Codex, Antigravity and OpenCode CLIs and checks whether each is signed in. If one isn't, it asks first, then opens a terminal running that CLI's own login command. **Use dashboard only** skips the rest.
+2. **Install team skills:** copies the team template to `~/.agents/agent-team-template/` and links its skills and rules into the hosts you pick, previewing the changes first.
+3. **Set up & test advisors:** writes `models.json` so advisors skip providers that aren't signed in, then checks your main host with a dry run and one optional real advisor call.
+4. **Personalize:** learning from your corrections, and setting up a project.
 
-You can open it again from Settings. It never signs in for you or sees your password; signing in always happens in the CLI's own terminal or browser window.
+You can skip any step and come back from Settings. It never signs in for you or sees your password; signing in always happens in the CLI's own terminal or browser window. The paid fallback key is in **Settings → Providers & keys**.
 
-`install.py` keeps **one copy** of the skills (this folder) and links it everywhere, so a `git pull` updates every host at once:
+**Terminal only:**
+
+```bash
+npx agent-team-mission-control install --dry-run   # show what will change; writes nothing
+npx agent-team-mission-control install             # --hosts codex,claude for only some hosts
+npx agent-team-mission-control doctor
+```
+
+**Keep it as a command:** `npm install -g agent-team-mission-control`, then `agent-mission` (or `agent-team-mission-control`).
+
+**From a clone** (contributors, or machines without Node). Mission Control started from a clone installs from that clone and makes no copy:
+
+```bash
+git clone <your-repo-url> agent-team-template
+cd agent-team-template
+python3 install.py --dry-run   # Windows: python install.py --dry-run
+python3 install.py
+```
+
+`install.py` keeps **one copy** of the skills (`~/.agents/agent-team-template/`, or your clone) and links it everywhere, so updating that copy updates every host at once. The copy has a fixed place in your home folder because npm's own folders move (the `npx` cache is cleaned, and global packages move when you switch Node versions):
 
 | Host | Skills it sees | Global rules file it reads (a marked block is added) |
 |---|---|---|
@@ -333,7 +356,7 @@ This writes `AGENTS.md`, `CLAUDE.md` and `.agents/skills.json`, filling in build
 ### Mission Control dashboard
 
 ```bash
-npm --prefix mission ci && npm --prefix mission start
+npx agent-team-mission-control    # from a clone: npm --prefix mission ci && npm --prefix mission start
 ```
 
 Open http://127.0.0.1:4178. Nothing is written until you press Apply, Save or Approve somewhere. The sidebar has **Report**, **Sessions**, **Skills** and **Models**; each session has Overview, **Plan & decisions** and Activity tabs. **Report** can **Analyze with AI** (your local Claude Code or Codex CLI) and every recommendation, tip and "what to do differently" has **Apply** (a line in CLAUDE.md / AGENTS.md, a new skill or a route change, each with Undo). **Skills** suggests new skills from workflows you repeat, and each skill's page can **Review with AI** and apply the rewrite. **Models** shows light work that ran on a bigger model than it needed, and its **Routing** tab sets which provider and model each advisor role tries, its small-task models, and lets you add any skill to the advisor team. **Settings → Providers & keys** holds the OpenCode provider and key and the paid fallback key. The **Needs attention** bell lists sessions waiting on your answer or approval, advisor CLIs that need signing in, failed calls and stuck runs. T3 Code is optional. See [mission/README.md](mission/README.md).
@@ -347,14 +370,16 @@ Open http://127.0.0.1:4178. Nothing is written until you press Apply, Save or Ap
 ## 10. Update and uninstall
 
 ```bash
-git pull                 # linked installs pick up skill changes immediately
-python3 install.py       # only needed when a skill was added or removed, or with --copy
-python3 install.py --doctor
+npx agent-team-mission-control@latest           # the sidebar shows "Update skills"; or, in a terminal:
+npx agent-team-mission-control@latest install
+npx agent-team-mission-control doctor
 ```
+
+From a clone: `git pull` (linked installs pick up skill changes immediately), then `python3 install.py` only when a skill was added or removed, or with `--copy`.
 
 Restart the hosts after an update.
 
-To remove everything the installer added, run `python3 install.py --uninstall`. Your own rules and your `models.json` stay.
+To remove everything the installer added, use **Settings → Setup → Remove team workflow**, or run `python3 ~/.agents/agent-team-template/install.py --uninstall` (from a clone: `python3 install.py --uninstall`). Your own rules and your `models.json` stay.
 
 ---
 
