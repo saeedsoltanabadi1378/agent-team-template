@@ -4,6 +4,12 @@ import { makeEvent, validateEvent, ulid } from "./envelope.mjs";
 import { sessionToEvents, projectFor, startedIn } from "./observe.mjs";
 import { ingestObserved } from "./ingest.mjs";
 import { startPlatform, platformEnabled } from "./platform.mjs";
+import { debounce, watchSources, createIngestWorker } from "./watch.mjs";
+import { selectDue, applyBatches, collectBatches } from "./ingest.mjs";
+import { EventEmitter } from "node:events";
+import fs from "node:fs";
+import os from "node:os";
+import { join } from "node:path";
 import { openDb, closeDb } from "../db/open.mjs";
 import { listEvents, listSessions } from "../db/events-store.mjs";
 
@@ -95,8 +101,11 @@ test("ingestObserved stores sessions once and moves its watermark", () => {
     assert.equal(first.sessions, 1);
     assert.equal(first.inserted, 10);
     const later = now + 3 * 36e5; // past the 2-hour active window
+    const settle = ingestObserved(db, { home: "/h", now: later, snap, projects: [] });
+    assert.equal(settle.sessions, 1, "a session read while active is read once more as backlog");
+    assert.equal(settle.inserted, 0);
     const second = ingestObserved(db, { home: "/h", now: later, snap, projects: [] });
-    assert.equal(second.sessions, 0, "watermark skips unchanged, inactive sessions");
+    assert.equal(second.sessions, 0, "then the watermark skips it while it is unchanged");
     const active = ingestObserved(db, { home: "/h", now, snap, projects: [] });
     assert.equal(active.sessions, 1, "recently active sessions are read again");
     assert.equal(active.inserted, 0);
@@ -119,7 +128,7 @@ function call(platform, url, method = "GET") {
 }
 
 test("platform routes are read-only and serve sessions and events", () => {
-  const p = startPlatform({ file: ":memory:", log: () => {}, ingest: (db) => ingestObserved(db, { home: "/h", now: 1700000100000, snap: fakeSnap([entry], { [entry.key]: raw }), projects: [] }), ingestEveryMs: 1e9, pushEveryMs: 1e9 });
+  const p = startPlatform({ file: ":memory:", log: () => {}, ingest: (db) => ingestObserved(db, { home: "/h", now: 1700000100000, snap: fakeSnap([entry], { [entry.key]: raw }), projects: [] }), ingestEveryMs: 1e9, pushEveryMs: 1e9, watch: false });
   try {
     assert.equal(p.projections.error ?? null, null);
     p.runIngest();
@@ -171,7 +180,7 @@ test("a session that fails holds the watermark until it is stored", () => {
 
 test("a stream that is behind catches up across pushes", () => {
   const many = Array.from({ length: 600 }, (_, i) => ({ type: "tool", timestamp: 1700000000000 + i, agentId: "abc", sessionId: "abc", payload: { tool: "Read" } }));
-  const p = startPlatform({ file: ":memory:", log: () => {}, ingest: (db) => ingestObserved(db, { home: "/h", now: 1700000100000, snap: fakeSnap([entry], { [entry.key]: many }), projects: [] }), ingestEveryMs: 1e9, pushEveryMs: 1e9 });
+  const p = startPlatform({ file: ":memory:", log: () => {}, ingest: (db) => ingestObserved(db, { home: "/h", now: 1700000100000, snap: fakeSnap([entry], { [entry.key]: many }), projects: [] }), ingestEveryMs: 1e9, pushEveryMs: 1e9, watch: false });
   try {
     p.runIngest();
     const { res } = call(p, "/api/v1/events/stream?after=0");
@@ -183,4 +192,152 @@ test("a stream that is behind catches up across pushes", () => {
   } finally {
     p.stop();
   }
+});
+
+test("selectDue keeps recently active sessions and drops old history", () => {
+  const now = 1700000000000;
+  const cat = [{ key: "a", t: now - 1e3 }, { key: "b", t: now - 10 * 864e5 }, { key: "c", t: now - 5 * 36e5 }];
+  assert.deepEqual(selectDue(cat, { watermark: now, now }).map((e) => e.key), ["a"]);
+  // Active sessions come first, then the backlog oldest first.
+  assert.deepEqual(selectDue(cat, { watermark: 0, now }).map((e) => [e.key, e.active]), [["a", true], ["c", false]]);
+  const big = Array.from({ length: 30 }, (_, i) => ({ key: "old" + i, t: now - 5 * 36e5 - i }));
+  assert.equal(selectDue([...big, { key: "live", t: now - 10 }], { watermark: 0, now, limit: 5 })[0].key, "live", "a live session is never stuck behind history");
+});
+
+test("debounce runs once after the last call", async () => {
+  let n = 0;
+  const d = debounce(() => n++, 20);
+  d();
+  d();
+  d();
+  await new Promise((r) => setTimeout(r, 60));
+  assert.equal(n, 1);
+});
+
+test("watchSources reports changes from a watched folder and a filtered database file", () => {
+  const calls = [];
+  const handlers = [];
+  const fakeWatch = (dir, opts, cb) => (handlers.push({ dir, opts, cb }), { close() {}, on() {} });
+  const tmp = fs.mkdtempSync(join(os.tmpdir(), "mc-watch-"));
+  try {
+    const w = watchSources("/h", (name) => calls.push(name), { dirs: [["claude", tmp, null], ["t3", tmp, /^statev2\.sqlite/], ["gone", join(tmp, "missing"), null]], watch: fakeWatch });
+    assert.equal(w.count, 2, "missing folders are skipped");
+    assert.equal(handlers[0].opts.recursive, true);
+    handlers[0].cb("change", "a/b.jsonl");
+    handlers[1].cb("change", "other.db");
+    handlers[1].cb("change", "statev2.sqlite-wal");
+    assert.deepEqual(calls, ["claude", "t3"]);
+    w.close();
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("the ingest worker reads an empty home without touching a database", async () => {
+  const tmp = fs.mkdtempSync(join(os.tmpdir(), "mc-home-"));
+  const w = createIngestWorker();
+  try {
+    assert.deepEqual(await w.collect({ home: tmp, watermark: 0, projects: [] }), []);
+  } finally {
+    await w.terminate();
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("history keeps some slots while many sessions are active", () => {
+  const now = 1700000000000;
+  const live = Array.from({ length: 25 }, (_, i) => ({ key: "live" + i, t: now - i }));
+  const old = Array.from({ length: 8 }, (_, i) => ({ key: "old" + i, t: now - 5 * 36e5 - i }));
+  const due = selectDue([...live, ...old], { watermark: 0, now, limit: 20 });
+  assert.equal(due.length, 20);
+  assert.equal(due.filter((d) => !d.active).length, 5);
+});
+
+test("a cut through equal times keeps the watermark below them", () => {
+  const db = openDb({ file: ":memory:" });
+  try {
+    const now = 1700000000000;
+    const t = now - 5 * 36e5;
+    const cat = [{ key: "a", t }, { key: "b", t }, { key: "c", t }];
+    const due = selectDue(cat, { now, limit: 2 });
+    assert.equal(due[1].tieCut, true);
+    applyBatches(db, due.map((d) => ({ ...d, events: [] })), { now });
+    assert.deepEqual(selectDue(cat, { now, watermark: t - 1, limit: 5 }).map((d) => d.key).sort(), ["a", "b", "c"], "the unread one is still due");
+  } finally {
+    closeDb(db);
+  }
+});
+
+test("failures: active ones don't block, backlog ones retry for minutes before giving up", () => {
+  const db = openDb({ file: ":memory:" });
+  try {
+    const now = 1700000000000;
+    const r1 = applyBatches(db, [{ key: "act", t: now, active: true, error: "x" }, { key: "bk", t: now - 1e7, error: "x" }, { key: "ok", t: now - 9e6, events: [] }], { now });
+    assert.deepEqual(r1.failedKeys, ["act", "bk"]);
+    // Still within the retry window after 3 quick failures: the watermark stays put.
+    applyBatches(db, [{ key: "bk", t: now - 1e7, error: "x" }], { now: now + 1000 });
+    applyBatches(db, [{ key: "bk", t: now - 1e7, error: "x" }], { now: now + 2000 });
+    const due = selectDue([{ key: "bk", t: now - 1e7 }], { watermark: 0, now: now + 3000, days: 30 });
+    assert.equal(due.length, 1, "still retried");
+    // After the retry window it gives up and later sessions can move the watermark.
+    const r4 = applyBatches(db, [{ key: "bk", t: now - 1e7, error: "x" }, { key: "ok2", t: now - 8e6, events: [] }], { now: now + 4 * 60e3 });
+    assert.equal(r4.failed, 1);
+  } finally {
+    closeDb(db);
+  }
+});
+
+test("collectBatches skips unchanged sessions when given a memo", () => {
+  const memo = new Map();
+  const snap = () => ({ events: raw });
+  const [first] = collectBatches("/h", [{ key: entry.key, t: 1 }], { snap, memo });
+  const [second] = collectBatches("/h", [{ key: entry.key, t: 1 }], { snap, memo });
+  assert.ok(first.events.length > 0);
+  assert.equal(second.unchanged, true);
+  assert.equal(second.events.length, 0);
+});
+
+test("debounce still fires during a constant stream of changes", async () => {
+  let n = 0;
+  const d = debounce(() => n++, 50, { maxWait: 80 });
+  const start = Date.now();
+  while (Date.now() - start < 200) {
+    d();
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  d.cancel();
+  assert.ok(n >= 1, "fired at least once without a quiet period");
+});
+
+class FakeWorker extends EventEmitter {
+  constructor() {
+    super();
+    FakeWorker.last = this;
+    this.terminated = false;
+  }
+  postMessage(m) {
+    this.lastMessage = m;
+  }
+  terminate() {
+    this.terminated = true;
+    this.emit("exit", 1);
+    return Promise.resolve();
+  }
+}
+
+test("the worker wrapper settles pending calls on stop, timeout and crash", async () => {
+  const w = createIngestWorker({ WorkerImpl: FakeWorker, timeoutMs: 30 });
+  const stopped = w.collect({});
+  await w.terminate();
+  await assert.rejects(stopped, /stopped/);
+  const slow = w.collect({});
+  await assert.rejects(slow, /timed out/);
+  assert.equal(FakeWorker.last.terminated, true);
+  const crash = w.collect({});
+  FakeWorker.last.emit("error", new Error("boom"));
+  await assert.rejects(crash, /boom/);
+  const ok = w.collect({ x: 1 });
+  FakeWorker.last.emit("message", { id: FakeWorker.last.lastMessage.id, batches: [{ key: "k" }] });
+  assert.deepEqual(await ok, [{ key: "k" }], "a new worker replaces the crashed one");
+  await w.terminate();
 });

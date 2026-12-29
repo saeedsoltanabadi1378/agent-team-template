@@ -6,8 +6,9 @@
 //   GET /api/v1/events/stream?after=          Server-Sent Events: new events as they are stored
 import { homedir } from "node:os";
 import { openDb, closeDb, dbInfo } from "../db/open.mjs";
-import { listEvents, listSessions, latestSeq, ensureProjections } from "../db/events-store.mjs";
-import { ingestObserved } from "./ingest.mjs";
+import { listEvents, listSessions, latestSeq, ensureProjections, getMeta } from "../db/events-store.mjs";
+import { applyBatches, registry, WATERMARK } from "./ingest.mjs";
+import { createIngestWorker, watchSources, debounce } from "./watch.mjs";
 
 export const platformEnabled = (env = process.env) => env.MISSION_PLATFORM === "1";
 
@@ -17,7 +18,8 @@ const intOr = (v, d, max) => {
 };
 const idParam = (v) => (typeof v === "string" && /^[\w.:@/+|-]{1,160}$/.test(v) ? v : undefined);
 
-export function startPlatform({ home = homedir(), log = console.log, file, ingestEveryMs = 60e3, pushEveryMs = 1000, ingest = ingestObserved } = {}) {
+// `ingest` (sync, for tests) replaces the worker; `watch: false` turns the folder watchers off.
+export function startPlatform({ home = homedir(), log = console.log, file, ingestEveryMs = 60e3, pushEveryMs = 1000, ingest = null, watch = true, debounceMs = 1500 } = {}) {
   const db = openDb(file ? { file } : {});
   const info = dbInfo(db) || {};
   // Bring the sessions and projects views in step with the log before serving (writer only).
@@ -26,15 +28,42 @@ export function startPlatform({ home = homedir(), log = console.log, file, inges
   if (projections.error) log("Platform: session views may be out of date: " + projections.error);
   const clients = new Set();
 
-  const runIngest = () => {
+  // Reading logs happens in a worker; at most one run at a time, and a change seen while a
+  // run is going schedules exactly one more.
+  const worker = ingest || info.readOnly ? null : createIngestWorker();
+  let running = false;
+  let again = false;
+  let forget = []; // sessions the last run failed to store: the worker re-sends them in full
+  const runIngest = async () => {
     if (info.readOnly) return;
+    if (running) return void (again = true);
+    running = true;
     try {
-      const r = ingest(db, { home });
-      if (r.inserted) log(`Platform: stored ${r.inserted} new event(s) from ${r.sessions} session(s).`);
+      do {
+        again = false;
+        const r = ingest
+          ? ingest(db, { home })
+          : applyBatches(db, await worker.collect({ home, watermark: Number(getMeta(db, WATERMARK) || 0), projects: registry(home), forget }), { now: Date.now() });
+        forget = r.failedKeys || [];
+        if (r.inserted) log(`Platform: stored ${r.inserted} new event(s) from ${r.sessions} session(s).`);
+      } while (again);
     } catch (e) {
       log("Platform: ingest failed: " + (e?.message || e));
+    } finally {
+      running = false;
+    }
+    // A change seen during a failed run is not lost: run once more (only changes set it).
+    if (again && !stopped) {
+      again = false;
+      setTimeout(() => void runIngest(), 1000).unref?.();
     }
   };
+  let stopped = false;
+  const soon = debounce(() => void runIngest(), debounceMs, { maxWait: 3000 });
+  const watchers =
+    watch && !info.readOnly
+      ? watchSources(home, soon, { onError: (name, e) => log(`Platform: can't watch ${name} logs (${e?.code || e?.message || e}); the minute timer still reads them.`) })
+      : { count: 0, close() {} };
   // Each stream keeps its own cursor: a client that is behind (500-row pages, or a full
   // buffer) catches up on later ticks; clients that are up to date get a heartbeat.
   const push = () => {
@@ -55,8 +84,8 @@ export function startPlatform({ home = homedir(), log = console.log, file, inges
       log("Platform: stream push failed: " + (e?.message || e));
     }
   };
-  setTimeout(runIngest, 2000).unref?.();
-  const ingestTimer = setInterval(runIngest, ingestEveryMs);
+  setTimeout(() => void runIngest(), 2000).unref?.();
+  const ingestTimer = setInterval(() => void runIngest(), ingestEveryMs);
   const pushTimer = setInterval(push, pushEveryMs);
   ingestTimer.unref?.();
   pushTimer.unref?.();
@@ -104,11 +133,15 @@ export function startPlatform({ home = homedir(), log = console.log, file, inges
   }
 
   function stop() {
+    stopped = true;
     clearInterval(ingestTimer);
     clearInterval(pushTimer);
+    soon.cancel();
+    watchers.close();
+    worker?.terminate();
     for (const res of clients) res.end();
     clients.clear();
     closeDb(db);
   }
-  return { db, handle, stop, runIngest, push, projections };
+  return { db, handle, stop, runIngest, push, projections, watching: watchers.count };
 }
