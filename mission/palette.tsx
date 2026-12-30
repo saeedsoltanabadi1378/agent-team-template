@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Search } from "lucide-react";
+import { ArrowRight, ChevronRight, FolderGit2, House, Search, Terminal } from "lucide-react";
 import { Modal } from "./shell";
 import { groupCommands, optionDomId, rankCommands } from "./home-data.mjs";
 
@@ -10,6 +10,8 @@ import { groupCommands, optionDomId, rankCommands } from "./home-data.mjs";
 export type Command = { id: string; label: string; group: string; keywords?: string; run: () => void };
 
 const LIMIT = 50;
+// The tile in front of each row, by section (decorative; the label carries the meaning).
+const GROUP_ICONS: Record<string, React.ElementType> = { "Go to": ArrowRight, Actions: Search, Projects: FolderGit2, "Show on Home": House, "Recent sessions": Terminal };
 
 export function CommandPalette({ commands, onClose }: { commands: Command[]; onClose: () => void }) {
   const [query, setQuery] = useState("");
@@ -52,8 +54,8 @@ export function CommandPalette({ commands, onClose }: { commands: Command[]; onC
   let index = 0;
   return (
     <Modal className="palette" aria-label="Search and commands" onClose={onClose}>
-      <label className="search palette-search">
-        <Search aria-hidden="true" />
+      <label className="palette-input">
+        <Search size={18} aria-hidden="true" />
         <input
           autoFocus
           type="text"
@@ -73,6 +75,7 @@ export function CommandPalette({ commands, onClose }: { commands: Command[]; onC
           }}
           onKeyDown={keys}
         />
+        <kbd aria-hidden="true">esc</kbd>
       </label>
       <div ref={list} id="palette-list" className="palette-list" role="listbox" aria-label="Commands">
         {sections.map((s, g) => (
@@ -82,6 +85,7 @@ export function CommandPalette({ commands, onClose }: { commands: Command[]; onC
             </div>
             {s.items.map((c) => {
               const i = index++;
+              const Icon = GROUP_ICONS[c.group] || ChevronRight;
               return (
                 <div
                   key={c.id}
@@ -93,21 +97,33 @@ export function CommandPalette({ commands, onClose }: { commands: Command[]; onC
                   onMouseDown={(e) => e.preventDefault()}
                   onClick={() => choose(c)}
                 >
+                  <span className="palette-icon" aria-hidden="true">
+                    <Icon size={16} />
+                  </span>
                   <span className="palette-label">{c.label}</span>
+                  {i === current && <kbd aria-hidden="true">↵</kbd>}
                 </div>
               );
             })}
           </div>
         ))}
       </div>
-      {!flat.length && <p className="empty-line">No matches for “{query.trim()}”.</p>}
+      {!flat.length && <p className="empty-line palette-empty">No matches for “{query.trim()}”.</p>}
       {/* Always mounted, so screen readers hear the count change as you type. */}
       <p className="sr-only" role="status">
         {flat.length ? `${flat.length} ${flat.length === 1 ? "result" : "results"}` : "No matches"}
       </p>
-      <p className="palette-help muted" aria-hidden="true">
-        <kbd>↑</kbd> <kbd>↓</kbd> to move · <kbd>Enter</kbd> to open · <kbd>Esc</kbd> to close
-      </p>
+      <div className="palette-help" aria-hidden="true">
+        <span>
+          <kbd>↑</kbd> <kbd>↓</kbd> move
+        </span>
+        <span>
+          <kbd>↵</kbd> run
+        </span>
+        <span className="palette-help-end">
+          <kbd>esc</kbd> close
+        </span>
+      </div>
     </Modal>
   );
 }

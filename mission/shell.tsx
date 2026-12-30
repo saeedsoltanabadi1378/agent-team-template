@@ -1,5 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import { Radar, BarChart3, Terminal, Sparkles, Gauge, Wrench, Settings, PanelLeftClose, PanelLeftOpen, FolderGit2, House, Search } from "lucide-react";
+import { BarChart3, Terminal, Sparkles, Gauge, Wrench, Settings, PanelLeftClose, PanelLeftOpen, FolderGit2, House, Search, ChevronDown } from "lucide-react";
 import { InfoTip } from "./kit";
 
 // The app shell pieces: sidebar, page header, modal dialogs and overlay focus handling.
@@ -128,27 +128,46 @@ const PLATFORM_GROUPS = GROUPS.map(([group, items], i) => [group, i === 0 ? [["h
 // The shortcut as this platform writes it, for the Search button.
 const MOD_KEY = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl";
 
+// The brand mark: an accent tile with a rising line.
+function BrandMark() {
+  return (
+    <svg className="brand-mark" width="28" height="28" viewBox="0 0 28 28" aria-hidden="true">
+      <rect width="28" height="28" rx="8" />
+      <path d="M8 18l4-8 4 6 4-4" />
+    </svg>
+  );
+}
+
 // Platform mode: the "Project" select (all projects + registered ones). Used in the sidebar and,
 // where the sidebar has no room for it (icon rail, phones), in the Home page header.
-export function ProjectSelect({ id, project, projects, setProject, selectRef, className }: {
+// A native select dressed as the switcher button (folder icon, name, chevron); `hideLabel`
+// keeps "Project" as its accessible name without showing it (the sidebar).
+export function ProjectSelect({ id, project, projects, setProject, selectRef, className, hideLabel = false }: {
   id: string;
   project: string;
   projects: { id: string; name: string }[];
   setProject: (id: string) => void;
   selectRef?: React.Ref<HTMLSelectElement>;
   className?: string;
+  hideLabel?: boolean;
 }) {
   return (
     <div className={className}>
-      <label htmlFor={id}>Project</label>
-      <select id={id} ref={selectRef} value={projects.some((p) => p.id === project) ? project : ""} onChange={(e) => setProject(e.target.value)}>
-        <option value="">All projects</option>
-        {projects.map((p) => (
-          <option key={p.id} value={p.id}>
-            {p.name}
-          </option>
-        ))}
-      </select>
+      <label htmlFor={id} className={hideLabel ? "sr-only" : undefined}>
+        Project
+      </label>
+      <span className="project-select">
+        <FolderGit2 size={16} aria-hidden="true" />
+        <select id={id} ref={selectRef} value={projects.some((p) => p.id === project) ? project : ""} onChange={(e) => setProject(e.target.value)}>
+          <option value="">All projects</option>
+          {projects.map((p) => (
+            <option key={p.id} value={p.id}>
+              {p.name}
+            </option>
+          ))}
+        </select>
+        <ChevronDown size={14} aria-hidden="true" />
+      </span>
     </div>
   );
 }
@@ -159,16 +178,16 @@ function SearchButton({ rail, openPalette }: { rail: boolean; openPalette: () =>
     <button
       type="button"
       className="sidebar-item sidebar-search"
-      aria-label="Search and commands"
+      aria-label="Search or run commands"
       aria-keyshortcuts="Control+K Meta+K"
       aria-haspopup="dialog"
-      title={rail ? `Search and commands (${MOD_KEY}+K)` : undefined}
+      title={rail ? `Search or run commands (${MOD_KEY}+K)` : undefined}
       onClick={openPalette}
     >
       <Search size={16} aria-hidden="true" />
-      <span className="sidebar-text">Search</span>
+      <span className="sidebar-text">Search or run…</span>
       <kbd className="sidebar-text" aria-hidden="true">
-        {MOD_KEY} K
+        {MOD_KEY === "⌘" ? "⌘K" : "Ctrl K"}
       </kbd>
     </button>
   );
@@ -209,7 +228,7 @@ function ProjectSwitcher({ project, projects, setProject, rail, canToggle, toggl
       </button>
     );
   }
-  return <ProjectSelect id="sidebar-project" className="sidebar-project" project={project} projects={projects} setProject={setProject} selectRef={select} />;
+  return <ProjectSelect id="sidebar-project" className="sidebar-project" hideLabel project={project} projects={projects} setProject={setProject} selectRef={select} />;
 }
 
 export function Sidebar({
@@ -262,7 +281,7 @@ export function Sidebar({
     <aside ref={ref} className="sidebar" aria-label="Sidebar">
       <div className="sidebar-head">
         <button type="button" className="brand-btn" title={rail ? "Mission Control" : undefined} onClick={() => goto(platform ? "home" : "report")}>
-          <Radar size={20} aria-hidden="true" />
+          <BrandMark />
           <span className="sidebar-text">Mission Control</span>
         </button>
         {canToggle && (
@@ -271,8 +290,8 @@ export function Sidebar({
           </button>
         )}
       </div>
-      {platform && <SearchButton rail={rail} openPalette={openPalette} />}
       {platform && <ProjectSwitcher project={project} projects={projects} setProject={setProject} rail={rail} canToggle={canToggle} toggle={toggle} />}
+      {platform && <SearchButton rail={rail} openPalette={openPalette} />}
       <nav className="sidebar-nav" aria-label="Views">
         {(platform ? PLATFORM_GROUPS : GROUPS).map(([group, items]) => (
           <div key={group} className="sidebar-group" role="group" aria-label={group}>

@@ -36,8 +36,8 @@ import {
   ClipboardList,
 } from "lucide-react";
 const COLLAPSED = "mission.sidebarCollapsed";
-// One colour per provider, from the theme tokens.
-const colors = ["var(--orange)", "var(--accent)", "var(--info)", "var(--purple)", "var(--warn)", "var(--text-muted)"];
+// One colour per provider, from the theme tokens (--cat-3: --accent is too close to --purple).
+const colors = ["var(--orange)", "var(--cat-3)", "var(--info)", "var(--purple)", "var(--warn)", "var(--text-muted)"];
 const clock = (t) => new Date(t).toLocaleTimeString("en-GB");
 const duration = (t) =>
   Math.floor(t / 60000) + "m " + Math.floor((t / 1000) % 60) + "s";

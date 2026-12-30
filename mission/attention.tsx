@@ -164,7 +164,7 @@ export function AttentionList({
           <span className="att-actions">
             {x.kind === "check-in" && <CheckIn x={x} review={() => openSession("models/changes/" + encodeURIComponent(x.change))} />}
             {x.session && known.has(x.session) && !only && (
-              <button onClick={() => openSession(x.session)} title="Open this session">
+              <button className="att-open" onClick={() => openSession(x.session)} title="Open this session">
                 <ExternalLink size={14} /> Open
               </button>
             )}

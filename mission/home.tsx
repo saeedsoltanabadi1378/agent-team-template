@@ -189,20 +189,26 @@ export function SessionRows({ rows, running, now, names, aliases, openSession, s
 }
 
 // One project row: registered ones open the project page, seen-only folders are not links.
+// Compact, as in the design: name, running count, then sessions and last activity, and the
+// display path (~/… or the folder name) so same-named folders can be told apart.
 function ProjectRow({ p, now, open }: { p: Project; now: number; open: (id: string) => void }) {
   const body = (
     <>
       <b>
-        <FolderGit2 size={14} aria-hidden="true" /> <span className="home-title">{p.name}</span>
-        {p.running_count > 0 && <span className="badge running">{p.running_count} running</span>}
+        <span className="home-title">{p.name}</span>
+        {p.running_count > 0 && (
+          <span className="home-running">
+            <span aria-hidden="true">●</span> {p.running_count} running
+          </span>
+        )}
         {!p.registered && <span className="badge hollow">Not added</span>}
       </b>
       <small className="muted">
         {plural(p.session_count || 0, "session")}
         {p.last_activity_at != null ? " · last activity " + ago(p.last_activity_at, now) : ""}
       </small>
-      {p.path && (
-        <span className="projects-path" dir="ltr" title={p.path}>
+      {p.path && p.path !== p.name && (
+        <span className="home-path" dir="ltr">
           {p.path}
         </span>
       )}
@@ -277,7 +283,12 @@ export function HomePage({
       <PageHeader
         title="Home"
         subtitle="What needs you, what is running and what happened recently, from the event log."
-        meta={<span>{project ? scoped?.name || "Project" : "All projects"}</span>}
+        meta={
+          <span>
+            {new Date(now).toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" })} ·{" "}
+            {project ? scoped?.name || "Project" : registered.length > 1 ? `All ${registered.length} projects` : "All projects"}
+          </span>
+        }
         actions={
           showProjectSelect || scoped?.registered ? (
             <>
@@ -291,95 +302,109 @@ export function HomePage({
           ) : undefined
         }
       />
-      <div className="home-grid">
-        <Panel title="Needs you" summary={needs.length ? <b>{needs.length}</b> : undefined} aria-label="Needs you">
-          {att.failed && !att.data ? (
-            <p className="notice">Could not check for problems (local server unreachable).</p>
-          ) : !att.data || (project && busy) ? (
-            // Scoped, which items belong to the project is known only once its sessions are.
-            <div className="skeleton-rows" aria-label="Loading">
-              <i />
-              <i />
-            </div>
-          ) : project && !sessions.data ? (
-            <LoadState error={sessions.error} reload={sessions.reload} text="" />
-          ) : needs.length ? (
-            <AttentionList att={scopedAtt} showAll={false} openSession={openSession} known={known} />
-          ) : (
-            <p className="calm-line">
-              <CheckCircle2 size={16} aria-hidden="true" /> Nothing needs you right now.
-            </p>
-          )}
-        </Panel>
-        <Panel title="Running now" summary={running.length ? <b>{running.length}</b> : undefined} aria-label="Running now">
-          {busy ? (
-            <div className="skeleton-rows" aria-label="Loading">
-              <i />
-              <i />
-            </div>
-          ) : !sessions.data ? (
-            <LoadState error={sessions.error} reload={sessions.reload} text="" />
-          ) : running.length ? (
-            <SessionRows rows={running} running now={now} names={names} aliases={aliases} openSession={openSession} showProject={!project} />
-          ) : (
-            <p className="empty-line">Nothing has run in the last 10 minutes.</p>
-          )}
-        </Panel>
-      </div>
-      <Panel title="Recent sessions" aria-label="Recent sessions">
-        {sessions.error && sessions.data && <LoadState error={sessions.error} reload={sessions.reload} text="" />}
-        {busy ? (
-          <div className="skeleton-rows" aria-label="Loading">
-            <i />
-            <i />
-            <i />
+      <div className="home-cols">
+        <div className="home-main">
+          <Panel className="home-card" title="Needs you" summary={needs.length ? <b>{needs.length}</b> : undefined} aria-label="Needs you">
+            {att.failed && !att.data ? (
+              <p className="notice">Could not check for problems (local server unreachable).</p>
+            ) : !att.data || (project && busy) ? (
+              // Scoped, which items belong to the project is known only once its sessions are.
+              <div className="skeleton-rows" aria-label="Loading">
+                <i />
+                <i />
+              </div>
+            ) : project && !sessions.data ? (
+              <LoadState error={sessions.error} reload={sessions.reload} text="" />
+            ) : needs.length ? (
+              <AttentionList att={scopedAtt} showAll={false} openSession={openSession} known={known} />
+            ) : (
+              <p className="calm-line">
+                <CheckCircle2 size={16} aria-hidden="true" /> Nothing needs you right now.
+              </p>
+            )}
+          </Panel>
+          <Panel className="home-card" title="Running now" summary={running.length ? <b>{running.length}</b> : undefined} aria-label="Running now">
+            {busy ? (
+              <div className="skeleton-rows" aria-label="Loading">
+                <i />
+                <i />
+              </div>
+            ) : !sessions.data ? (
+              <LoadState error={sessions.error} reload={sessions.reload} text="" />
+            ) : running.length ? (
+              <SessionRows rows={running} running now={now} names={names} aliases={aliases} openSession={openSession} showProject={!project} />
+            ) : (
+              <p className="empty-line">Nothing has run in the last 10 minutes.</p>
+            )}
+          </Panel>
+          <Panel className="home-card" title="Recent sessions" aria-label="Recent sessions">
+            {sessions.error && sessions.data && <LoadState error={sessions.error} reload={sessions.reload} text="" />}
+            {busy ? (
+              <div className="skeleton-rows" aria-label="Loading">
+                <i />
+                <i />
+                <i />
+              </div>
+            ) : !sessions.data ? (
+              <LoadState error={sessions.error} reload={sessions.reload} text="" />
+            ) : recent.length ? (
+              <SessionRows rows={recent} running={false} now={now} names={names} aliases={aliases} openSession={openSession} showProject={!project} />
+            ) : (
+              <p className="empty-line">
+                <Inbox size={16} aria-hidden="true" />
+                {all.length ? "No other sessions." : project ? "No sessions for this project yet." : "No sessions in the event log yet. They appear here a minute or so after an agent starts."}
+              </p>
+            )}
+          </Panel>
+        </div>
+        {!project && (
+          <div className="home-side">
+            <Panel
+              className="home-card"
+              title="Projects"
+              summary={total ? <b>{total}</b> : undefined}
+              aria-label="Projects"
+              actions={
+                <a className="home-link" href="#projects">
+                  All projects
+                </a>
+              }
+            >
+              {projects.error && <LoadState error={projects.error} reload={projects.reload} text="" />}
+              {!projects.data && !projects.error ? (
+                <div className="skeleton-rows" aria-label="Loading">
+                  <i />
+                  <i />
+                </div>
+              ) : total ? (
+                <>
+                  {split.registered.length > 0 && (
+                    <ul className="projects-list home-projects" aria-label="Your projects">
+                      {split.registered.map((p) => (
+                        <ProjectRow key={p.id} p={p} now={now} open={openProject} />
+                      ))}
+                    </ul>
+                  )}
+                  {split.seen.length > 0 && (
+                    <ul id="home-seen-projects" className="projects-list home-projects home-seen" aria-label="Folders not added as projects">
+                      {split.seen.map((p) => (
+                        <ProjectRow key={p.id} p={p} now={now} open={openProject} />
+                      ))}
+                    </ul>
+                  )}
+                  {(split.more > 0 || showAllSeen) && split.seen.length + split.more > SEEN_LIMIT && (
+                    <button type="button" className="link home-more" aria-expanded={showAllSeen} aria-controls="home-seen-projects" onClick={() => setShowAllSeen(!showAllSeen)}>
+                      {showAllSeen ? "Show fewer" : `Show ${split.more} more`}
+                    </button>
+                  )}
+                </>
+              ) : (
+                <p className="empty-line">No projects yet. Add one on the Projects page.</p>
+              )}
+            </Panel>
           </div>
-        ) : !sessions.data ? (
-          <LoadState error={sessions.error} reload={sessions.reload} text="" />
-        ) : recent.length ? (
-          <SessionRows rows={recent} running={false} now={now} names={names} aliases={aliases} openSession={openSession} showProject={!project} />
-        ) : (
-          <p className="empty-line">
-            <Inbox size={16} aria-hidden="true" />
-            {all.length ? "No other sessions." : project ? "No sessions for this project yet." : "No sessions in the event log yet. They appear here a minute or so after an agent starts."}
-          </p>
         )}
-      </Panel>
-      {!project && (
-        <Panel title="Projects" summary={total ? <b>{total}</b> : undefined} aria-label="Projects">
-          {projects.error && <LoadState error={projects.error} reload={projects.reload} text="" />}
-          {!projects.data && !projects.error ? (
-            <div className="skeleton-rows" aria-label="Loading">
-              <i />
-              <i />
-            </div>
-          ) : total ? (
-            <>
-              {split.registered.length > 0 && (
-                <ul className="projects-list home-projects" aria-label="Your projects">
-                  {split.registered.map((p) => (
-                    <ProjectRow key={p.id} p={p} now={now} open={openProject} />
-                  ))}
-                </ul>
-              )}
-              {split.seen.length > 0 && (
-                <ul id="home-seen-projects" className="projects-list home-projects home-seen" aria-label="Folders not added as projects">
-                  {split.seen.map((p) => (
-                    <ProjectRow key={p.id} p={p} now={now} open={openProject} />
-                  ))}
-                </ul>
-              )}
-              {(split.more > 0 || showAllSeen) && split.seen.length + split.more > SEEN_LIMIT && (
-                <button type="button" className="link home-more" aria-expanded={showAllSeen} aria-controls="home-seen-projects" onClick={() => setShowAllSeen(!showAllSeen)}>
-                  {showAllSeen ? "Show fewer" : `Show ${split.more} more`}
-                </button>
-              )}
-            </>
-          ) : (
-            <p className="empty-line">No projects yet. Add one on the Projects page.</p>
-          )}
-        </Panel>
-      )}
+      </div>
     </div>
   );
 }
