@@ -561,7 +561,7 @@ export function SkillsPage({ openSession, selected, openSkill, openAdvisors }: {
         title="Skills"
         subtitle="Approve a suggestion, or add your own skill."
         actions={
-          <button type="button" className="small" ref={newButton} aria-expanded={adding} aria-controls={adding ? "new-skill-panel" : undefined} onClick={() => setAdding(!adding)}>
+          <button type="button" className="primary-btn" ref={newButton} aria-expanded={adding} aria-controls={adding ? "new-skill-panel" : undefined} onClick={() => setAdding(!adding)}>
             <Plus size={14} aria-hidden="true" /> New skill
           </button>
         }

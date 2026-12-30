@@ -98,7 +98,7 @@ function ProjectList({ open }: { open: (id: string) => void }) {
         title="Projects"
         subtitle="What your agents read in each project."
         actions={
-          <button type="button" className="small" ref={addButton} aria-expanded={adding} aria-controls={adding ? "add-project-panel" : undefined} onClick={() => setAdding(!adding)}>
+          <button type="button" className="primary-btn" ref={addButton} aria-expanded={adding} aria-controls={adding ? "add-project-panel" : undefined} onClick={() => setAdding(!adding)}>
             <Plus size={14} aria-hidden="true" /> Add project
           </button>
         }
@@ -116,7 +116,7 @@ function ProjectList({ open }: { open: (id: string) => void }) {
         <LoadState error={list.error} reload={list.reload} text="Reading projects…" />
       ) : (
         <>
-          <Panel title="Your projects" aria-label="Your projects">
+          <Panel className="panel-flush" title="Your projects" aria-label="Your projects">
             {projects.length ? (
               <ul className="projects-list">
                 {projects.map((p) => (
@@ -140,7 +140,7 @@ function ProjectList({ open }: { open: (id: string) => void }) {
               <p className="empty-line">No projects yet. Add a folder, or pick one your sessions worked in.</p>
             )}
           </Panel>
-          <Panel title="Folders your sessions worked in" aria-label="Folders your sessions worked in">
+          <Panel className="panel-flush" title="Folders your sessions worked in" aria-label="Folders your sessions worked in">
             {error && (
               <p className="idea-error" role="alert">
                 {error}
@@ -209,7 +209,7 @@ function PlatformProjectList({ open }: { open: (id: string) => void }) {
         title="Projects"
         subtitle="What your agents read in each project."
         actions={
-          <button type="button" className="small" ref={addButton} aria-expanded={!!adding && adding.key === "blank"} aria-controls={adding ? "add-project-panel" : undefined} onClick={() => startAdd()}>
+          <button type="button" className="primary-btn" ref={addButton} aria-expanded={!!adding && adding.key === "blank"} aria-controls={adding ? "add-project-panel" : undefined} onClick={() => startAdd()}>
             <Plus size={14} aria-hidden="true" /> Add project
           </button>
         }
@@ -236,7 +236,7 @@ function PlatformProjectList({ open }: { open: (id: string) => void }) {
       ) : (
         <>
           {list.error && <LoadState error={list.error} reload={list.reload} text="" />}
-          <Panel title="Your projects" aria-label="Your projects">
+          <Panel className="panel-flush" title="Your projects" aria-label="Your projects">
             {registered.length ? (
               <ul className="projects-list">
                 {registered.map((p) => (
@@ -244,11 +244,16 @@ function PlatformProjectList({ open }: { open: (id: string) => void }) {
                     <button type="button" data-project-row={p.id} onClick={() => open(p.id)}>
                       <b>
                         <FolderGit2 size={14} aria-hidden="true" /> {p.name}
-                        {p.running_count > 0 && <span className="badge running">{p.running_count} running</span>}
+                        {p.running_count > 0 && (
+                          <span className="run-count">
+                            <span aria-hidden="true">●</span> {p.running_count} running
+                          </span>
+                        )}
                       </b>
                       <small className="muted">{activity(p)}</small>
                       <ChevronRight size={14} className="rtl-flip" aria-hidden="true" />
-                      {p.path && (
+                      {/* A folder outside home has only its name as path: don't repeat the name. */}
+                      {p.path && p.path !== p.name && (
                         <span className="projects-path" dir="ltr" title={p.path}>
                           {p.path}
                         </span>
@@ -261,7 +266,7 @@ function PlatformProjectList({ open }: { open: (id: string) => void }) {
               <p className="empty-line">No projects yet. Add a folder, or one your sessions worked in.</p>
             )}
           </Panel>
-          <Panel title="Folders your sessions worked in" summary={seen.length + more ? <b>{seen.length + more}</b> : undefined} aria-label="Folders your sessions worked in">
+          <Panel className="panel-flush" title="Folders your sessions worked in" summary={seen.length + more ? <b>{seen.length + more}</b> : undefined} aria-label="Folders your sessions worked in">
             {seen.length ? (
               <>
                 <ul id="projects-seen" className="projects-suggestions">
@@ -270,7 +275,11 @@ function PlatformProjectList({ open }: { open: (id: string) => void }) {
                       <span className="projects-seen-name">
                         <b>
                           {p.name} <span className="badge hollow">Not added</span>
-                          {p.running_count > 0 && <span className="badge running">{p.running_count} running</span>}
+                          {p.running_count > 0 && (
+                            <span className="run-count">
+                              <span aria-hidden="true">●</span> {p.running_count} running
+                            </span>
+                          )}
                         </b>
                         <small className="muted">{activity(p)}</small>
                         {p.path && p.path !== p.name && (
@@ -469,7 +478,9 @@ function ProjectView({ id, tab, goto, platform = false, aliases = {}, openSessio
           }
           meta={
             <>
-              <span dir="ltr">{d.path}</span>
+              <span className="mono" dir="ltr">
+                {d.path}
+              </span>
               <span>{d.git ? d.branch || "No branch" : "Not a git repo"}</span>
             </>
           }

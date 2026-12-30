@@ -77,6 +77,8 @@ test("focus ring and form-control borders reach 3:1 on the page", () => {
   expectContrast("--focus", "--bg", 3);
   expectContrast("--control-border", "--bg", 3);
   expectContrast("--control-border", "--surface-1", 3);
+  // The pressed segment's edge against the segmented control's track.
+  expectContrast("--control-border", "--surface-0", 3);
 });
 
 test("status colours reach 4.5:1 as text on the page and on their soft fills", () => {
