@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
-import { CheckCircle2, ChevronRight, FolderGit2, Inbox } from "lucide-react";
+import { CheckCircle2, ChevronRight, FolderGit2, Inbox, Radio } from "lucide-react";
+import { liveHash } from "./live-layout.mjs";
 import { PageHeader, ProjectSelect } from "./shell";
 import { Panel } from "./kit";
 import { AttentionList, useAttention } from "./attention";
@@ -143,7 +144,8 @@ function useNow(everyMs = 30000) {
 }
 
 // Also the project page's Sessions tab (platform mode), with `startedIn` and per-row `running`.
-export function SessionRows({ rows, running, now, names, aliases, openSession, showProject, startedIn = false }: {
+// `watchLive`: running rows also get a "Watch live" link to #live/<id> (next to the row, not in it).
+export function SessionRows({ rows, running, now, names, aliases, openSession, showProject, startedIn = false, watchLive = false }: {
   rows: Session[];
   running: boolean | ((s: Session) => boolean);
   now: number;
@@ -152,6 +154,7 @@ export function SessionRows({ rows, running, now, names, aliases, openSession, s
   openSession: (key: string) => void;
   showProject: boolean;
   startedIn?: boolean; // first meta item: where it was started ("Claude Code") instead of the tool
+  watchLive?: boolean;
 }) {
   return (
     <ul className="projects-list home-sessions">
@@ -161,7 +164,7 @@ export function SessionRows({ rows, running, now, names, aliases, openSession, s
         const live = typeof running === "function" ? running(s) : running;
         const meta = [startedIn ? startedInLabel(s) : s.source_tool, showProject && names.get(s.project_id), plural(s.event_count || 0, "event")].filter(Boolean).join(" · ");
         return (
-          <li key={s.id}>
+          <li key={s.id} className={watchLive && live ? "has-watch" : undefined}>
             <button type="button" onClick={() => openSession(key)} title={title}>
               <b>
                 {live && <i className="dot running" aria-hidden="true" />}
@@ -181,6 +184,11 @@ export function SessionRows({ rows, running, now, names, aliases, openSession, s
               </small>
               <ChevronRight size={14} className="rtl-flip" aria-hidden="true" />
             </button>
+            {watchLive && live && (
+              <a className="watch-live" href={liveHash(s.id)} aria-label={"Watch live: " + title}>
+                <Radio size={14} aria-hidden="true" /> Watch live
+              </a>
+            )}
           </li>
         );
       })}
@@ -332,7 +340,7 @@ export function HomePage({
             ) : !sessions.data ? (
               <LoadState error={sessions.error} reload={sessions.reload} text="" />
             ) : running.length ? (
-              <SessionRows rows={running} running now={now} names={names} aliases={aliases} openSession={openSession} showProject={!project} />
+              <SessionRows rows={running} running now={now} names={names} aliases={aliases} openSession={openSession} showProject={!project} watchLive />
             ) : (
               <p className="empty-line">Nothing has run in the last 10 minutes.</p>
             )}

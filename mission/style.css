@@ -4902,3 +4902,206 @@ dialog.palette .modal-body {
   .palette-list [role="option"][aria-selected="true"] { outline: 2px solid Highlight; outline-offset: -2px; }
   .palette-input input { padding-inline: 6px; border: 1px solid CanvasText; border-radius: var(--radius-sm); }
 }
+
+/* ---------- Live (platform mode): session picker, Graph, Timeline, Lanes, inspector ---------- */
+
+.live-page { display: flex; flex-direction: column; gap: var(--space-4); min-width: 0; }
+.live-page > .page-header { margin-block-end: 0; }
+.live-page ul, .live-page ol { margin: 0; padding: 0; list-style: none; }
+.badge.live-state { display: inline-flex; align-items: center; gap: 6px; padding: 2px 10px; }
+.badge.live-state.finished { color: var(--ok); background: var(--ok-soft); }
+/* Home and project rows: "Watch live" sits beside the row button, never inside it. */
+.projects-list li.has-watch { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+.watch-live { display: inline-flex; align-items: center; gap: 6px; margin-inline-end: 16px; padding: 4px 10px; font-size: var(--text-sm); white-space: nowrap; color: var(--link); text-decoration: none; border: 1px solid var(--border-strong); border-radius: var(--radius-md); }
+.watch-live:hover { color: var(--link-hover); background: var(--surface-2); }
+/* States board: offline / reconnecting, a warn card that keeps the numbers visible. */
+.live-offline { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 12px 14px; color: var(--text); background: var(--warn-soft); border: 1px solid var(--warn-line); border-radius: var(--radius-lg); }
+.live-offline > span:first-child { color: var(--warn); }
+.live-offline > span:nth-child(2) { flex: 1 1 220px; }
+.live-offline b { color: var(--warn); font-weight: 600; }
+.live-offline button.ghost { color: var(--warn); border-color: var(--warn-line); }
+/* Totals: the canvas's inspector number tiles. */
+.live-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(118px, 1fr)); gap: 10px; }
+.live-stat { display: flex; flex-direction: column; gap: 2px; min-width: 0; padding: 12px; background: var(--surface-raised); border: 1px solid var(--surface-3); border-radius: var(--radius-field); }
+.live-stat > span { font-size: var(--text-xs); color: var(--text-muted); }
+.live-stat > b { font-size: var(--text-lg); line-height: 26px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.live-stat.danger { background: var(--danger-soft); border-color: var(--danger-line); }
+.live-stat.danger > b { color: var(--danger); }
+.live-body { display: flex; align-items: flex-start; gap: var(--space-4); min-width: 0; }
+.live-main { flex: 1 1 0; min-width: 0; }
+.live-card .panel-head { flex-wrap: wrap; }
+.live-card .panel-body { padding: 0; }
+.live-card .panel-body > .empty-line { margin: 12px 16px; }
+.live-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 10px 16px 14px; font-size: var(--text-xs); color: var(--text-3); border-block-start: 1px solid var(--border-soft); }
+.live-legend > span { display: inline-flex; align-items: center; gap: 6px; }
+.live-legend-end { flex-grow: 1; justify-content: flex-end; }
+.live-key { display: inline-block; width: 14px; height: 8px; background: var(--control-border); border-radius: var(--radius-sm); }
+.live-key.spawn { height: 2px; background: var(--border-hover); border-radius: 0; }
+.live-key.message { height: 0; background: none; border-block-start: 2px dashed var(--border-hover); border-radius: 0; }
+.live-key.coord { background: var(--accent); }
+.live-key.working { background: var(--info); }
+.live-key.done { background: var(--ok); }
+.live-key.errors { background: transparent; box-shadow: inset 0 0 0 2px var(--danger); }
+/* State dots: filled while working (pulsing unless reduced motion), hollow when idle, ok when done. */
+/* State by shape too: working = filled dot, idle = ring, done = check mark (an svg). */
+.live-dot { display: inline-block; flex: none; width: 8px; height: 8px; border-radius: 50%; }
+.live-dot.working { background: var(--info); }
+.live-dot.idle { background: transparent; box-shadow: inset 0 0 0 1.5px var(--text-muted); }
+svg.live-dot.done { width: 12px; height: 12px; color: var(--ok); background: none; border-radius: 0; }
+.live-state-word { font-weight: 500; color: var(--text-3); }
+.live-state-word.working { color: var(--info); }
+.live-state-word.done { color: var(--ok); }
+@media (prefers-reduced-motion: no-preference) {
+  .live-dot.working { animation: live-pulse 1.6s ease-out infinite; }
+}
+@keyframes live-pulse {
+  from { box-shadow: 0 0 0 0 color-mix(in srgb, var(--info) 60%, transparent); }
+  to { box-shadow: 0 0 0 7px transparent; }
+}
+
+/* Graph: a dotted canvas that scrolls (pans) inside its box; nodes are real buttons over SVG edges. */
+.live-graph-box { max-height: min(70vh, 640px); overflow: auto; background-image: radial-gradient(var(--surface-3) 1px, transparent 1px); background-size: 20px 20px; background-attachment: local; outline: none; }
+.live-graph { position: relative; }
+.live-edges { position: absolute; inset: 0; overflow: visible; pointer-events: none; }
+.live-edge { fill: none; stroke: var(--border-hover); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.live-edge:is(.message, .handoff) { stroke: var(--border-strong); stroke-width: 1.5; stroke-dasharray: 4 5; }
+.live-edge.on { stroke: var(--accent); }
+.live-graph .live-node { position: absolute; display: flex; flex-direction: column; justify-content: center; align-items: stretch; gap: 2px; min-height: 0; padding: 10px 14px; font-size: var(--text-sm); font-weight: 400; line-height: 18px; text-align: start; color: var(--text); background: var(--surface-raised); border: 1px solid var(--border-strong); border-radius: var(--radius-lg); }
+.live-graph .live-node:hover:not(:disabled) { background: var(--surface-2); border-color: var(--border-hover); }
+.live-node-name { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.live-node :is(b, small) { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.live-node b { font-weight: 600; }
+.live-node small { font-size: var(--text-xs); color: var(--text-3); }
+.live-node .live-node-counts { color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.live-graph .live-node.coord { background: var(--surface-2); border-color: var(--accent); }
+.live-node.coord b { color: var(--link); }
+.live-graph .live-node.working { background: var(--info-soft); border-color: var(--info); }
+.live-graph .live-node.placeholder { background: var(--surface-1); border-style: dashed; cursor: default; }
+.live-graph .live-node.selected { box-shadow: 0 0 0 2px var(--accent), 0 0 0 6px var(--accent-soft); }
+
+/* Timeline: newest first, one header per run of steps by the same agent. */
+.live-tl-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 12px 16px; border-block-end: 1px solid var(--border-soft); }
+.live-new { min-height: 28px; }
+.live-select select { min-height: 32px; max-width: 220px; font-size: var(--text-sm); border-radius: var(--radius-md); }
+.live-tl { max-height: min(70vh, 720px); overflow: auto; overflow-anchor: auto; outline: none; }
+.live-tl:focus-visible { box-shadow: inset 0 0 0 2px var(--focus); }
+.live-tl-group + .live-tl-group { border-block-start: 1px solid var(--border-soft); }
+.live-tl-head { position: sticky; top: 0; z-index: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 8px 16px; background: var(--surface-1); }
+.live-tl-head small { font-size: var(--text-xs); color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.live-chip { display: inline-flex; align-items: center; max-width: 100%; min-height: 24px; padding: 0 8px; overflow: hidden; font-size: var(--text-xs); font-weight: 500; white-space: nowrap; text-overflow: ellipsis; color: var(--text-2); background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.live-chip.static { display: inline-block; line-height: 22px; }
+button.live-chip[aria-pressed="true"] { color: var(--text); background: var(--accent-soft); border-color: var(--accent); }
+.live-tl-rows li { display: grid; grid-template-columns: 64px 16px minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 6px 16px; font-size: var(--text-sm); }
+.live-tl-rows li.failed { background: var(--danger-soft); }
+.live-tl-rows time { font: var(--text-xs) var(--font-mono); color: var(--text-muted); }
+.live-tl-label { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--text-2); }
+.live-tl-state { font-size: var(--text-xs); color: var(--text-muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.live-kind { flex: none; color: var(--text-muted); }
+.live-kind.edit { color: var(--ok); }
+.live-kind:is(.message, .turn) { color: var(--link); }
+.live-kind.agent { color: var(--accent); }
+.live-kind:is(.error, .warning) { color: var(--danger); }
+.live-earlier { margin: 12px 16px; }
+.live-window button { min-height: 28px; padding: 0 10px; }
+.live-quiet-toggle { margin-block-start: 10px; font-size: var(--text-sm); }
+.live-lanes-empty { padding-inline-start: 8px; }
+
+/* Lanes: the canvas's "Who worked when" board. Names 180px, then the shared time axis in %. */
+.live-lanes-box { padding: 8px 16px 16px; overflow-x: auto; }
+.live-lanes { position: relative; display: flex; flex-direction: column; min-width: 640px; }
+.live-lane, .live-now-wrap { display: grid; grid-template-columns: 180px minmax(0, 1fr); gap: 16px; align-items: center; }
+.live-lane { min-height: 48px; border-block-start: 1px solid var(--border-soft); border-inline-start: 3px solid transparent; cursor: pointer; }
+.live-lane.quiet { min-height: 32px; }
+.live-lane.quiet .live-track { min-height: 32px; }
+.live-lane.quiet .live-lane-name small { display: none; }
+.live-lane.live-axis { min-height: 24px; border-block-start: 0; cursor: default; font-size: var(--text-xs); color: var(--text-muted); }
+.live-lane.selected { background: var(--selected); border-inline-start-color: var(--accent); }
+.live-lane-name { display: flex; flex-direction: column; min-width: 0; padding-inline-start: 8px; }
+.live-lane-name :is(b, small) { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.live-lane-name b { display: flex; align-items: center; gap: 6px; font-weight: 500; }
+.live-lane-name b > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.live-lane-name small { font-size: var(--text-xs); color: var(--text-muted); }
+.live-track { position: relative; align-self: stretch; min-height: 48px; }
+.live-axis .live-track { min-height: 24px; }
+.live-tick { position: absolute; top: 4px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.live-life { position: absolute; top: 50%; height: 2px; margin-top: -1px; background: var(--border-hover); }
+.live-lanes button.live-span { --span: var(--control-border); position: absolute; top: 50%; min-width: 4px; height: 12px; min-height: 0; margin-top: -6px; padding: 0; background: var(--span); border: 0; border-radius: var(--radius-sm); }
+.live-lanes button.live-span:hover:not(:disabled) { background: var(--span); filter: brightness(1.15); }
+.live-span::before { content: ""; position: absolute; inset: -12px 0; }
+.live-lanes button.live-span.coord { --span: var(--accent); }
+.live-lanes button.live-span.working { --span: var(--info); }
+.live-lanes button.live-span.done { --span: var(--ok); }
+.live-lanes button.live-span.has-errors { box-shadow: 0 0 0 2px var(--danger); }
+.live-lanes button.live-span:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
+.live-tip { position: absolute; top: calc(50% + 12px); z-index: 5; display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; font-size: var(--text-xs); white-space: nowrap; color: var(--text-2); background: var(--surface-overlay); border: 1px solid var(--border-strong); border-radius: var(--radius-md); box-shadow: var(--shadow-md); }
+.live-tip b { color: var(--text); }
+.live-now-wrap { position: absolute; inset: 0; pointer-events: none; }
+.live-now-wrap .live-track { height: 100%; }
+.live-now { position: absolute; top: 0; bottom: 0; width: 2px; margin-inline-start: -1px; background: var(--text); }
+.live-now span { position: absolute; bottom: 2px; inset-inline-end: 6px; font-size: var(--text-2xs); font-style: normal; font-weight: 600; color: var(--text); }
+
+/* Inspector: a panel beside the views; a bottom sheet below 1100px. */
+.live-inspector { position: sticky; top: var(--space-4); flex: 0 0 min(380px, 42%); min-width: 0; max-height: calc(100vh - 32px); overflow: auto; color: var(--text); background: var(--surface-1); border: 1px solid var(--border-soft); border-radius: var(--radius-lg); }
+.live-insp-inner { display: flex; flex-direction: column; gap: 14px; padding: 20px; }
+/* A flex column that scrolls: its rows must not shrink (the tab row would collapse to 0). */
+.live-insp-inner > * { flex-shrink: 0; }
+/* Below 1100px: a modal <dialog> sheet, half the screen; the page gets the same room at its foot
+   so everything can scroll clear of it. */
+dialog.live-inspector.sheet { position: fixed; inset: auto 0 0; width: 100%; max-width: none; height: 50vh; max-height: 50vh; margin: 0; padding: 0; border-color: var(--border-strong); border-radius: var(--radius-lg) var(--radius-lg) 0 0; box-shadow: var(--shadow-lg); }
+dialog.live-inspector.sheet::backdrop { background: var(--scrim); opacity: .35; }
+@media (max-width: 1099.98px) {
+  .live-page.has-inspector { padding-block-end: 50vh; }
+}
+.live-inspector .tabbar { margin-block-end: 0; border-block-end-color: var(--border); }
+.live-insp-head { position: relative; display: flex; flex-direction: column; gap: 6px; padding-inline-end: 36px; }
+.live-insp-head h2 { margin: 0; font-size: var(--text-lg); line-height: 26px; font-weight: 600; overflow-wrap: anywhere; }
+.live-insp-close { position: absolute; top: -6px; inset-inline-end: -6px; }
+.live-insp-label { margin: 0; font-size: var(--text-xs); font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--text-muted); }
+.live-insp-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.live-tag { display: inline-flex; align-items: center; gap: 6px; padding: 2px 8px; font-size: var(--text-xs); color: var(--text-2); background: var(--surface-2); border-radius: var(--radius-sm); }
+.live-tag.working { color: var(--info); background: var(--info-soft); }
+.live-tag.done { color: var(--ok); background: var(--ok-soft); }
+.live-insp-body { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.live-insp-stats { display: grid; grid-template-columns: repeat(auto-fill, minmax(100px, 1fr)); gap: 10px; }
+.live-dl { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 6px 10px; margin: 0; font-size: var(--text-sm); }
+.live-dl dt { color: var(--text-muted); }
+.live-dl dd { min-width: 0; margin: 0; overflow-wrap: anywhere; }
+.live-files { display: flex; flex-direction: column; gap: 8px; }
+.live-files li { display: flex; gap: 8px; min-width: 0; overflow: hidden; font: var(--text-xs) / 18px var(--font-mono); white-space: nowrap; text-overflow: ellipsis; }
+.live-files li b { flex: none; font-weight: 500; color: var(--text); }
+.live-files li span { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--text-muted); }
+.live-files .empty-line { padding: 0; font-size: var(--text-sm); }
+.live-insp-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.live-insp-list { display: flex; flex-direction: column; overflow: hidden; border: 1px solid var(--border); border-radius: var(--radius-field); }
+.live-insp-list li { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; align-items: center; gap: 8px; padding: 9px 12px; font-size: var(--text-sm); }
+.live-insp-list li + li { border-block-start: 1px solid var(--border-soft); }
+.live-insp-list li.failed { background: var(--danger-soft); }
+.live-insp-list code { min-width: 0; overflow: hidden; font: var(--text-xs) var(--font-mono); white-space: nowrap; text-overflow: ellipsis; color: var(--text-2); }
+.live-insp-meta { font-size: var(--text-xs); color: var(--text-3); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.live-insp-note { margin: 0; font-size: var(--text-sm); }
+.live-card .panel-heading { flex-wrap: wrap; row-gap: 2px; }
+.live-card .panel-heading h2 { white-space: nowrap; }
+@media (max-width: 759.98px) {
+  .live-lane, .live-now-wrap { grid-template-columns: 132px minmax(0, 1fr); gap: 10px; }
+  .live-lanes { min-width: 560px; }
+  .live-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .live-tl-rows li { grid-template-columns: 58px 16px minmax(0, 1fr); }
+  .live-tl-state { grid-column: 3; }
+  .live-tl-state:empty { display: none; }
+  .watch-live { margin-inline-end: 12px; padding-inline: 8px; }
+}
+@media (forced-colors: active) {
+  .live-graph .live-node.selected { outline: 3px solid Highlight; outline-offset: 2px; }
+  .live-lane.selected { outline: 2px solid Highlight; outline-offset: -2px; }
+  .live-lanes button.live-span { border: 1px solid ButtonText; }
+  .live-lanes button.live-span.has-errors { border: 2px solid Mark; }
+  button.live-chip[aria-pressed="true"] { outline: 2px solid Highlight; }
+  .live-key { border: 1px solid CanvasText; }
+  /* The dots keep their shapes in system colours. */
+  .live-dot { forced-color-adjust: none; }
+  .live-dot.working { background: CanvasText; }
+  .live-dot.idle { box-shadow: inset 0 0 0 1.5px CanvasText; }
+  svg.live-dot.done { color: CanvasText; }
+  .live-edge { stroke: GrayText; }
+  .live-edge.on, .live-now { stroke: Highlight; background: Highlight; }
+}

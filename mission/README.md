@@ -37,6 +37,30 @@ On a machine without the team skills, the first visit opens **Set up** (`#setup`
 
 From a checkout of this repository: `npm --prefix mission ci`, then `npm --prefix mission start` (PowerShell 5 users can run the two commands separately). Visit http://127.0.0.1:4178. `npm --prefix mission run report` prints the report card. The running dashboard needs no network service or agent credentials; it only sends anything if you set up phone or webhook notifications.
 
+## Platform mode (preview)
+
+Platform mode is the start of Mission Control as an agent platform: one event log of every session, shown as it happens. It is off unless you start with `MISSION_PLATFORM=1`:
+
+```bash
+MISSION_PLATFORM=1 npx agent-team-mission-control          # PowerShell: $env:MISSION_PLATFORM="1"; npx agent-team-mission-control
+```
+
+What it adds:
+
+- **Event log:** one local SQLite file, `~/.config/agent-team/mission.db` (`node:sqlite`, no extra packages). Sessions from Claude Code (including each subagent's own transcript), Codex, Gemini CLI, OpenCode and T3 are turned into the same event types. Folder and database watchers plus a background worker keep it about a second behind; recently active sessions are read first.
+- **Home** (`#home`, the start page in platform mode): what needs you, what is running, recent sessions and all projects. A project switcher sits in the sidebar, and **Ctrl+K** (⌘K on a Mac) opens the command palette.
+- **Projects:** your registered projects and the folders your sessions worked in, each with **Add as project**. A project page has **Sessions** and **Knowledge** tabs; history from before you registered a folder is kept with it (exact folder name, and the same path when known).
+- **Agents in a session:** every subagent appears with its type, its task description and who started it, including nested subagents.
+
+Privacy and data:
+
+- Message text is not stored. Paths are kept in display form (`~/…` or the folder name). Secrets that match the usual key patterns are redacted.
+- Nothing leaves the machine. There is no telemetry.
+- Retention limits (message text 30 days, detail events 180 days) are planned and not enforced yet. Any deletion Mission Control makes is recorded in the log as counts only (`retention.applied`).
+- To start over, stop Mission Control and delete `~/.config/agent-team/mission.db*`; it is rebuilt from your logs on the next start (recent sessions first).
+
+Read-only API (GET only, same host and origin checks as the dashboard): `/api/v1/projects`, `/api/v1/sessions?project=`, `/api/v1/events?session=&after=`, `/api/v1/steps?session=` (one session as compact steps, newest 50,000) and `/api/v1/events/stream` (server-sent events; reconnect with `?after=<seq>`). The event format is described in `docs/platform/adr-001-event-schema.md`.
+
 ## Layout
 
 Mission Control has five main views and three tabs on each session. It uses a dark-only analytics layout with slate surfaces, quiet borders, system fonts and CSS tokens. No fonts or runtime packages are downloaded.
@@ -338,7 +362,7 @@ POSTs take `Content-Type: application/json` and the page's own Origin, like the 
 - OpenCode 2.5.1 reads ~/.local/share/opencode/opencode.db session_message and session_v2 in read-only mode. Input plus output tokens and cost come from session totals. No calls to its generation API.
 - T3 reads ~/.t3/userdata/statev2.sqlite v2 projections for recent runs, items, workspace basename and explicit handoffs. T3 thread IDs identify sessions and run IDs identify tasks. Schemas may change across versions.
 
-GET /events returns the session catalog. GET /events?session=KEY streams snapshots over SSE every two seconds when changed. Events include provider, agentId, sessionId, timestamp (epoch ms), type, status, nullable taskId and parentAgentId, payload and optional usage or links. History comes directly from local stores. No new activity database, hooks or provider configuration changes. The dashboard writes files only when you approve a skill suggestion, save advisor routes, apply a recommended model change, add a learned rule, apply an instruction or AI recommendation, apply a skill review, apply a Projects change (profile, pointer, topic, note or promotion), save a provider key, route around a usage limit (and restore it), or change Settings. It runs a CLI only when you press **Ask AI for better ideas**, **Analyze with AI** (Report or a project's Knowledge tab) or **Review with AI**, plus the read-only `advisor.py --routing-json` for the Routing tab, read-only `git log` / `git rev-list` for outcomes, and the system notifier for desktop notifications. It sends something off the machine only to the ntfy or webhook URL you set. Keep the listener local. Host and origin checks restrict browser access, but other processes on your machine can read it. Message and reasoning bodies, raw command lines, arguments and outputs are withheld, except your own correction messages once you turn on **Learn from my corrections**. Identifiers, tool/model names and file/project basenames are filtered metadata and may still be sensitive.
+GET /events returns the session catalog. GET /events?session=KEY streams snapshots over SSE every two seconds when changed. Events include provider, agentId, sessionId, timestamp (epoch ms), type, status, nullable taskId and parentAgentId, payload and optional usage or links. History comes directly from local stores. No hooks or provider configuration changes, and no activity database unless platform mode is on (see above). The dashboard writes files only when you approve a skill suggestion, save advisor routes, apply a recommended model change, add a learned rule, apply an instruction or AI recommendation, apply a skill review, apply a Projects change (profile, pointer, topic, note or promotion), save a provider key, route around a usage limit (and restore it), or change Settings. It runs a CLI only when you press **Ask AI for better ideas**, **Analyze with AI** (Report or a project's Knowledge tab) or **Review with AI**, plus the read-only `advisor.py --routing-json` for the Routing tab, read-only `git log` / `git rev-list` for outcomes, and the system notifier for desktop notifications. It sends something off the machine only to the ntfy or webhook URL you set. Keep the listener local. Host and origin checks restrict browser access, but other processes on your machine can read it. Message and reasoning bodies, raw command lines, arguments and outputs are withheld, except your own correction messages once you turn on **Learn from my corrections**. Identifiers, tool/model names and file/project basenames are filtered metadata and may still be sensitive.
 
 ## Interpretation
 

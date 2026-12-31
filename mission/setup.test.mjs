@@ -5,6 +5,7 @@ import fs from "node:fs";
 import http from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { monitorItems, liveViewFor } from "./live-layout.mjs";
 import {
   CLIS,
   readStatus,
@@ -235,6 +236,18 @@ function fakePy(home) {
     find: (n) => (n.startsWith("python") || n === "py" ? pyBin : null),
   };
 }
+
+test("platform off: no Live item in the sidebar, and #live falls back to Home (the Report)", () => {
+  assert.deepEqual(monitorItems(false), ["report", "sessions"], "Home and Live are platform-only");
+  assert.deepEqual(monitorItems(true), ["home", "live", "report", "sessions"], "Live right after Home");
+  // Each key on its own: what it shows with platform off, on, and before /settings answers.
+  for (const key of ["live", "live/obs-abc", "live/obs-T3%3Aa?view=lanes"]) {
+    assert.equal(liveViewFor(key, false), "report", key + " with platform off shows Home's fallback, the Report");
+    assert.equal(liveViewFor(key, true), "live", key + " with platform on shows Live");
+    assert.equal(liveViewFor(key, null), "wait", key + " waits for /settings");
+  }
+  for (const key of ["obs-abc", "home", "lively", "report"]) assert.equal(liveViewFor(key, true), null, key + " is not a Live route");
+});
 
 test("templateSource resolves clone over bundled, bundled when no clone, and null when neither exists", () => {
   const base = fs.mkdtempSync(join(tmpdir(), "mission-src-"));

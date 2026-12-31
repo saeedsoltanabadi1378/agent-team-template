@@ -45,7 +45,7 @@ export function ProjectSessions({ id, aliases, openSession }: { id: string; alia
         )
       ) : rows.length ? (
         <div className="home-page">
-          <SessionRows rows={rows} running={(s) => isRunning(s, now)} now={now} names={NO_NAMES} aliases={aliases} openSession={openSession} showProject={false} startedIn />
+          <SessionRows rows={rows} running={(s) => isRunning(s, now)} now={now} names={NO_NAMES} aliases={aliases} openSession={openSession} showProject={false} startedIn watchLive />
         </div>
       ) : (
         <p className="empty-line">

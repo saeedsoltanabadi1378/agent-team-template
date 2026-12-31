@@ -1,6 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import { BarChart3, Terminal, Sparkles, Gauge, Wrench, Settings, PanelLeftClose, PanelLeftOpen, FolderGit2, House, Search, ChevronDown } from "lucide-react";
+import { Activity, BarChart3, Terminal, Sparkles, Gauge, Wrench, Settings, PanelLeftClose, PanelLeftOpen, FolderGit2, House, Search, ChevronDown } from "lucide-react";
 import { InfoTip } from "./kit";
+import { monitorItems } from "./live-layout.mjs";
 
 // The app shell pieces: sidebar, page header, modal dialogs and overlay focus handling.
 
@@ -105,14 +106,15 @@ export function PageHeader({
   );
 }
 
-const GROUPS = [
-  [
-    "Monitor",
-    [
-      ["report", "Report", BarChart3],
-      ["sessions", "Sessions", Terminal],
-    ],
-  ],
+// Monitor items by id; which ones show comes from monitorItems() (Home and Live: platform only).
+const MONITOR: Record<string, readonly [string, React.ElementType]> = {
+  home: ["Home", House],
+  live: ["Live", Activity], // the canvas's pulse line
+  report: ["Report", BarChart3],
+  sessions: ["Sessions", Terminal],
+};
+const monitor = (platform: boolean) => monitorItems(platform).map((id) => [id, ...MONITOR[id]] as const);
+const OTHER_GROUPS = [
   ["Workspace", [["projects", "Projects", FolderGit2]]],
   [
     "Optimize",
@@ -122,8 +124,9 @@ const GROUPS = [
     ],
   ],
 ] as const;
-// Platform mode: Home leads the Monitor group.
-const PLATFORM_GROUPS = GROUPS.map(([group, items], i) => [group, i === 0 ? [["home", "Home", House], ...items] : items] as const);
+const GROUPS = [["Monitor", monitor(false)], ...OTHER_GROUPS] as const;
+// Platform mode: Home and Live lead the Monitor group.
+const PLATFORM_GROUPS = [["Monitor", monitor(true)], ...OTHER_GROUPS] as const;
 
 // The shortcut as this platform writes it, for the Search button.
 const MOD_KEY = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl";

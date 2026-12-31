@@ -11,7 +11,9 @@ import { KpiTile } from "./kit";
 import { SetupPage } from "./setup";
 import { WorkflowPanel } from "./workflow";
 import { HomePage, useProjects } from "./home";
-import { resolveScope } from "./home-data.mjs";
+import { resolveScope, projectNames } from "./home-data.mjs";
+import { LivePage } from "./live";
+import { liveViewFor, liveHash, liveSessionId } from "./live-layout.mjs";
 import { CommandPalette, type Command } from "./palette";
 import { Sidebar, PageHeader, ShellLead, Modal, useMedia, useOverlay } from "./shell";
 import React, { useEffect, useState } from "react";
@@ -34,6 +36,7 @@ import {
   ChevronRight,
   PanelLeftOpen,
   ClipboardList,
+  Radio,
 } from "lucide-react";
 const COLLAPSED = "mission.sidebarCollapsed";
 // One colour per provider, from the theme tokens (--cat-3: --accent is too close to --purple).
@@ -438,10 +441,19 @@ function App() {
   const [paletteOpen, showPalette] = useState(false);
   const searchBox = React.useRef(null);
   // #home is Home only once /settings says platform mode; until then, or with it off, the Report.
-  const view = key === "home" ? (platform === true ? "home" : "report") : key === "setup" ? "setup" : key === "report" ? "report" : key === "models" || key.startsWith("models/") ? "models" : key === "skills" || key.startsWith("skill:") ? "skills" : key === "projects" || key.startsWith("project:") ? "projects" : "sessions";
+  // #live and #live/<id> (platform mode): the Live page; with it off, Home's fallback (the Report).
+  const liveFor = liveViewFor(key, platform); // null: not a Live route
+  const isLive = liveFor !== null;
+  const view = isLive ? (liveFor === "wait" ? "live-wait" : liveFor) : key === "home" ? (platform === true ? "home" : "report") : key === "setup" ? "setup" : key === "report" ? "report" : key === "models" || key.startsWith("models/") ? "models" : key === "skills" || key.startsWith("skill:") ? "skills" : key === "projects" || key.startsWith("project:") ? "projects" : "sessions";
   useEffect(() => {
     if (view === "sessions" && key) localStorage.setItem("mission.lastSession", key);
   }, [key]);
+  useEffect(() => {
+    if (isLive && platform === false) {
+      history.replaceState(null, "", "#home");
+      choose("home");
+    }
+  }, [isLive, platform]);
   const [, modelsTab, changeId] = view === "models" ? key.split("/") : [];
   useEffect(() => {
     if (hasAdvisors === false && key === "models/routing") {
@@ -568,6 +580,7 @@ function App() {
   const goto = (v) => {
     findSession("");
     if (v === "home") location.hash = "home";
+    else if (v === "live") location.hash = "live";
     else if (v === "report") location.hash = "report";
     else if (v === "setup") location.hash = "setup";
     else if (v === "skills") location.hash = "skills";
@@ -664,6 +677,7 @@ function App() {
     ? [
         ...[
           ["home", "Home"],
+          ["live", "Live"],
           ["report", "Report"],
           ["sessions", "Sessions"],
           ["projects", "Projects"],
@@ -786,6 +800,13 @@ function App() {
         <ShellLead.Provider value={listTrigger}>
         <AttentionBanner att={att} openSession={openSession} known={known} />
         {view === "home" && platformOn && <HomePage project={scope} projects={projects} registered={registered} setProject={setProject} showProjectSelect={rail} att={att} known={known} aliases={aliases} openSession={openSession} />}
+        {view === "live" && platformOn && <LivePage route={key} names={projectNames(projects.data || [])} aliases={aliases} openSession={openSession} />}
+        {view === "live-wait" && (
+          <div className="skeleton" aria-label="Loading" role="status">
+            <i className="s-strip" />
+            <i className="s-card" />
+          </div>
+        )}
         {view === "skills" && (
           <SkillsPage
             openSession={openSession}
@@ -820,9 +841,17 @@ function App() {
               badge={status && <span className={"badge " + status}>{STATE_LABEL[status]}</span>}
               actions={
                 current && (
-                  <button type="button" className="ghost small" onClick={renameSession}>
-                    <Pencil size={14} aria-hidden="true" /> Rename
-                  </button>
+                  <>
+                    {/* Platform mode: the same session on the Live page (event-log id from the key). */}
+                    {platformOn && (
+                      <button type="button" className="ghost small" onClick={() => (location.hash = liveHash(liveSessionId(key)).slice(1))}>
+                        <Radio size={14} aria-hidden="true" /> Watch live
+                      </button>
+                    )}
+                    <button type="button" className="ghost small" onClick={renameSession}>
+                      <Pencil size={14} aria-hidden="true" /> Rename
+                    </button>
+                  </>
                 )
               }
               meta={
