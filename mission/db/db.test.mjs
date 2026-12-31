@@ -648,3 +648,86 @@ test("listSessions: an invalid single project id returns nothing, not every sess
   assert.deepEqual(listSessions(db, { projects: ["prj a", "p".repeat(129)] }), []);
   closeDb(db);
 });
+
+test("agent.spawned / agent.ended only touch their session; live and rebuild agree", () => {
+  const db = mem();
+  const child = { type: "Explore", instance: "obs-agent_abc" };
+  const r = appendEvents(db, [
+    ev("session.started", { ref: "k|session", data: { title: "T", projectName: "alpha" } }),
+    ev("agent.spawned", { ts: T0 + 1000, ref: "k|spawn|abc", agent: child, data: { parentInstance: "obs-main", label: "find the bug", engine: null, model: null, size: null, auth: null } }),
+    ev("tool.call", { ts: T0 + 1500, ref: "k|sub|1", agent: child, data: { tool: "Read" } }),
+    ev("agent.ended", { ts: T0 + 2000, ref: "k|sub|end", agent: child, data: { outcome: "done" } }),
+    // An agent event for a session never started creates a placeholder, as any event does.
+    ev("agent.spawned", { session: "ses_x", ts: T0 + 3000, ref: "x|spawn", agent: child, data: { parentInstance: null } }),
+  ]);
+  assert.deepEqual([r.inserted, r.projectionFailed, r.rejected], [5, 0, 0]);
+  assert.equal(getMeta(db, "projection_dirty"), null);
+  const s = listSessions(db, { project: "prj_a" }).find((x) => x.id === "ses_1");
+  assert.deepEqual([s.event_count, s.last_event_at, s.ended_at, s.outcome], [4, T0 + 2000, null, null], "agent.ended does not end the session");
+  assert.equal(one(db, "SELECT count(*) FROM agent_instances"), 0, "instances are not projected in this slice");
+  const live = db.prepare("SELECT * FROM sessions ORDER BY id").all();
+  rebuildProjections(db);
+  assert.deepEqual(db.prepare("SELECT * FROM sessions ORDER BY id").all(), live);
+  assert.deepEqual(ensureProjections(db), { rebuilt: false, caughtUp: 0, reason: null, readOnly: false, error: null });
+  closeDb(db);
+});
+
+test("sessionWindow finds where the newest n events start, using the index backwards", async () => {
+  const { sessionWindow } = await import("./events-store.mjs");
+  const db = mem();
+  appendEvents(db, [3, 1, 2, 2, 5].map((k, i) => ev("message", { ts: T0 + k * 1000, ref: "w" + i })));
+  // (ts, seq) order: seq2(1s) seq3(2s) seq4(2s) seq1(3s) seq5(5s)
+  assert.deepEqual(sessionWindow(db, "ses_1", 3), { start: { ts: T0 + 2000, seq: 4 }, truncated: true });
+  assert.deepEqual(sessionWindow(db, "ses_1", 5), { start: { ts: T0 + 1000, seq: 2 }, truncated: false });
+  assert.deepEqual(sessionWindow(db, "ses_1", 6), { start: null, truncated: false });
+  assert.deepEqual(sessionWindow(db, "ses_none", 1), { start: null, truncated: false });
+  const w = sessionWindow(db, "ses_1", 3);
+  assert.deepEqual(listEvents(db, { session: "ses_1", order: "ts", afterTs: w.start.ts, afterTsSeq: w.start.seq - 1 }).map((e) => e.seq), [4, 1, 5]);
+  const plan = db.prepare("EXPLAIN QUERY PLAN SELECT ts, seq FROM events WHERE session_id = ? ORDER BY ts DESC, seq DESC LIMIT 2 OFFSET ?").all("ses_1", 2).map((r) => r.detail).join(" | ");
+  assert.match(plan, /COVERING INDEX ix_events_session/);
+  assert.doesNotMatch(plan, /TEMP B-TREE/);
+  closeDb(db);
+});
+
+test("forgetSessions deletes sessions, records retention.applied in the system scope, nests in a transaction", async () => {
+  const { forgetSessions } = await import("./retention.mjs");
+  const db = mem();
+  appendEvents(db, [ev("session.started", { session: "keep", ref: "k" }), ev("message", { session: "gone", ref: "g1" }), ev("message", { session: "gone", ref: "g2" })]);
+  assert.deepEqual(forgetSessions(db, []), { sessions: 0, deleted: 0 });
+  assert.deepEqual(forgetSessions(db, ["nope"]), { sessions: 0, deleted: 0 });
+  assert.equal(getMeta(db, "projection_dirty"), null, "nothing removed, nothing dirty");
+  // Inside a caller's transaction: a rollback undoes the deletion and its record together.
+  db.exec("BEGIN IMMEDIATE");
+  assert.deepEqual(forgetSessions(db, ["gone", "gone"], { reason: "test" }), { sessions: 1, deleted: 2 });
+  db.exec("ROLLBACK");
+  assert.equal(listEvents(db, { session: "gone" }).length, 2);
+  assert.equal(listEvents(db, { session: "mc-system" }).length, 0);
+  // On its own.
+  assert.deepEqual(forgetSessions(db, ["gone"], { reason: "test" }), { sessions: 1, deleted: 2 });
+  const [note] = listEvents(db, { session: "mc-system" });
+  assert.deepEqual([note.type, note.project, note.source.kind, note.data], ["retention.applied", "mc-system", "mc", { kind: "sessions", reason: "test", sessions: 1, deleted: 2 }]);
+  assert.equal(getMeta(db, "projection_dirty"), "1");
+  assert.deepEqual(listSessions(db).map((s) => s.id), ["keep"], "the system record adds no session");
+  assert.equal(one(db, "SELECT count(*) FROM projects WHERE id = 'mc-system'"), 0);
+  rebuildProjections(db);
+  assert.deepEqual(listSessions(db).map((s) => s.id), ["keep"]);
+  assert.equal(one(db, "SELECT count(*) FROM projects WHERE id = 'mc-system'"), 0);
+  closeDb(db);
+});
+
+test("appendEvents inside a caller's transaction: a failure rolls back only its savepoint", () => {
+  const db = mem();
+  // A non-constraint error (malformed JSON in a trigger) is thrown, not counted as rejected.
+  db.exec("CREATE TRIGGER boom BEFORE INSERT ON events WHEN NEW.type = 'x-test.boom' BEGIN SELECT json('{'); END");
+  db.exec("BEGIN IMMEDIATE");
+  setMeta(db, "outer", "kept");
+  assert.throws(() => appendEvents(db, [ev("message", { ref: "a" }), ev("x-test.boom", { ref: "b" })]), /malformed JSON/);
+  assert.equal(db.isTransaction, true, "the caller's transaction is still open");
+  assert.equal(latestSeq(db), 0, "the batch's first event was rolled back with its savepoint");
+  assert.equal(appendEvents(db, ev("message", { ref: "c" })).inserted, 1, "the transaction is still usable");
+  db.exec("COMMIT");
+  assert.equal(getMeta(db, "outer"), "kept");
+  assert.deepEqual(listEvents(db).map((e) => e.source.ref), ["c"]);
+  assert.equal(getMeta(db, "projection_seq"), "1");
+  closeDb(db);
+});

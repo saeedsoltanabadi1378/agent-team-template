@@ -8,10 +8,11 @@
 //   GET /api/v1/events/stream?after=          Server-Sent Events: new events as they are stored
 import { homedir } from "node:os";
 import { openDb, closeDb, dbInfo } from "../db/open.mjs";
-import { listEvents, listSessions, listProjects, latestSeq, ensureProjections, getMeta } from "../db/events-store.mjs";
-import { applyBatches, registry, WATERMARK } from "./ingest.mjs";
+import { listEvents, listSessions, listProjects, latestSeq, ensureProjections, getMeta, sessionWindow } from "../db/events-store.mjs";
+import { applyBatches, registry, upgradeObserver, cleanupPhantoms, WATERMARK } from "./ingest.mjs";
 import { createIngestWorker, watchSources, debounce } from "./watch.mjs";
 import { displayPath } from "./observe.mjs";
+import { toStep } from "./views.mjs";
 
 export const platformEnabled = (env = process.env) => env.MISSION_PLATFORM === "1";
 
@@ -19,12 +20,30 @@ const intOr = (v, d, max) => {
   const n = Number.parseInt(v ?? "", 10);
   return Number.isFinite(n) && n >= 0 ? Math.min(n, max) : d;
 };
+const STEP_PAGE = 2000;
+const MAX_STEPS = 50000;
 const idParam = (v) => (typeof v === "string" && /^[\w.:@/+|-]{1,128}$/.test(v) ? v : undefined);
 
 // `ingest` (sync, for tests) replaces the worker; `watch: false` turns the folder watchers off.
-export function startPlatform({ home = homedir(), log = console.log, file, ingestEveryMs = 60e3, pushEveryMs = 1000, ingest = null, watch = true, debounceMs = 1500 } = {}) {
+// `stepPage` / `maxSteps` are test hooks for the /api/v1/steps paging; `phantomEveryMs` /
+// `phantomTries` pace the phantom-session cleanup after ingest runs.
+export function startPlatform({ home = homedir(), log = console.log, file, ingestEveryMs = 60e3, pushEveryMs = 1000, ingest = null, watch = true, debounceMs = 1500, stepPage = STEP_PAGE, maxSteps = MAX_STEPS, phantomEveryMs = 5 * 60e3, phantomTries = 12 } = {}) {
   const db = openDb(file ? { file } : {});
   const info = dbInfo(db) || {};
+  // Before the first ingest (writer only): re-read recent history after an observer upgrade,
+  // and remove sessions an older observer stored by mistake. It runs before ensureProjections
+  // so a cleanup's rebuild (it marks the projections dirty) happens right away.
+  let observer = null;
+  if (!info.readOnly) {
+    try {
+      observer = upgradeObserver(db, { home });
+      if (observer.reset) log(`Platform: re-reading recent sessions for the updated observer (v${observer.from} to v${observer.to}).`);
+      if (observer.removed) log(`Platform: removed ${observer.removed} subagent transcript(s) stored as sessions of their own (${observer.deleted} event(s)).`);
+      if (observer.cleanupError) log("Platform: subagent session cleanup failed, will retry: " + observer.cleanupError);
+    } catch (e) {
+      log("Platform: observer upgrade check failed: " + (e?.message || e));
+    }
+  }
   // Bring the sessions and projects views in step with the log before serving (writer only).
   const projections = info.readOnly ? { readOnly: true } : ensureProjections(db);
   if (projections.rebuilt) log(`Platform: rebuilt the session views (${projections.reason}).`);
@@ -37,6 +56,28 @@ export function startPlatform({ home = homedir(), log = console.log, file, inges
   let running = false;
   let again = false;
   let forget = []; // sessions the last run failed to store: the worker re-sends them in full
+  // Phantom subagent sessions are removed only once their parent has been re-read (see
+  // cleanupPhantoms), which happens over the first ingest runs after an upgrade. So while some
+  // are pending, sweep again after runs that stored events: at most every phantomEveryMs and
+  // phantomTries times per start (parents older than the re-read window never qualify).
+  const sweep = { pending: observer ? observer.pending || (observer.cleanupError ? 1 : 0) : 0, tries: 0, last: 0, stored: false };
+  const sweepPhantoms = () => {
+    if (!sweep.pending || !sweep.stored || sweep.tries >= phantomTries || Date.now() - sweep.last < phantomEveryMs) return;
+    sweep.tries++;
+    sweep.last = Date.now();
+    sweep.stored = false;
+    try {
+      const r = cleanupPhantoms(db, { home });
+      sweep.pending = r.pending;
+      if (r.removed) {
+        log(`Platform: removed ${r.removed} subagent transcript(s) stored as sessions of their own (${r.deleted} event(s)).`);
+        const p = ensureProjections(db);
+        if (p.error) log("Platform: session views may be out of date: " + p.error);
+      }
+    } catch (e) {
+      log("Platform: subagent session cleanup failed, will retry: " + (e?.message || e));
+    }
+  };
   const runIngest = async () => {
     if (info.readOnly) return;
     if (running) return void (again = true);
@@ -49,7 +90,9 @@ export function startPlatform({ home = homedir(), log = console.log, file, inges
           : applyBatches(db, await worker.collect({ home, watermark: Number(getMeta(db, WATERMARK) || 0), projects: registry(home), forget }), { now: Date.now() });
         forget = r.failedKeys || [];
         if (r.inserted) log(`Platform: stored ${r.inserted} new event(s) from ${r.sessions} session(s).`);
+        if (r.inserted) sweep.stored = true;
       } while (again);
+      sweepPhantoms();
     } catch (e) {
       log("Platform: ingest failed: " + (e?.message || e));
     } finally {
@@ -182,6 +225,36 @@ export function startPlatform({ home = homedir(), log = console.log, file, inges
           }),
           true
         );
+      if (path === "/api/v1/steps") {
+        // One session's events as compact steps (events/views.mjs), oldest first, for the Live
+        // page and Replay. `tailFrom` is the log position read before paging: follow the stream
+        // from there (steps carry ids, so an event seen twice is dropped by the view).
+        // A session longer than maxSteps returns its NEWEST maxSteps events (Live needs the
+        // recent end), still oldest first, with truncated: true. The handler is synchronous on
+        // the writer's thread, so no event is stored between the window lookup and the paging.
+        const session = idParam(q.get("session"));
+        if (!session) return json(res, 400, { error: "session required" }), true;
+        const tailFrom = latestSeq(db);
+        const steps = [];
+        const win = sessionWindow(db, session, maxSteps);
+        const truncated = win.truncated;
+        // Start at the window's first event (inclusive: seq - 1 under the (ts, seq) > cursor).
+        let cursor = truncated ? { ts: win.start.ts, seq: win.start.seq - 1 } : null;
+        let read = 0;
+        while (read < maxSteps) {
+          const limit = Math.min(stepPage, maxSteps - read); // exact cap: never past maxSteps
+          const page = listEvents(db, { session, order: "ts", limit, ...(cursor ? { afterTs: cursor.ts, afterTsSeq: cursor.seq } : {}) });
+          read += page.length;
+          for (const e of page) {
+            const st = toStep(e);
+            if (st) steps.push(st);
+          }
+          if (page.length < limit) break;
+          const last = page[page.length - 1];
+          cursor = { ts: last.ts, seq: last.seq };
+        }
+        return json(res, 200, { session, steps, tailFrom, truncated }), true;
+      }
       if (path === "/api/v1/events/stream") {
         const last = req.headers["last-event-id"];
         const cursor = intOr(last ?? q.get("after"), latestSeq(db), Number.MAX_SAFE_INTEGER);
@@ -209,5 +282,5 @@ export function startPlatform({ home = homedir(), log = console.log, file, inges
     clients.clear();
     closeDb(db);
   }
-  return { db, handle, stop, runIngest, push, projections, watching: watchers.count };
+  return { db, handle, stop, runIngest, push, projections, observer, phantoms: sweep, watching: watchers.count };
 }

@@ -10,6 +10,15 @@ import { t3SessionUsage, logSessionUsage } from "./usage-data.mjs";
 import { WORKFLOW_MARKERS, actionsFromRows, actionsFromT3, advisorActions, buildWorkflow } from "./workflow.mjs";
 import { facets, sessionHints } from "./hints.mjs";
 import { installedSkills, claudeSubagentActions } from "./hints-data.mjs";
+
+// The one rule for Claude Code subagent transcript names, shared by the catalog (which skips
+// them: they belong to their parent session), the transcript reader (events/claude-subagents.mjs)
+// and the phantom-session cleanup (events/ingest.mjs). Group 1 is the id after "agent-".
+export const SUBAGENT_FILE_RE = /^agent-([A-Za-z0-9_-]{1,64})\.jsonl$/;
+export const SUBAGENT_PATH_RE = new RegExp("[\\\\/]subagents[\\\\/]" + SUBAGENT_FILE_RE.source.slice(1));
+// A log file's catalog key (and so its observed session id, "obs-" + key): sha256 of the path
+// exactly as the catalog walk builds it, first 20 hex chars.
+export const catalogKey = (path) => createHash("sha256").update(path).digest("hex").slice(0, 20);
 export const providers = [
   "Claude Code",
   "Codex",
@@ -464,17 +473,16 @@ function logs(root, p, catalog, key, names = new Map(), out = {}) {
         e.isFile() &&
         (p === gemini
           ? /[\\/]chats[\\/]session-.*\.jsonl?$/.test(path)
-          : path.endsWith(".jsonl"))
+          : path.endsWith(".jsonl") &&
+            // Claude Code subagent transcripts belong to their parent session (events/claude-subagents.mjs).
+            !(p === claude && SUBAGENT_PATH_RE.test(path)))
       )
         list.push({ path, ...fs.statSync(path) });
     }
   }
   walk(root, 0);
   for (const item of list) {
-    item.key = createHash("sha256")
-      .update(item.path)
-      .digest("hex")
-      .slice(0, 20);
+    item.key = catalogKey(item.path);
     const ref = safe(
       basename(item.path).match(/[a-f0-9-]{32,36}(?=\.jsonl$)/i)?.[0],
     );
@@ -1050,5 +1058,5 @@ export function snapshot(home = homedir(), key = "") {
     }
   events.sort((a, b) => b.timestamp - a.timestamp);
   catalog.sort((a, b) => b.t - a.t);
-  return { catalog, key, events: sessionWindow(events, found.threads), warnings, details };
+  return { catalog, key, events: sessionWindow(events, found.threads), warnings, details, ...(key && found.logPath ? { logPath: found.logPath } : {}) };
 }

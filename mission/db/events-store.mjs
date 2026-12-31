@@ -6,6 +6,11 @@ import { dbInfo } from "./open.mjs";
 
 // Bump when projection semantics change: a mismatch at start-up means a full rebuild.
 export const PROJECTOR_VERSION = 1;
+// Scope for MC's own maintenance records (e.g. retention.applied): stored in the log like any
+// event, never projected, so they add no project or session to the views. (No such events
+// existed before this rule, so PROJECTOR_VERSION is unchanged.)
+export const SYSTEM_PROJECT = "mc-system";
+export const SYSTEM_SESSION = "mc-system";
 const STARTED_IN = new Set(["mc", "claude-code", "t3", "other"]);
 
 const stmtCache = new WeakMap();
@@ -111,6 +116,7 @@ const startedIn = (data, tool) => {
 // The projector: applies one stored event (a toRow() row with its data parsed) to the
 // projection tables. Deterministic, so replaying the log in seq order gives the live result.
 export function projectEvent(db, row, data = JSON.parse(row.data)) {
+  if (row.session_id === SYSTEM_SESSION && row.source_kind === "mc") return; // maintenance records: no project or session row
   const s = stmts(db);
   const start = row.type === "session.started";
   s.project.run({
@@ -154,7 +160,8 @@ export function appendEvents(db, events) {
 
   const s = stmts(db);
   const now = Date.now();
-  db.exec("BEGIN IMMEDIATE");
+  const nested = db.isTransaction; // inside a caller's transaction: a savepoint instead
+  db.exec(nested ? "SAVEPOINT append" : "BEGIN IMMEDIATE");
   try {
     for (const [i, e] of rows) {
       const row = toRow(e, now);
@@ -200,9 +207,9 @@ export function appendEvents(db, events) {
     }
     if (out.lastSeq != null) setMeta(db, "projection_seq", out.lastSeq);
     if (getMeta(db, "projector_version") == null) setMeta(db, "projector_version", PROJECTOR_VERSION);
-    db.exec("COMMIT");
+    db.exec(nested ? "RELEASE append" : "COMMIT");
   } catch (err) {
-    if (db.isTransaction) db.exec("ROLLBACK");
+    if (db.isTransaction) db.exec(nested ? "ROLLBACK TO append; RELEASE append" : "ROLLBACK");
     throw err;
   }
   return out;
@@ -234,6 +241,19 @@ export function listEvents(db, { session, project, afterSeq = 0, afterTs = null,
   }
   args.push(clampLimit(limit));
   return db.prepare(sql).all(...args).map(toEnvelope);
+}
+
+// Where the newest `n` events of a session start, for "the recent end" of a long session.
+// Returns { start: { ts, seq } | null, truncated }: `start` is the n-th newest event in
+// (ts, seq) order, and truncated says older events exist. start is null when the session has
+// fewer than n events (read it all). Read from `start` inclusive with
+// listEvents({ session, order: "ts", afterTs: start.ts, afterTsSeq: start.seq - 1 }).
+// Plan: ix_events_session walked backwards as a covering index (session_id, ts, rowid);
+// no sort and no table reads, n index entries stepped over.
+export function sessionWindow(db, session, n) {
+  const k = Math.max(1, Math.floor(Number(n) || 0));
+  const rows = db.prepare("SELECT ts, seq FROM events WHERE session_id = ? ORDER BY ts DESC, seq DESC LIMIT 2 OFFSET ?").all(session, k - 1);
+  return { start: rows[0] ? { ts: rows[0].ts, seq: rows[0].seq } : null, truncated: rows.length > 1 };
 }
 
 // Session rows (snake_case columns as in the DDL), most recent activity first.

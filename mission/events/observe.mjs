@@ -60,6 +60,7 @@ const TYPE_MAP = {
   warning: () => ["warning", { code: "turn.aborted", message: "" }],
   delegation: (e) => ["agent.spawned", { engine: e.provider || null, model: e.model || null, size: null, auth: null, parentInstance: null, ...(e.recipient ? { childRef: String(e.recipient) } : {}) }],
   usage: (e) => ["usage", { inTokens: null, outTokens: null, tokens: num(e.tokens), costUsd: null, auth: null }],
+  agent_end: () => ["agent.ended", { outcome: "finished", summaryRef: null }],
   handoff: (e) => ["handoff", { from: e.from ? String(e.from) : null, to: e.provider ? String(e.provider) : null, summary: null, artifacts: [] }],
 };
 const SKIP = new Set(["thinking"]);
@@ -68,17 +69,24 @@ const SKIP = new Set(["thinking"]);
 export function sessionToEvents(entry, events = [], { projects = [], home = null } = {}) {
   if (!entry?.key) return [];
   const list = [...events].filter((e) => e && Number.isFinite(e.timestamp)).sort((a, b) => a.timestamp - b.timestamp);
-  const project = projectFor(entry, list.find((e) => e.project), projects);
+  // The parent's own events decide the project: a subagent may work in another folder (a worktree).
+  const project = projectFor(entry, list.find((e) => e.project && !e.subLog) || list.find((e) => e.project), projects);
   const session = "obs-" + ID_SAFE(entry.key);
   const tool = startedIn(entry) === "t3" ? "t3" : String(entry.name || "unknown").toLowerCase().slice(0, 64);
-  const mainId = list.find((e) => e.agentId)?.sessionId || entry.ref || null;
+  const mainId = list.find((e) => e.agentId && !e.subLog)?.sessionId || entry.ref || list.find((e) => e.agentId)?.sessionId || null;
   const seen = new Map();
-  const ref = (ts, type) => {
-    const k = `${ts}|${type}`;
+  // Refs must stay stable across re-reads (they are the dedupe key). Events from a separate
+  // subagent transcript get their own namespace so adding them never shifts the parent's refs.
+  const ref = (ts, type, ns = "") => {
+    const k = `${ns}|${ts}|${type}`;
     const n = seen.get(k) || 0;
     seen.set(k, n + 1);
-    return `${entry.key}|${ts}|${type}|${n}`.slice(0, 256);
+    return (ns ? `${entry.key}|${ns}|${ts}|${type}|${n}` : `${entry.key}|${ts}|${type}|${n}`).slice(0, 256);
   };
+  // A subagent seen for the first time gets one agent.spawned (child = event agent, parent in
+  // data.parentInstance) unless a delegation event already names it.
+  const delegated = new Set(list.filter((e) => e.type === "delegation" && e.recipient).map((e) => String(e.recipient)));
+  const spawned = new Set();
   const out = [
     makeEvent({
       type: "session.started",
@@ -94,6 +102,25 @@ export function sessionToEvents(entry, events = [], { projects = [], home = null
     const mapped = TYPE_MAP[e.type];
     const [type, data] = mapped ? mapped(e) : [vendorType(e.type), {}];
     const sub = e.agentId && mainId && e.agentId !== mainId;
+    if (sub && !spawned.has(e.agentId)) {
+      spawned.add(e.agentId);
+      if (!delegated.has(String(e.agentId)))
+        out.push(
+          makeEvent({
+            type: "agent.spawned",
+            ts: e.timestamp,
+            project: project.id,
+            session,
+            agent: { type: e.agentType || "subagent", instance: "obs-" + ID_SAFE(e.agentId) },
+            source: { kind: "observer", tool, ref: `${entry.key}|spawn|${e.agentId}`.slice(0, 256) },
+            data: {
+              parentInstance: "obs-" + ID_SAFE(e.parentAgentId || mainId),
+              size: null, engine: null, model: e.model ? String(e.model) : null, auth: null, briefRef: null,
+              ...(e.agentName ? { label: String(e.agentName).slice(0, 120) } : {}),
+            },
+          }),
+        );
+    }
     out.push(
       makeEvent({
         type,
@@ -101,7 +128,7 @@ export function sessionToEvents(entry, events = [], { projects = [], home = null
         project: project.id,
         session,
         agent: { type: sub ? e.agentType || "subagent" : "coordinator", instance: "obs-" + ID_SAFE(e.agentId || mainId || entry.key) },
-        source: { kind: "observer", tool, ref: ref(e.timestamp, type) },
+        source: { kind: "observer", tool, ref: ref(e.timestamp, type, e.subLog ? String(e.subLog) : "") },
         data: { ...data, ...(e.model ? { model: String(e.model) } : {}), ...(e.inferred ? { inferred: true } : {}) },
       }),
     );

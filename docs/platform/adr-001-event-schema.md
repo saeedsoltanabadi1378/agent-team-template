@@ -35,7 +35,7 @@ Every screen (Live graph, timeline and lanes; Replay; Tasks; stats; lessons) mus
 | `session.started` / `session.ended` | `title`, `startedIn` (mc, claude-code, t3 or other), `connected` (bool), `cwd?` (repo folder, so a rebuild can find the project), `outcome` |
 | `task.created` / `task.status` | `title`, `status` (backlog, planning, running, needs_you, review, done, failed, cancelled), `worktree` |
 | `team_plan.proposed` / `team_plan.resolved` | `members[]` (`type`, `engine`, `model`, `auth`, `size`, `why`, `estUsd`), `budgetUsd`, `decision`, `by` |
-| `agent.spawned` | `parentInstance`, `size` (small or normal), `engine`, `model`, `auth`, `briefRef` |
+| `agent.spawned` | `parentInstance`, `size` (small or normal), `engine`, `model`, `auth`, `briefRef`, `label` (added 2026-12-31, additive: short task description, e.g. a subagent's description; observers emit one per newly seen subagent with the child as `agent`) |
 | `agent.reused` / `agent.queued` | `subtask`, `queueLength` |
 | `agent.rotated` | `fromModel`, `toModel`, `reason` (context, size_up or size_down), `handoffRef` |
 | `agent.ended` | `outcome`, `summaryRef` |
@@ -49,7 +49,7 @@ Every screen (Live graph, timeline and lanes; Replay; Tasks; stats; lessons) mus
 | `context.usage` | `used`, `limit`, `layers` (`definition`, `knowledge`, `skills`, `memory`, `notebook`, `brief`, `working`) |
 | `route.changed` | `agentType`, `fromEngine`, `toEngine`, `reason` (quota, cap or manual) |
 | `lesson.loaded` | `lessonId`, `agentType`, `instance` (lets lesson scoring be rebuilt from the log) |
-| `retention.applied` | `cutoffTs`, `kind` (text or detail), `deleted` |
+| `retention.applied` | `cutoffTs`, `kind` (text, detail or sessions), `deleted`; for `kind: "sessions"` also `reason` and `sessions` (counts only, no ids or paths). Recorded in the system scope (project and session `mc-system`), which projections and views ignore |
 | `lesson.proposed` / `lesson.resolved` | `lessonId`, `agentType`, `source` (correction, denied_approval, fail_then_fix, review_finding or repeat_question), `target`, `scope`, `decision` |
 | `warning` / `error` | `code` (for example `delegation.outside_mc` or `budget.cap`), `message` |
 

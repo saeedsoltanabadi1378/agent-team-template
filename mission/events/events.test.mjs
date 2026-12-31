@@ -11,7 +11,8 @@ import fs from "node:fs";
 import os from "node:os";
 import { join } from "node:path";
 import { openDb, closeDb } from "../db/open.mjs";
-import { listEvents, listSessions } from "../db/events-store.mjs";
+import { listEvents, listSessions, appendEvents } from "../db/events-store.mjs";
+import { catalogKey } from "../sources.mjs";
 
 const base = { project: "prj_a", session: "ses_a", source: { kind: "observer", tool: "claude", ref: "r1" } };
 
@@ -57,17 +58,20 @@ const raw = [
 
 test("sessionToEvents maps internal events to ADR-001 types with stable refs", () => {
   const out = sessionToEvents(entry, raw, { projects: [{ id: "p1", name: "agent-team-template", path: "/x/agent-team-template" }] });
-  assert.deepEqual(out.map((e) => e.type), ["session.started", "message", "tool.call", "tool.call", "agent.spawned", "tool.call", "x-mc.odd_kind", "tool.call", "file.changed", "turn.completed"]);
-  assert.equal(out[7].data.kind, "terminal");
-  assert.equal(out[7].data.durationMs, 250);
-  assert.equal(out[8].data.path, "ui.tsx");
+  assert.deepEqual(out.map((e) => e.type), ["session.started", "message", "tool.call", "tool.call", "agent.spawned", "agent.spawned", "tool.call", "x-mc.odd_kind", "tool.call", "file.changed", "turn.completed"]);
+  // The delegation names no recipient, so the subagent also gets its own start (child + parent).
+  assert.equal(out[5].agent.instance, "obs-sub1");
+  assert.equal(out[5].data.parentInstance, "obs-abc");
+  assert.equal(out[8].data.kind, "terminal");
+  assert.equal(out[8].data.durationMs, 250);
+  assert.equal(out[9].data.path, "ui.tsx");
   assert.ok(out.every((e) => validateEvent(e).length === 0));
   assert.ok(out.every((e) => e.project === "p1" && e.session === "obs-claude:abc"));
   assert.equal(out[0].data.startedIn, "claude-code");
   assert.equal(out[2].data.argsSummary, "npm test");
   // Two tool calls in the same millisecond get different refs.
   assert.notEqual(out[2].source.ref, out[3].source.ref);
-  assert.equal(out[5].agent.type, "Explore");
+  assert.equal(out[6].agent.type, "Explore");
   assert.equal(out[1].agent.type, "coordinator");
   // Message text is never kept by the observer.
   assert.equal(out[1].data.text, null);
@@ -99,7 +103,7 @@ test("ingestObserved stores sessions once and moves its watermark", () => {
     const snap = fakeSnap([entry, { key: "old", name: "claude", t: now - 30 * 864e5 }], { [entry.key]: raw });
     const first = ingestObserved(db, { home: "/h", now, snap, projects: [] });
     assert.equal(first.sessions, 1);
-    assert.equal(first.inserted, 10);
+    assert.equal(first.inserted, 11);
     const later = now + 3 * 36e5; // past the 2-hour active window
     const settle = ingestObserved(db, { home: "/h", now: later, snap, projects: [] });
     assert.equal(settle.sessions, 1, "a session read while active is read once more as backlog");
@@ -113,9 +117,9 @@ test("ingestObserved stores sessions once and moves its watermark", () => {
     const touched = fakeSnap([{ ...entry, t: entry.t + 1 }], { [entry.key]: raw });
     const third = ingestObserved(db, { home: "/h", now, snap: touched, projects: [] });
     assert.equal(third.inserted, 0);
-    assert.equal(third.duplicates, 10);
+    assert.equal(third.duplicates, 11);
     assert.equal(listSessions(db, {}).length, 1);
-    assert.equal(listEvents(db, { session: "obs-claude:abc" }).length, 10);
+    assert.equal(listEvents(db, { session: "obs-claude:abc" }).length, 11);
   } finally {
     closeDb(db);
   }
@@ -440,4 +444,246 @@ test("folding never merges different repos", () => {
   } finally {
     fs.rmSync(home, { recursive: true, force: true });
   }
+});
+
+test("observer upgrade: an old watermark without a version is reset once to re-read history", async () => {
+  const { upgradeObserver, OBSERVER_VERSION, OBSERVER_VERSION_KEY, WATERMARK } = await import("./ingest.mjs");
+  const { getMeta, setMeta } = await import("../db/events-store.mjs");
+  assert.equal(OBSERVER_VERSION, 2);
+  const db = openDb({ file: ":memory:" });
+  try {
+    setMeta(db, WATERMARK, 1700000000000);
+    assert.deepEqual(upgradeObserver(db), { from: 0, to: 2, reset: true, removed: 0, deleted: 0, pending: 0, cleanupError: null });
+    assert.equal(getMeta(db, WATERMARK), "0");
+    assert.equal(getMeta(db, OBSERVER_VERSION_KEY), "2");
+    // Idempotent: the next start leaves a moved watermark alone.
+    setMeta(db, WATERMARK, 1700000500000);
+    assert.deepEqual(upgradeObserver(db), { from: 2, to: 2, reset: false, removed: 0, deleted: 0, pending: 0, cleanupError: null });
+    assert.equal(getMeta(db, WATERMARK), "1700000500000");
+    // An older stored version is upgraded the same way; a newer one is left alone.
+    setMeta(db, OBSERVER_VERSION_KEY, 1);
+    assert.equal(upgradeObserver(db).reset, true);
+    setMeta(db, WATERMARK, 5);
+    setMeta(db, OBSERVER_VERSION_KEY, 3);
+    assert.deepEqual(upgradeObserver(db), { from: 3, to: 3, reset: false, removed: 0, deleted: 0, pending: 0, cleanupError: null });
+    assert.equal(getMeta(db, WATERMARK), "5");
+    assert.equal(getMeta(db, OBSERVER_VERSION_KEY), "3");
+  } finally {
+    closeDb(db);
+  }
+});
+
+test("observer upgrade: a database already at the current version is untouched", async () => {
+  const { upgradeObserver, OBSERVER_VERSION_KEY, WATERMARK } = await import("./ingest.mjs");
+  const { getMeta, setMeta } = await import("../db/events-store.mjs");
+  const db = openDb({ file: ":memory:" });
+  try {
+    setMeta(db, WATERMARK, 1700000000000);
+    setMeta(db, OBSERVER_VERSION_KEY, 2);
+    assert.deepEqual(upgradeObserver(db), { from: 2, to: 2, reset: false, removed: 0, deleted: 0, pending: 0, cleanupError: null });
+    assert.equal(getMeta(db, WATERMARK), "1700000000000");
+  } finally {
+    closeDb(db);
+  }
+});
+
+test("observer upgrade: a fresh database just records the version, and startPlatform runs it", async () => {
+  const { upgradeObserver, OBSERVER_VERSION_KEY, WATERMARK } = await import("./ingest.mjs");
+  const { getMeta } = await import("../db/events-store.mjs");
+  const db = openDb({ file: ":memory:" });
+  try {
+    assert.deepEqual(upgradeObserver(db), { from: 0, to: 2, reset: false, removed: 0, deleted: 0, pending: 0, cleanupError: null });
+    assert.equal(getMeta(db, OBSERVER_VERSION_KEY), "2");
+    assert.equal(getMeta(db, WATERMARK), null);
+  } finally {
+    closeDb(db);
+  }
+  const p = startPlatform({ file: ":memory:", home: "/nonexistent-mc-home", log: () => {}, ingest: () => ({}), ingestEveryMs: 1e9, pushEveryMs: 1e9, watch: false });
+  try {
+    assert.deepEqual(p.observer, { from: 0, to: 2, reset: false, removed: 0, deleted: 0, pending: 0, cleanupError: null });
+    assert.equal(getMeta(p.db, OBSERVER_VERSION_KEY), "2");
+  } finally {
+    p.stop();
+  }
+});
+
+// A temp home with one Claude Code session log and one subagent transcript next to it. Keys come
+// from the shared sources.mjs helpers, so a drift between catalog, reader and cleanup fails here.
+function claudeHome() {
+  const home = fs.mkdtempSync(join(os.tmpdir(), "mc-phantom-"));
+  const root = join(home, ".claude", "projects");
+  const uuid = "0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0";
+  fs.mkdirSync(join(root, "proj-x", uuid, "subagents"), { recursive: true });
+  const parentLog = join(root, "proj-x", uuid + ".jsonl");
+  const subLog = join(root, "proj-x", uuid, "subagents", "agent-x1.jsonl");
+  fs.writeFileSync(parentLog, "");
+  fs.writeFileSync(subLog, "");
+  return { home, uuid, subLog, parentKey: catalogKey(parentLog), parent: "obs-" + catalogKey(parentLog), phantom: "obs-" + catalogKey(subLog) };
+}
+const withoutClaudeDir = async (fn) => {
+  const prev = process.env.CLAUDE_CONFIG_DIR;
+  delete process.env.CLAUDE_CONFIG_DIR;
+  try {
+    return await fn();
+  } finally {
+    if (prev !== undefined) process.env.CLAUDE_CONFIG_DIR = prev;
+  }
+};
+const TOOL = "claude code";
+const evAt = (h, session, project, type, ts, ref, data = {}, agent) =>
+  makeEvent({ type, ts, project, session, agent: type === "session.started" ? null : agent || { type: "coordinator", instance: "obs-" + h.uuid }, source: { kind: "observer", tool: TOOL, ref }, data });
+function storeParentAndPhantom(db, h) {
+  return appendEvents(db, [
+    evAt(h, h.parent, "prj_a", "session.started", 1700000000000, `${h.parentKey}|session`, { title: "Parent", startedIn: "claude-code", projectName: "alpha" }),
+    evAt(h, h.parent, "prj_a", "message", 1700000001000, `${h.parentKey}|1700000001000|message|0`),
+    // The phantom: the old observer stored the transcript as its own session, in a folder of its own.
+    evAt(h, h.phantom, "seen-phantom", "session.started", 1700000002000, `${h.phantom.slice(4)}|session`, { title: null, startedIn: "claude-code", projectName: "subagents" }),
+    evAt(h, h.phantom, "seen-phantom", "message", 1700000003000, "x1"),
+    evAt(h, h.phantom, "seen-phantom", "tool.call", 1700000004000, "x2", { tool: "Read" }),
+  ]);
+}
+// What the new observer stores when it re-reads the parent: the subagent's events, namespaced.
+const storeReplacement = (db, h) =>
+  appendEvents(db, evAt(h, h.parent, "prj_a", "message", 1700000003000, `${h.parentKey}|agent-x1|1700000003000|message|0`, {}, { type: "Explore", instance: "obs-agent-x1" }));
+
+test("the shared subagent rule: catalog skips, reader reads and cleanup matches the same names", async () => {
+  const { SUBAGENT_FILE_RE, SUBAGENT_PATH_RE } = await import("../sources.mjs");
+  const { subagentPhantoms } = await import("./ingest.mjs");
+  await withoutClaudeDir(async () => {
+    const h = claudeHome();
+    try {
+      const odd = join(h.home, ".claude", "projects", "proj-x", h.uuid, "subagents", "agent-a.b.jsonl"); // outside the rule
+      fs.writeFileSync(odd, "");
+      assert.ok(SUBAGENT_PATH_RE.test(h.subLog));
+      assert.equal(SUBAGENT_PATH_RE.test(odd), false);
+      assert.equal(SUBAGENT_FILE_RE.test("agent-x1.jsonl"), true);
+      assert.deepEqual(subagentPhantoms(h.home), [{ id: h.phantom, parentKey: h.parentKey, agentId: "agent-x1" }]);
+    } finally {
+      fs.rmSync(h.home, { recursive: true, force: true });
+    }
+  });
+});
+
+test("observer upgrade keeps a phantom until its parent is re-read, then removes it and rebuilds", async () => {
+  await withoutClaudeDir(async () => {
+    const { upgradeObserver, cleanupPhantoms } = await import("./ingest.mjs");
+    const { getMeta, listProjects, ensureProjections } = await import("../db/events-store.mjs");
+    const h = claudeHome();
+    const db = openDb({ file: ":memory:" });
+    try {
+      assert.equal(storeParentAndPhantom(db, h).inserted, 5);
+      // Parent not re-read yet (e.g. its log is older than the re-read window): nothing is lost.
+      let r = upgradeObserver(db, { home: h.home, now: 1700000009000 });
+      assert.deepEqual([r.removed, r.deleted, r.pending, r.cleanupError], [0, 0, 1, null]);
+      assert.equal(listEvents(db, { session: h.phantom }).length, 3);
+      assert.equal(getMeta(db, "projection_dirty"), null);
+      // The new observer re-reads the parent (its subagent's events now live in the parent).
+      storeReplacement(db, h);
+      r = cleanupPhantoms(db, { home: h.home, now: 1700000009000 });
+      assert.deepEqual(r, { removed: 1, deleted: 3, pending: 0 });
+      assert.equal(listEvents(db, { session: h.phantom }).length, 0);
+      assert.equal(listEvents(db, { session: h.parent }).length, 3, "the parent stays");
+      const [note] = listEvents(db, { session: "mc-system" });
+      assert.equal(note.type, "retention.applied");
+      assert.deepEqual(note.data, { kind: "sessions", reason: "observer.subagent_phantoms", sessions: 1, deleted: 3 });
+      assert.equal(JSON.stringify(note).includes(h.home), false, "no paths in the record");
+      assert.equal(getMeta(db, "projection_dirty"), "1");
+      assert.equal(ensureProjections(db).rebuilt, true);
+      assert.deepEqual(listSessions(db).map((s) => [s.id, s.event_count]), [[h.parent, 3]]);
+      assert.deepEqual(listProjects(db).map((p) => [p.id, p.session_count]), [["prj_a", 1]], "no phantom folder, no system project");
+      // Second run: nothing left to remove, no second record.
+      assert.deepEqual(upgradeObserver(db, { home: h.home }), { from: 2, to: 2, reset: false, removed: 0, deleted: 0, pending: 0, cleanupError: null });
+      assert.equal(listEvents(db, { session: "mc-system" }).length, 1);
+      assert.deepEqual(ensureProjections(db), { rebuilt: false, caughtUp: 0, reason: null, readOnly: false, error: null });
+    } finally {
+      closeDb(db);
+      fs.rmSync(h.home, { recursive: true, force: true });
+    }
+  });
+});
+
+test("observer upgrade leaves sessions alone when no transcript file matches", async () => {
+  await withoutClaudeDir(async () => {
+    const { upgradeObserver } = await import("./ingest.mjs");
+    const h = claudeHome();
+    const db = openDb({ file: ":memory:" });
+    try {
+      storeParentAndPhantom(db, h);
+      storeReplacement(db, h);
+      fs.rmSync(h.subLog); // the transcript is gone: nothing identifies the phantom any more
+      assert.deepEqual(upgradeObserver(db, { home: h.home }), { from: 0, to: 2, reset: false, removed: 0, deleted: 0, pending: 0, cleanupError: null });
+      assert.equal(listEvents(db, { session: h.phantom }).length, 3);
+      assert.equal(listEvents(db, { session: "mc-system" }).length, 0);
+      // And a home with no Claude folder at all is fine too.
+      assert.equal(upgradeObserver(db, { home: join(h.home, "none") }).removed, 0);
+    } finally {
+      closeDb(db);
+      fs.rmSync(h.home, { recursive: true, force: true });
+    }
+  });
+});
+
+test("a failing cleanup keeps the version step, rolls itself back and is retried", async () => {
+  await withoutClaudeDir(async () => {
+    const { upgradeObserver, OBSERVER_VERSION_KEY, WATERMARK } = await import("./ingest.mjs");
+    const { getMeta, setMeta } = await import("../db/events-store.mjs");
+    const h = claudeHome();
+    const db = openDb({ file: ":memory:" });
+    try {
+      storeParentAndPhantom(db, h);
+      storeReplacement(db, h);
+      setMeta(db, WATERMARK, 1700000000000);
+      db.exec("CREATE TRIGGER no_delete BEFORE DELETE ON events BEGIN SELECT RAISE(ABORT, 'delete refused'); END");
+      const r = upgradeObserver(db, { home: h.home });
+      assert.deepEqual([r.from, r.to, r.reset, r.removed], [0, 2, true, 0]);
+      assert.match(r.cleanupError, /delete refused/);
+      assert.equal(getMeta(db, OBSERVER_VERSION_KEY), "2", "the version step is committed on its own");
+      assert.equal(getMeta(db, WATERMARK), "0");
+      assert.equal(listEvents(db, { session: h.phantom }).length, 3, "the cleanup rolled back as a whole");
+      assert.equal(listEvents(db, { session: "mc-system" }).length, 0);
+      assert.equal(getMeta(db, "projection_dirty"), null);
+      // The version step itself still rolls back on its own failure: a non-numeric version is
+      // treated as missing, and a failing setMeta leaves the old values.
+      setMeta(db, OBSERVER_VERSION_KEY, "two");
+      setMeta(db, WATERMARK, 1700000500000);
+      db.exec("CREATE TRIGGER no_version BEFORE UPDATE ON meta WHEN NEW.key = 'observer.version' BEGIN SELECT RAISE(ABORT, 'version refused'); END");
+      assert.throws(() => upgradeObserver(db), /version refused/);
+      assert.deepEqual([getMeta(db, OBSERVER_VERSION_KEY), getMeta(db, WATERMARK)], ["two", "1700000500000"], "watermark reset rolled back with the version");
+      db.exec("DROP TRIGGER no_version; DROP TRIGGER no_delete");
+      // Next start: the version is treated as missing, and the cleanup succeeds.
+      const again = upgradeObserver(db, { home: h.home });
+      assert.deepEqual([again.from, again.reset, again.removed, again.cleanupError], [0, true, 1, null]);
+      assert.equal(getMeta(db, OBSERVER_VERSION_KEY), "2");
+    } finally {
+      closeDb(db);
+      fs.rmSync(h.home, { recursive: true, force: true });
+    }
+  });
+});
+
+test("startPlatform sweeps phantoms after the ingest run that re-reads their parent", async () => {
+  await withoutClaudeDir(async () => {
+    const h = claudeHome();
+    const file = join(h.home, "mission.db");
+    try {
+      const w = openDb({ file });
+      storeParentAndPhantom(w, h);
+      closeDb(w);
+      const ingest = (db) => {
+        const r = storeReplacement(db, h);
+        return { inserted: r.inserted, sessions: 1, failedKeys: [] };
+      };
+      const p = startPlatform({ file, home: h.home, log: () => {}, ingest, ingestEveryMs: 1e9, pushEveryMs: 1e9, watch: false, phantomEveryMs: 0 });
+      try {
+        assert.deepEqual([p.observer.removed, p.observer.pending], [0, 1], "parent not re-read yet at start");
+        await p.runIngest();
+        assert.equal(p.phantoms.pending, 0);
+        assert.deepEqual(listSessions(p.db).map((s) => s.id), [h.parent], "removed and the views rebuilt");
+      } finally {
+        p.stop();
+      }
+    } finally {
+      fs.rmSync(h.home, { recursive: true, force: true });
+    }
+  });
 });
