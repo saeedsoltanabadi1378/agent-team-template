@@ -27,7 +27,7 @@ const idParam = (v) => (typeof v === "string" && /^[\w.:@/+|-]{1,128}$/.test(v) 
 // `ingest` (sync, for tests) replaces the worker; `watch: false` turns the folder watchers off.
 // `stepPage` / `maxSteps` are test hooks for the /api/v1/steps paging; `phantomEveryMs` /
 // `phantomTries` pace the phantom-session cleanup after ingest runs.
-export function startPlatform({ home = homedir(), log = console.log, file, ingestEveryMs = 60e3, pushEveryMs = 1000, ingest = null, watch = true, debounceMs = 1500, stepPage = STEP_PAGE, maxSteps = MAX_STEPS, phantomEveryMs = 5 * 60e3, phantomTries = 12 } = {}) {
+export function startPlatform({ home = homedir(), log = console.log, file, ingestEveryMs = 60e3, pushEveryMs = 300, ingest = null, watch = true, debounceMs = 500, stepPage = STEP_PAGE, maxSteps = MAX_STEPS, phantomEveryMs = 5 * 60e3, phantomTries = 12 } = {}) {
   const db = openDb(file ? { file } : {});
   const info = dbInfo(db) || {};
   // Before the first ingest (writer only): re-read recent history after an observer upgrade,
@@ -105,7 +105,7 @@ export function startPlatform({ home = homedir(), log = console.log, file, inges
     }
   };
   let stopped = false;
-  const soon = debounce(() => void runIngest(), debounceMs, { maxWait: 3000 });
+  const soon = debounce(() => void runIngest(), debounceMs, { maxWait: 1200 });
   const watchers =
     watch && !info.readOnly
       ? watchSources(home, soon, { onError: (name, e) => log(`Platform: can't watch ${name} logs (${e?.code || e?.message || e}); the minute timer still reads them.`) })

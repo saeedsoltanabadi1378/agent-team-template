@@ -47,7 +47,7 @@ MISSION_PLATFORM=1 npx agent-team-mission-control          # PowerShell: $env:MI
 
 What it adds:
 
-- **Event log:** one local SQLite file, `~/.config/agent-team/mission.db` (`node:sqlite`, no extra packages). Sessions from Claude Code (including each subagent's own transcript), Codex, Gemini CLI, OpenCode and T3 are turned into the same event types. Folder and database watchers plus a background worker keep it about a second behind; recently active sessions are read first.
+- **Event log:** one local SQLite file, `~/.config/agent-team/mission.db` (`node:sqlite`, no extra packages). Sessions from Claude Code (including each subagent's own transcript), Codex, Gemini CLI, OpenCode and T3 are turned into the same event types. Folder and database watchers plus a background worker keep it one to two seconds behind (up to about four while a busy session is being read); recently active sessions are read first.
 - **Home** (`#home`, the start page in platform mode): what needs you, what is running, recent sessions and all projects. A project switcher sits in the sidebar, and **Ctrl+K** (⌘K on a Mac) opens the command palette.
 - **Projects:** your registered projects and the folders your sessions worked in, each with **Add as project**. A project page has **Sessions** and **Knowledge** tabs; history from before you registered a folder is kept with it (exact folder name, and the same path when known).
 - **Agents in a session:** every subagent appears with its type, its task description and who started it, including nested subagents.
